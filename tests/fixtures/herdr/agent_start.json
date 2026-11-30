@@ -1,0 +1,24 @@
+{
+    "id": "cli:agent:start",
+    "result": {
+        "agent": {
+            "agent": "claude",
+            "agent_status": "idle",
+            "cwd": "/tmp/nh.zINU/projects/demo",
+            "focused": false,
+            "foreground_cwd": "/tmp/nh.zINU/projects/demo",
+            "interactive_ready": true,
+            "name": "fix-the-flaky",
+            "pane_id": "w1:p2",
+            "revision": 0,
+            "state_change_seq": 1,
+            "tab_id": "w1:t2",
+            "terminal_id": "term_6613052383be32",
+            "workspace_id": "w1"
+        },
+        "argv": [
+            "claude"
+        ],
+        "type": "agent_started"
+    }
+}

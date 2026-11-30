@@ -1,0 +1,19 @@
+{"code": 0, "message": "ok", "data": {"recipe": {
+ "id": 4242, "status": "draft", "source": "member", "languageLocale": "pl-PL",
+ "deviceTypes": [{"id": 3, "name": "MC3.0"}],
+ "title": "Moja zupa", "description": "Gęsta zupa.", "hintsAndTips": "<p>Podawaj z chlebem.</p>",
+ "allowSocialSharing": false, "complexity": {"id": 1, "name": "łatwe"},
+ "categories": [{"id": 230, "name": "Zupy"}, {"id": 262, "name": "Dania główne"}],
+ "thumbnail": {"landscapeMedia": {"id": 77, "url": "https://mc-web-user-content-cdn.tecpal.com/u/zupa.jpg", "isAiGenerated": false}, "portraitMedia": null},
+ "detailsImage": {"landscapeMedia": {"id": 77, "url": "https://mc-web-user-content-cdn.tecpal.com/u/zupa.jpg", "isAiGenerated": true}, "portraitMedia": null},
+ "nutrients": [{"name": "calories", "amount": 250, "unit": "kCal"}, {"name": "protein", "amount": 9, "unit": "g"}],
+ "createdAt": "2026-11-01 10:00:00", "updatedAt": "2026-11-02 10:00:00",
+ "servingSizes": [{"id": 9, "isDefault": true, "amount": 4, "unit": "porcje", "instruction": "", "preparationTime": 10, "readyInTime": 40,
+  "steps": [
+   {"id": 1, "title": "Olej", "description": "Wlej olej.", "mode": {"type": "scale", "modeSetting": {}, "deviceSettings": [{"weight": 10}]}},
+   {"id": 2, "title": "Mieszaj", "description": "Gotuj."}],
+  "ingredientGroups": [
+   {"id": 5, "name": "Składniki ogólne", "isDefault": true, "order": 0, "ingredients": [
+     {"id": 11, "name": "olej", "amount": 10, "unit": "g", "order": 0, "systemIngredientId": -1},
+     {"id": 12, "name": "marchew", "amount": "2", "unit": "szt.", "order": 1, "systemIngredientId": 321, "isOptional": true}]}]}]
+}}}

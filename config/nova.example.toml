@@ -1,0 +1,106 @@
+# NOVA settings. Copy to ~/.config/nova/nova.toml and edit.
+# Every key is optional; the values shown are the defaults unless marked.
+
+[server]
+# host = "127.0.0.1"          # loopback only in Phase 1
+# port = 4700
+# data_dir = "~/.local/share/nova"
+
+[vault]
+# dir = "~/Documents/Notes"   # no default: without it, no notes are indexed
+# include = ["AI Brain"]                # folders under dir to index; nothing else is read
+# navigation = ["hot.md", "_index.md", "_topics.md", "log.md"]
+#                                       # catch-all notes: searchable, but never the measure of "on topic"
+# whole = false                         # true: also index the rest of the vault, for the chat's "Whole vault"
+#                                       # switch (the graph and the default chat stay on `include`)
+# exclude = ["Work", "Private"]         # folders under dir that are never read, with or without whole
+
+[memory]
+# skills_dir = "~/.claude/skills"
+
+
+[chat]
+# prompt_budget = 2500        # tokens; preflight fails above this
+# top_k = 6                   # notes sent with a question
+# excerpt_chars = 700
+# history_turns = 4
+
+[brain]
+# boot = "ollama:qwen3.5:9b"  # the brain NOVA starts on: "ollama:<model>" or "claude:<model>".
+#                             # Switching in the UI lasts until the next restart.
+# num_predict = 300           # answer budget in tokens for local models
+
+[ollama]
+# url = "http://127.0.0.1:11434"   # every model installed there is offered in the switch
+
+[claude]
+# bin = "claude"                   # the Claude Code CLI; uses your subscription login, no API key
+# models = ["haiku", "sonnet", "opus"]
+#                                  # A Claude brain sends the question and the note excerpts to Anthropic.
+
+[connections]
+# headroom_url = "http://127.0.0.1:8787/health"   # list the Headroom proxy on the Connections page (unset: not shown, never probed)
+
+[runs]
+# workspace = "~/projects"                          # where agents start
+# opencode_bin = "~/.local/bin/opencode"             # default: the opencode on PATH, else ~/.local/bin/opencode
+# opencode_model = "opencode/deepseek-v4.1-flash-free"   # default model for auto and opencode runs
+# claude_model = "haiku"                            # default model for Claude runs
+# max_parallel = 2                                  # runs at the same time
+# local_agent = "~/bin/local-memory-agent.py"         # the program for local/ollama runs (none: refused)
+# timeout_minutes = 30
+
+# Questions the chat must keep answering from the right notes. `nova preflight` fails when a
+# search for one no longer finds every listed note (paths relative to vault.dir).
+# [[known_question]]
+# ask = "what is the difference between nova and homeAssistant?"
+# notes = ["AI Brain/Repos/nova.md", "AI Brain/Repos/home-assistant-client.md"]
+# scope = "brain"                       # or "vault": search the whole vault, as the switch does
+
+[jev]
+# Jev (TypeSafe) for runs. on | shadow (log only) | off. Key: TYPESAFE_API_KEY in the environment, or:
+# env_file = "~/.config/nova/nova.env"               # a KEY=value file holding secrets such as TYPESAFE_API_KEY
+# lanes = "on"              # where an Automatic run starts: hard tasks on Claude sonnet/opus, the rest on opencode
+# supervise = "on"          # every few minutes: is a running agent waiting for you, stuck, or out of its depth?
+# supervise_every_s = 300
+# lanes_daily_max = 200
+# supervise_daily_max = 300
+# commands = "on"           # sorts a chat sentence into a command (todo, run, schedule, home, …); Jev sees the sentence only.
+#                           # off, no key or no answer in 2 s: the local model sorts instead
+# commands_daily_max = 500
+
+[remote]
+# NOVA on the home network: HTTPS with NOVA's own CA, and a password for everything.
+# Set the password first: `nova password`. `nova tls` shows where the CA file is (install it once per device).
+# enabled = false
+# bind = "0.0.0.0"
+# port = 4743
+# names = []            # extra names for the certificate; the host name, <host>.local and LAN addresses are added
+# session_days = 30
+
+[kitchen]
+# NOVA Kitchen: Monsieur Cuisine recipes (public search needs no login; favorites and your recipes use your Lidl login).
+# enabled = true
+# language = "pl-PL"
+# device = "MC3.0"
+
+[voice]
+# Voice, one switch (Settings → Voice): on, a speech worker runs and this machine's microphone is recorded all
+# the time, listening for "hey NOVA" (anything else is dropped at once); answers come from its speakers and the
+# mic button in the page works too. About 1.1 GB of memory while on; nothing runs and nothing is recorded while
+# off. The first start downloads ~0.6 GB from Hugging Face.
+# enabled = false                                          # the default until the switch in Settings is used
+# model = "small"                                          # Whisper: tiny | base | small
+# en = "en/en_US/lessac/medium/en_US-lessac-medium"        # piper voice (rhasspy/piper-voices v1.0.0); NOVA speaks
+#                                                          # and hears English only; Settings → Voice overrides this
+# hands_free = false                                       # old name for enabled, still read: either true means on
+# silence_ms = 700                                         # quiet that ends an utterance
+# finish_ms = 900                                          # then how long NOVA waits for more before acting
+# sensitive_by_voice = false                               # true: locks, alarms and the like may be changed by a
+#                                                          # spoken yes; false: only from the NOVA page
+
+[player]
+# "play …" searches YouTube with yt-dlp and plays the top result with mpv on this machine (sound only
+# unless you ask for a video). Needs: sudo dnf install mpv · uv tool install yt-dlp
+# enabled = true
+# volume = 70                                              # 0–100, what the player starts with

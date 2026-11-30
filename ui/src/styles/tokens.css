@@ -1,0 +1,62 @@
+/* NOVA identity. A nova is a star that flares: indigo space, one gold light.
+   These are the NOVA theme's values; lib/themes.ts sets them per theme (--gold is the accent). */
+:root {
+  --void: #0d0b1e;
+  --void-glow: #1c1742;
+  --dusk: #16132b;
+  --dusk-raised: #1e1a38;
+  --rim: #2a2647;
+  --rim-strong: #403b6b;
+  --starlight: #ece8ff;
+  --haze: #a6a1cc;
+  --gold: #ffc857;
+  --gold-ink: #241900;
+  --sky: #7cc7ff;
+  --alarm: #ff9a85;
+  --ok: #8ee07a;
+  --spend: #c9b8ff;
+
+  --font-display: 'Bricolage Grotesque Variable', 'Atkinson Hyperlegible Next Variable', system-ui, sans-serif;
+  --font-text: 'Atkinson Hyperlegible Next Variable', system-ui, sans-serif;
+  --font-data: 'Atkinson Hyperlegible Mono Variable', ui-monospace, monospace;
+
+  --text-s: 0.8125rem;
+  --text-m: 0.9375rem;
+  --text-l: 1.125rem;
+  --text-xl: 1.5rem;
+
+  --nav: 4.75rem;
+  --rail: 20rem;
+  --radius: 0.625rem;
+  color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+/* scrollbars: thin, no arrow buttons, coloured by the theme; the one under the mouse lights up
+   (set on every element, so a hovered parent does not light up the scrollbars inside it) */
+* { scrollbar-width: thin; scrollbar-color: var(--rim-strong) transparent; }
+*:hover { scrollbar-color: var(--haze) transparent; }
+
+html, body, #root { height: 100%; margin: 0; }
+
+body {
+  background: var(--void);
+  color: var(--starlight);
+  font-family: var(--font-text);
+  font-size: var(--text-m);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+
+.data { font-family: var(--font-data); font-variant-numeric: tabular-nums; }
+
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}

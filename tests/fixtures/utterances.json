@@ -1,0 +1,18 @@
+{
+  "knowledge": [
+    ["What did we decide about voice latency?", "note:Notes/voice-latency.md"],
+    ["why does home assistant break after a restart", "note:Notes/ha-restart-bug.md"],
+    ["what is the real context window for ollama", "note:Notes/ollama-context-size.md"],
+    ["where do backups go?", "note:Notes/backup-drive.md"],
+    ["how are skills installed", "note:Notes/skill-write-gate.md"],
+    ["how do I create child runs in a pipeline", "note:Notes/kanban-child-runs.md"],
+    ["why do the tuya cameras need webrtc", "note:Notes/tuya-cameras.md"],
+    ["how fast is jev at routing", "note:Notes/jev-routing.md"],
+    ["which release is the machine on", "note:Notes/fedora-upgrade.md"],
+    ["what replaced the old wifi adapter", "note:Notes/wifi-adapter.md"]
+  ],
+  "smalltalk": [
+    "good morning", "thanks", "how are you", "tell me a joke", "ok",
+    "hello nova", "what's up", "nice", "bye", "lol"
+  ]
+}

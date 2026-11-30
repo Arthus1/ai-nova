@@ -1,0 +1,160 @@
+{
+ "code": 0,
+ "message": "8 recipes are found",
+ "data": {
+  "language": "pl-PL",
+  "total": 8,
+  "resultNo": 3,
+  "pageSize": 20,
+  "currentPage": 1,
+  "totalPage": 1,
+  "recipes": [
+   {
+    "id": 10188485,
+    "translationId": 5187876,
+    "language": "pl-PL",
+    "author": {
+     "id": 1,
+     "name": "Autor",
+     "avatar": null
+    },
+    "name": "Leczo",
+    "status": "publish",
+    "deviceType": "MC3.0",
+    "deviceTypes": [
+     "MC3.0"
+    ],
+    "publishedDate": "2023-10-15 14:44:20",
+    "createdDate": "2023-09-14 14:03:32",
+    "lastUpdated": "2026-04-20 09:07:57",
+    "thumbnail": {
+     "landscape": "https://mc-web-user-content-cdn.tecpal.com/media-service-upload/images/20230914021635/2pvnv-19935867f88d90cd9259eb1992b6bd0f-20230914160709.jpg",
+     "portrait": null,
+     "landscapeIsAiGenerated": false,
+     "portraitIsAiGenerated": false
+    },
+    "complexity": "łatwe",
+    "complexityLevel": 1,
+    "preparationDuration": 30,
+    "duration": 75,
+    "rating": 4.8,
+    "totalRating": 5110,
+    "popularity": 2.45095,
+    "source": "member",
+    "media": null,
+    "url": "https://www.monsieur-cuisine.com/pl/recipe/leczo-1",
+    "categories": [
+     {
+      "id": 230,
+      "name": "Zupy & danie jednogarnkowe"
+     }
+    ],
+    "copyrightWatermark": null
+   },
+   {
+    "id": 10349746,
+    "translationId": 5338075,
+    "language": "pl-PL",
+    "author": {
+     "id": 1,
+     "name": "Autor",
+     "avatar": null
+    },
+    "name": "Leczo z dynią i warzywami korzeniowymi",
+    "status": "publish",
+    "deviceType": "MC3.0",
+    "deviceTypes": [
+     "MC3.0"
+    ],
+    "publishedDate": "2025-10-04 18:19:48",
+    "createdDate": "2025-09-29 12:43:46",
+    "lastUpdated": "2026-04-16 03:46:04",
+    "thumbnail": {
+     "landscape": "https://mc-web-user-content-cdn.tecpal.com/media-service-upload/images/20250929124344/LPL_KL_Przepisy_MC_Smart_Kinga_leczo_1560x945_thumbnail.jpg",
+     "portrait": null,
+     "landscapeIsAiGenerated": false,
+     "portraitIsAiGenerated": false
+    },
+    "complexity": "łatwe",
+    "complexityLevel": 1,
+    "preparationDuration": 10,
+    "duration": 40,
+    "rating": 4.7,
+    "totalRating": 194,
+    "popularity": 1.91495,
+    "source": "member",
+    "media": null,
+    "url": "https://www.monsieur-cuisine.com/pl/recipe/leczo-z-dynia-i-warzywami-korzeniowymi",
+    "categories": [
+     {
+      "id": 262,
+      "name": "Dania główne"
+     },
+     {
+      "id": 586,
+      "name": "Dania wegetariańskie"
+     }
+    ],
+    "copyrightWatermark": null
+   },
+   {
+    "id": 2505909,
+    "translationId": 2785359,
+    "language": "pl-PL",
+    "author": {
+     "id": 1,
+     "name": "Autor",
+     "avatar": null
+    },
+    "name": "Leczo z kurczakiem i bakłażanem",
+    "status": "publish",
+    "deviceType": "MC3.0",
+    "deviceTypes": [
+     "MC3.0"
+    ],
+    "publishedDate": "2022-11-21 19:49:28",
+    "createdDate": "2022-11-21 19:49:28",
+    "lastUpdated": "2026-04-18 12:28:19",
+    "thumbnail": {
+     "landscape": "https://mc-web-user-content-cdn.tecpal.com/wp-content/uploads/2022/11/21015700/20221120170515-1.jpg",
+     "portrait": null,
+     "landscapeIsAiGenerated": false,
+     "portraitIsAiGenerated": false
+    },
+    "complexity": "średnio trudne",
+    "complexityLevel": 2,
+    "preparationDuration": 15,
+    "duration": 60,
+    "rating": 4.2,
+    "totalRating": 804,
+    "popularity": 2.3122,
+    "source": "member",
+    "media": null,
+    "url": "https://www.monsieur-cuisine.com/pl/recipe/leczo-z-kurczakiem-i-baklazanem",
+    "categories": [
+     {
+      "id": 230,
+      "name": "Zupy & danie jednogarnkowe"
+     },
+     {
+      "id": 262,
+      "name": "Dania główne"
+     },
+     {
+      "id": 286,
+      "name": "One-Pot / All-in-One"
+     },
+     {
+      "id": 334,
+      "name": "Kolacje"
+     },
+     {
+      "id": 481,
+      "name": "Kuchnia polska"
+     }
+    ],
+    "copyrightWatermark": null
+   }
+  ]
+ }
+}

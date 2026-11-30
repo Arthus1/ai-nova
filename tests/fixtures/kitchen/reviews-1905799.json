@@ -1,0 +1,42 @@
+{
+ "code": 0,
+ "message": "5 reviews has been returned",
+ "data": {
+  "total": 43,
+  "resultNo": 5,
+  "pageSize": 5,
+  "currentPage": 1,
+  "totalPage": 9,
+  "hasArchivedReviews": false,
+  "reviews": [
+   {
+    "id": 7559599,
+    "recipeId": 1905799,
+    "rating": 5,
+    "message": "Pyszne, polecam.",
+    "updatedAt": "2026-08-03 19:02:30",
+    "author": {
+     "id": 1,
+     "name": "Recenzent 1",
+     "avatar": null
+    },
+    "comment": null,
+    "isReported": false
+   },
+   {
+    "id": 7291664,
+    "recipeId": 1905799,
+    "rating": 4,
+    "message": "Dobre, ale dodałem więcej przypraw.",
+    "updatedAt": "2026-04-15 17:10:59",
+    "author": {
+     "id": 2,
+     "name": "Recenzent 2",
+     "avatar": null
+    },
+    "comment": null,
+    "isReported": false
+   }
+  ]
+ }
+}

@@ -1,0 +1,538 @@
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from nova import runs
+from nova.api import create_app
+from nova.chat import run_request
+from nova.net import Outbound
+from nova.store import open_db
+
+from test_api import ApiShelf, parse_sse
+from test_chat import FakeBrain
+
+BASE = "http://127.0.0.1:4700"
+
+
+@pytest.fixture
+def env(cfg):
+    (cfg.ui_dist).mkdir(parents=True)
+    (cfg.ui_dist / "index.html").write_text("<!doctype html><div id=\"root\"></div>")
+    app = create_app(cfg, shelf=ApiShelf(FakeBrain()), outbound=Outbound())
+    db = open_db(cfg.db_path)
+    with TestClient(app, base_url=BASE) as client:
+        yield client, db, cfg
+
+
+def alive(db):
+    runs.write_heartbeat(db, 1234, 0, {"backends": {"claude": True, "opencode": True, "ollama": False},
+                                       "models": {"opencode": ["opencode/a"]}, "pin": None, "max_parallel": 2})
+
+
+def post(client, path, body=None):
+    return client.post(path, json=body if body is not None else {})
+
+
+# -- queueing -----------------------------------------------------------------
+
+def test_queue_a_run(env):
+    client, db, _ = env
+    alive(db)
+    r = post(client, "/api/runs", {"prompt": "check health", "skill": "graft", "mode": "ask",
+                                   "backend": "claude", "model": "sonnet"})
+    assert r.status_code == 201
+    body = r.json()
+    assert body["status"] == "queued" and body["skill"] == "graft" and body["backend_choice"] == "claude"
+    assert runs.get_run(db, body["id"]).model_choice == "sonnet"
+
+
+def test_runner_down_refuses(env):
+    client, db, _ = env
+    r = post(client, "/api/runs", {"prompt": "x"})
+    assert r.status_code == 409
+    assert r.json()["error"] == "NOVA's runner is not running. Start it with: uv run nova runner"
+    db.execute("UPDATE runner_heartbeat SET at = at")  # no row: still nothing queued
+    assert runs.list_runs(db) == []
+
+
+def test_stale_heartbeat_is_down(env):
+    client, db, _ = env
+    alive(db)
+    db.execute("UPDATE runner_heartbeat SET at = at - 30")
+    db.commit()
+    assert post(client, "/api/runs", {"prompt": "x"}).status_code == 409
+    assert client.get("/api/runner").json()["alive"] is False
+
+
+@pytest.mark.parametrize("body", [
+    {"prompt": "   "}, {}, {"prompt": 3}, {"prompt": "x" * 20001},
+    {"prompt": "x", "mode": "yolo"}, {"prompt": "x", "backend": "gpt"},
+    {"prompt": "x", "model": "--help"}, {"prompt": "x", "skill": "no-such-skill"},
+    {"prompt": "x", "workspace": "/no/such/dir"},
+])
+def test_bad_run_requests(env, body):
+    client, db, _ = env
+    alive(db)
+    r = post(client, "/api/runs", body)
+    assert r.status_code == 400 and r.json()["error"]
+
+
+def test_twenty_thousand_characters_is_fine(env):
+    client, db, _ = env
+    alive(db)
+    assert post(client, "/api/runs", {"prompt": "x" * 20000}).status_code == 201
+
+
+def test_list_get_and_404(env):
+    client, db, _ = env
+    alive(db)
+    run_id = post(client, "/api/runs", {"prompt": "a"}).json()["id"]
+    runs.append_event(db, run_id, "tool_start", {"id": "t1", "tool": "Bash", "arg": "ls"})
+    assert [r["id"] for r in client.get("/api/runs").json()] == [run_id]
+    detail = client.get(f"/api/runs/{run_id}").json()
+    assert detail["run"]["id"] == run_id and detail["events"][0]["data"]["tool"] == "Bash"
+    assert client.get("/api/runs/r-000000").status_code == 404
+
+
+def test_runner_info(env):
+    client, db, _ = env
+    assert client.get("/api/runner").json()["alive"] is False
+    alive(db)
+    info = client.get("/api/runner").json()
+    assert info["alive"] is True and info["max_parallel"] == 2
+    assert info["backends"]["claude"] is True and info["models"]["opencode"] == ["opencode/a"]
+    assert info["pin"] is None and info["default_backend"] == "auto"
+
+
+def test_skills_list(env):
+    client, _, _ = env
+    skills = client.get("/api/skills").json()
+    graft = next(s for s in skills if s["name"] == "graft")  # the skills API's shape
+    assert graft["description"] == "Live code navigation with the graft CLI." and graft["domain"] == "dev-tools"
+
+
+# -- events stream ----------------------------------------------------------------
+
+def test_events_stream_of_a_finished_run(env):
+    client, db, _ = env
+    alive(db)
+    run_id = post(client, "/api/runs", {"prompt": "a"}).json()["id"]
+    runs.append_event(db, run_id, "tool_start", {"id": "t1", "tool": "Bash", "arg": "ls"})
+    runs.append_event(db, run_id, "tool_end", {"id": "t1", "tool": "Bash", "ok": True, "result": ""})
+    runs.update_run(db, run_id, status="finished", output="done")
+    events = parse_sse(client.get(f"/api/runs/{run_id}/events").text)
+    assert [n for n, _ in events] == ["run", "step", "step"]
+    assert events[0][1]["status"] == "finished" and events[2][1]["seq"] == 2
+    after = parse_sse(client.get(f"/api/runs/{run_id}/events", params={"after": 1}).text)
+    assert [d["seq"] for n, d in after if n == "step"] == [2]
+
+
+# -- stop / reply / resume / restart ------------------------------------------------
+
+def make(db, **kw):
+    kw.setdefault("prompt", "do it")
+    return runs.create_run(db, **kw)
+
+
+def test_stop_queued_running_and_final(env):
+    client, db, _ = env
+    queued = make(db)
+    assert post(client, f"/api/runs/{queued.id}/stop").json()["status"] == "cancelled"
+    running = make(db)
+    runs.update_run(db, running.id, status="running")
+    assert post(client, f"/api/runs/{running.id}/stop").json()["status"] == "cancelling"
+    assert post(client, f"/api/runs/{running.id}/stop").json()["status"] == "cancelling"
+    done = make(db)
+    runs.update_run(db, done.id, status="finished")
+    r = post(client, f"/api/runs/{done.id}/stop")
+    assert r.status_code == 200 and r.json()["status"] == "finished"
+
+
+def test_reply_continues_the_session(env):
+    client, db, _ = env
+    alive(db)
+    first = make(db, backend_choice="auto", conversation_id=None)
+    runs.update_run(db, first.id, status="finished", backend="opencode", model="opencode/m", session_id="ses_1")
+    r = post(client, f"/api/runs/{first.id}/reply", {"text": "and now the next step"})
+    assert r.status_code == 201
+    reply = runs.get_run(db, r.json()["id"])
+    assert (reply.prompt, reply.session_id, reply.parent_run_id) == ("and now the next step", "ses_1", first.id)
+    assert (reply.backend_choice, reply.model_choice) == ("opencode", "opencode/m")
+
+
+def test_reply_needs_a_session_and_a_final_run(env):
+    client, db, _ = env
+    alive(db)
+    no_session = make(db)
+    runs.update_run(db, no_session.id, status="error", backend="opencode")
+    r = post(client, f"/api/runs/{no_session.id}/reply", {"text": "go on"})
+    assert r.status_code == 409
+    assert r.json()["error"] == "This run has no agent session to continue. Restart it instead."
+    running = make(db)
+    runs.update_run(db, running.id, status="running", session_id="s")
+    assert post(client, f"/api/runs/{running.id}/reply", {"text": "go on"}).status_code == 409
+    done = make(db)
+    runs.update_run(db, done.id, status="finished", session_id="s", backend="claude", model="haiku")
+    assert post(client, f"/api/runs/{done.id}/reply", {"text": " "}).status_code == 400
+
+
+def test_resume_after_an_error(env):
+    client, db, _ = env
+    alive(db)
+    failed = make(db)
+    runs.update_run(db, failed.id, status="error", error="Stopped after 30 min.", backend="claude",
+                    model="haiku", session_id="sess-9")
+    r = post(client, f"/api/runs/{failed.id}/resume", {"text": "skip the tests"})
+    resumed = runs.get_run(db, r.json()["id"])
+    assert resumed.prompt == ("The previous attempt stopped: Stopped after 30 min. Continue from where it "
+                              "stopped; do not repeat finished steps.\n\nskip the tests")
+    assert (resumed.session_id, resumed.backend_choice, resumed.parent_run_id) == ("sess-9", "claude", failed.id)
+    finished = make(db)
+    runs.update_run(db, finished.id, status="finished", session_id="s", backend="claude")
+    assert post(client, f"/api/runs/{finished.id}/resume").status_code == 409
+
+
+def test_restart_copies_settings_without_session(env, tmp_path):
+    client, db, _ = env
+    alive(db)
+    (tmp_path / "shot.png").write_bytes(b"x")
+    shot = {"id": "a" * 16, "name": "shot.png", "kind": "image", "size": 9, "path": str(tmp_path / "shot.png")}
+    old = make(db, prompt="tidy", skill="graft", mode="ask", backend_choice="auto", model_choice="opencode/x",
+               workspace=str(tmp_path), conversation_id=None, attachments=[shot])
+    runs.update_run(db, old.id, status="error", session_id="ses_1", backend="opencode")
+    new = runs.get_run(db, post(client, f"/api/runs/{old.id}/restart").json()["id"])
+    assert (new.prompt, new.skill, new.mode, new.backend_choice, new.model_choice, new.workspace) == (
+        "tidy", "graft", "ask", "auto", "opencode/x", str(tmp_path))
+    assert new.session_id is None and new.parent_run_id == old.id and new.status == "queued"
+    assert new.attachment_list() == [shot]
+    running = make(db)
+    runs.update_run(db, running.id, status="running")
+    assert post(client, f"/api/runs/{running.id}/restart").status_code == 409
+
+
+def test_actions_on_unknown_run_404(env):
+    client, _, _ = env
+    for action in ("stop", "reply", "resume", "restart"):
+        assert post(client, f"/api/runs/r-000000/{action}", {"text": "x"}).status_code == 404
+
+
+# -- chat ---------------------------------------------------------------------------
+
+SKILLS = {"graft", "health-check"}
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("start a run: tidy my downloads", ("tidy my downloads", None)),
+    ("Start a run, check the disk", ("check the disk", None)),
+    ("/run count to ten", ("count to ten", None)),
+    ("run the health-check skill", ("Do what the skill describes.", "health-check")),
+    ("Run the graft skill: map the repo", ("map the repo", "graft")),
+    ("/graft who calls run_turn", ("who calls run_turn", "graft")),
+    ("/health-check", ("Do what the skill describes.", "health-check")),
+    ("how do I run a backup?", None),
+    ("what did we run yesterday", None),
+    ("run the unknown skill", None),
+    ("/unknown thing", None),
+    ("start a run", None),
+])
+def test_run_request_wording(text, expected):
+    assert run_request(text, SKILLS) == expected
+
+
+def test_run_button_starts_a_run(env):
+    client, db, _ = env
+    alive(db)
+    events = parse_sse(post(client, "/api/chat", {"text": "tidy my downloads", "run": True}).text)
+    assert [n for n, _ in events] == ["conversation", "route", "receipt", "token", "done"]
+    receipt = dict(events)["receipt"]
+    run = runs.get_run(db, receipt["id"])
+    assert receipt["kind"] == "run" and receipt["backend"] == "opencode"
+    assert run.prompt == "tidy my downloads" and run.conversation_id == dict(events)["conversation"]["id"]
+    assert dict(events)["token"]["text"] == f"Started run {run.id} on opencode."
+    turn = db.execute("SELECT * FROM turns").fetchone()
+    assert turn["route"] == "run" and json.loads(turn["timings"]) == {"run_id": run.id}
+
+
+def test_run_button_with_wording_uses_the_parsed_prompt(env):
+    client, db, _ = env
+    alive(db)
+    events = parse_sse(post(client, "/api/chat", {"text": "/graft map the repo", "run": True}).text)
+    run = runs.get_run(db, dict(events)["receipt"]["id"])
+    assert (run.prompt, run.skill) == ("map the repo", "graft")
+
+
+def test_run_button_with_runner_down(env):
+    client, db, _ = env
+    events = parse_sse(post(client, "/api/chat", {"text": "tidy", "run": True}).text)
+    assert "receipt" not in [n for n, _ in events]
+    assert dict(events)["token"]["text"] == "Not started: NOVA's runner is not running. Start it with: uv run nova runner"
+    assert runs.list_runs(db) == []
+
+
+def test_typed_wording_asks_first(env):
+    client, db, _ = env
+    alive(db)
+    events = parse_sse(post(client, "/api/chat", {"text": "start a run: tidy my downloads"}).text)
+    said = "Start a run: tidy my downloads. Go ahead?"
+    # the read-back waits in its conversation for a yes (hands-free phase 1), so the conversation exists now
+    assert events[1:] == [("route", {"route": "confirm-run"}),
+                          ("confirm", {"kind": "run", "prompt": "tidy my downloads", "skill": None, "text": said}),
+                          ("token", {"text": said}), ("done", {})]
+    assert events[0][0] == "conversation" and runs.list_runs(db) == []
+
+
+def test_ordinary_question_mentioning_run_is_a_question(env):
+    client, db, _ = env
+    alive(db)
+    events = parse_sse(post(client, "/api/chat", {"text": "how do I run a backup?"}).text)
+    assert dict(events)["route"]["route"] in ("chat", "smalltalk")
+
+
+def test_just_answer_skips_the_run_wording(env):
+    client, db, _ = env
+    alive(db)
+    events = parse_sse(post(client, "/api/chat", {"text": "start a run: tidy my downloads", "answer": True}).text)
+    assert dict(events)["route"]["route"] in ("chat", "smalltalk")
+    assert runs.list_runs(db) == []
+
+
+# -- /api/agent/trigger: a run by skill, for the memory pass and other scripts -----------
+
+TRIGGER = {"skillNames": ["graft"], "runName": "graft", "input": "map the repo",
+           "model": "opencode/deepseek-v4.1-flash-free", "agent_backend": "auto", "auto_finish": True}
+
+
+def trigger(client, body, token="t0ken"):
+    headers = {"X-Nova-Token": token} if token else {}
+    return client.post("/api/agent/trigger", json=body, headers=headers)
+
+
+def test_trigger_queues_a_run_and_answers_with_its_id(env):
+    client, db, cfg = env
+    cfg.token_path.write_text("t0ken\n")
+    alive(db)
+    r = trigger(client, TRIGGER)
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
+    [(name, data)] = parse_sse(r.text)
+    assert name == "queued"
+    run = runs.get_run(db, data["runId"])
+    assert (run.skill, run.prompt, run.model_choice, run.backend_choice) == (
+        "graft", "map the repo", "opencode/deepseek-v4.1-flash-free", "auto")
+
+
+def test_trigger_without_a_skill(env):
+    client, db, cfg = env
+    cfg.token_path.write_text("t0ken")
+    alive(db)
+    r = trigger(client, {"input": "just do it", "model": "auto"})
+    [(_, data)] = parse_sse(r.text)
+    run = runs.get_run(db, data["runId"])
+    assert run.skill is None and run.model_choice is None
+
+
+@pytest.mark.parametrize("token", [None, "wrong"])
+def test_trigger_needs_the_token(env, token):
+    client, db, cfg = env
+    cfg.token_path.write_text("t0ken")
+    alive(db)
+    assert trigger(client, TRIGGER, token=token).status_code == 401
+    assert runs.list_runs(db) == []
+
+
+@pytest.mark.parametrize("change", [
+    {"skillNames": ["no-such-skill"]}, {"input": "  "}, {"model": "--help"}, {"skillNames": "graft"},
+])
+def test_trigger_refuses_bad_requests(env, change):
+    client, db, cfg = env
+    cfg.token_path.write_text("t0ken")
+    alive(db)
+    r = trigger(client, {**TRIGGER, **change})
+    assert r.status_code == 400 and "error" in r.json()
+    assert runs.list_runs(db) == []
+
+
+# -- attachments ---------------------------------------------------------------
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
+
+
+def upload(client, name, data: bytes):
+    import base64
+    return post(client, "/api/uploads", {"name": name, "data": base64.b64encode(data).decode()})
+
+
+def test_upload_then_attach(env):
+    client, db, cfg = env
+    alive(db)
+    r = upload(client, "shot.png", PNG)
+    assert r.status_code == 201
+    meta = r.json()
+    assert meta["kind"] == "image" and meta["name"] == "shot.png" and meta["size"] == len(PNG)
+    assert "path" not in meta  # the page has no use for host paths
+    note = upload(client, "notes.md", b"hello\n").json()
+    r = post(client, "/api/runs", {"prompt": "look", "attachments": [meta["id"], note["id"]]})
+    assert r.status_code == 201
+    body = r.json()
+    assert [a["name"] for a in body["attachments"]] == ["shot.png", "notes.md"]
+    run = runs.get_run(db, body["id"])
+    assert run.attachment_list()[0]["path"] == str(cfg.uploads_dir / meta["id"] / "shot.png")
+    got = client.get(f"/api/uploads/{meta['id']}")
+    assert got.status_code == 200 and got.content == PNG and got.headers["content-type"] == "image/png"
+    text = client.get(f"/api/uploads/{note['id']}")
+    assert text.headers["content-type"].startswith("text/plain") and text.text == "hello\n"
+
+
+def test_upload_refusals(env):
+    client, db, _ = env
+    assert upload(client, "a.zip", b"PK\x03\x04\0\0").json()["error"] == "NOVA can attach text, images and PDFs."
+    assert post(client, "/api/uploads", {"name": "x", "data": "not base64!!"}).status_code == 400
+    assert post(client, "/api/uploads", {"data": "aGk="}).status_code == 400
+    r = client.post("/api/uploads", content=b"x" * 100, headers={"content-type": "application/json",
+                                                                 "content-length": str(15 * 1024 * 1024)})
+    assert r.status_code == 413
+    assert client.get("/api/uploads/0123456789abcdef").status_code == 404
+    assert client.get("/api/uploads/..%2f..%2fetc").status_code == 404
+
+
+def test_run_refuses_unknown_or_too_many_attachments(env):
+    client, db, _ = env
+    alive(db)
+    r = post(client, "/api/runs", {"prompt": "x", "attachments": ["0123456789abcdef"]})
+    assert r.status_code == 400 and "no longer there" in r.json()["error"]
+    ids = [upload(client, f"{i}.txt", b"t").json()["id"] for i in range(11)]
+    r = post(client, "/api/runs", {"prompt": "x", "attachments": ids})
+    assert r.status_code == 400 and "10 files" in r.json()["error"]
+    assert post(client, "/api/runs", {"prompt": "x", "attachments": "nope"}).status_code == 400
+    assert runs.list_runs(db) == []
+
+
+def test_remove_an_upload_unless_a_run_uses_it(env):
+    client, db, cfg = env
+    alive(db)
+    loose = upload(client, "a.txt", b"a").json()
+    used = upload(client, "b.txt", b"b").json()
+    post(client, "/api/runs", {"prompt": "x", "attachments": [used["id"]]})
+    assert client.delete(f"/api/uploads/{loose['id']}").status_code == 204
+    assert not (cfg.uploads_dir / loose["id"]).exists()
+    r = client.delete(f"/api/uploads/{used['id']}")
+    assert r.status_code == 409 and r.json()["error"] == "A run uses this file, so it stays."
+    assert client.delete(f"/api/uploads/{loose['id']}").status_code == 404
+
+
+def test_restart_refuses_when_its_files_were_cleaned_up(env):
+    client, db, cfg = env
+    alive(db)
+    meta = upload(client, "a.png", PNG).json()
+    old = runs.get_run(db, post(client, "/api/runs", {"prompt": "x", "attachments": [meta["id"]]}).json()["id"])
+    runs.update_run(db, old.id, status="finished")
+    import shutil
+    shutil.rmtree(cfg.uploads_dir / meta["id"])
+    r = post(client, f"/api/runs/{old.id}/restart")
+    assert r.status_code == 409
+    assert r.json()["error"] == ("The files attached to this run were cleaned up 14 days after it last ran. "
+                                 "Start a new run and attach them again.")
+
+
+def test_runs_carry_jev_alerts(env):
+    client, db, _ = env
+    run = runs.create_run(db, prompt="tidy branches")
+    quiet = runs.create_run(db, prompt="other")
+    runs.append_event(db, run.id, "note", {"text": "Jev: an easy task (0.90), free opencode as usual.", "jev": "small"})
+    runs.append_event(db, run.id, "note", {"text": "Jev: this run is waiting for you.", "jev": "needs_you", "alert": True})
+    listed = {r["id"]: r for r in client.get("/api/runs").json()}
+    assert listed[run.id]["alerts"] == [{"kind": "needs_you", "text": "Jev: this run is waiting for you."}]
+    assert listed[quiet.id]["alerts"] == []
+    assert client.get(f"/api/runs/{run.id}").json()["run"]["alerts"][0]["kind"] == "needs_you"
+
+
+MEAL_CONFIRM = {"prompt": "Co na obiad dziś?", "skill": "kitchen-meals",
+                "note": "Meal requests go to a run with the Lidl tools, so suggestions come from real recipes.",
+                "bypass": "Start with chat: to ask the local chat instead."}
+
+
+def test_meal_request_proposes_a_kitchen_run(env):
+    client, db, _ = env
+    alive(db)
+    events = parse_sse(post(client, "/api/chat", {"text": "Co na obiad dziś?"}).text)
+    assert events == [("route", {"route": "confirm-run"}), ("confirm", MEAL_CONFIRM)]
+    assert runs.list_runs(db) == [] and db.execute("SELECT count(*) FROM turns").fetchone()[0] == 0
+    # Start on the proposal card sends the skill it showed
+    started = parse_sse(post(client, "/api/chat", {"text": "Co na obiad dziś?", "run": True,
+                                                   "skill": "kitchen-meals"}).text)
+    run = runs.get_run(db, dict(started)["receipt"]["id"])
+    assert (run.prompt, run.skill) == ("Co na obiad dziś?", "kitchen-meals")
+
+
+def test_run_body_skill_is_only_the_meal_skill(env):
+    client, db, _ = env
+    alive(db)
+    events = parse_sse(post(client, "/api/chat", {"text": "tidy my downloads", "run": True, "skill": "graft"}).text)
+    assert runs.get_run(db, dict(events)["receipt"]["id"]).skill is None
+    bad = post(client, "/api/chat", {"text": "co na obiad", "run": True, "skill": 5})
+    assert bad.status_code == 400 and "skill" in bad.json()["error"]
+
+
+def test_meal_request_just_answer_and_chat_bypass_use_the_model(env):
+    client, db, _ = env
+    alive(db)
+    for body in ({"text": "Co na obiad dziś?", "answer": True}, {"text": "chat: co na obiad dziś?"}):
+        events = parse_sse(post(client, "/api/chat", body).text)
+        assert dict(events)["route"]["route"] in ("chat", "smalltalk") and "token" in dict(events)
+    questions = [r["question"] for r in db.execute("SELECT question FROM turns ORDER BY id")]
+    assert questions == ["Co na obiad dziś?", "co na obiad dziś?"] and runs.list_runs(db) == []
+
+
+def test_run_button_with_meal_wording_attaches_no_skill(env):
+    client, db, _ = env
+    alive(db)
+    events = parse_sse(post(client, "/api/chat", {"text": "co na obiad", "run": True}).text)
+    run = runs.get_run(db, dict(events)["receipt"]["id"])
+    assert (run.prompt, run.skill) == ("co na obiad", None)
+
+
+def test_run_button_strips_the_chat_prefix(env):
+    client, db, _ = env
+    alive(db)
+    events = parse_sse(post(client, "/api/chat", {"text": "chat: tidy my downloads", "run": True}).text)
+    run = runs.get_run(db, dict(events)["receipt"]["id"])
+    assert (run.prompt, run.skill) == ("tidy my downloads", None)
+
+
+@pytest.mark.parametrize("text", ["chat:", "  Chat:   ", "/chat", "/chat  "])
+def test_bare_chat_prefix_is_an_empty_message(env, text):
+    client, db, _ = env
+    r = post(client, "/api/chat", {"text": text})
+    assert r.status_code == 400 and r.json()["error"] == "text is required"
+    assert db.execute("SELECT count(*) FROM turns").fetchone()[0] == 0
+
+
+def pinned_client(cfg, pin):
+    from dataclasses import replace
+    cfg = replace(cfg, runs_pin=pin)
+    cfg.ui_dist.mkdir(parents=True, exist_ok=True)
+    (cfg.ui_dist / "index.html").write_text("<!doctype html><div id=\"root\"></div>")
+    return TestClient(create_app(cfg, shelf=ApiShelf(FakeBrain()), outbound=Outbound()), base_url=BASE), open_db(cfg.db_path)
+
+
+def test_cursor_and_codex_can_be_chosen(env):
+    client, db, _ = env
+    alive(db)
+    for backend in ("cursor", "codex"):
+        r = post(client, "/api/runs", {"prompt": "hi", "backend": backend})
+        assert r.status_code == 201 and r.json()["backend_choice"] == backend
+    assert post(client, "/api/runs", {"prompt": "hi", "backend": "gemini"}).status_code == 400
+
+
+def test_a_pinned_machine_refuses_another_backend_and_says_so(cfg):
+    client, db = pinned_client(cfg, "cursor")
+    with client:
+        alive(db)
+        info = client.get("/api/runner").json()
+        assert info["pin"] == "cursor" and info["default_backend"] == "cursor"
+        refused = post(client, "/api/runs", {"prompt": "hi", "backend": "claude"})
+        assert refused.status_code == 400 and refused.json()["error"] == "this machine runs every agent on cursor"
+        assert post(client, "/api/runs", {"prompt": "hi", "backend": "auto"}).status_code == 201
+        assert post(client, "/api/runs", {"prompt": "hi", "backend": "cursor"}).status_code == 201
+        schedule = post(client, "/api/schedules", {"prompt": "x", "cron": "0 9 * * *", "backend": "codex"})
+        assert schedule.status_code == 400 and "every agent on cursor" in schedule.json()["error"]

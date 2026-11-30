@@ -1,0 +1,7 @@
+{
+    "error": {
+        "code": "agent_name_taken",
+        "message": "agent name fix-the-flaky is already used; candidates: terminal_id=term_6613052383be32 pane_id=w1:p2 workspace_id=w1 tab_id=w1:t2 cwd=/tmp/nh.zINU/projects/demo status=Idle"
+    },
+    "id": "cli:agent:start"
+}

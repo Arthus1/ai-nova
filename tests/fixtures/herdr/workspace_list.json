@@ -1,0 +1,18 @@
+{
+    "id": "cli:workspace:list",
+    "result": {
+        "type": "workspace_list",
+        "workspaces": [
+            {
+                "active_tab_id": "w1:t1",
+                "agent_status": "done",
+                "focused": true,
+                "label": "nova",
+                "number": 1,
+                "pane_count": 3,
+                "tab_count": 2,
+                "workspace_id": "w1"
+            }
+        ]
+    }
+}

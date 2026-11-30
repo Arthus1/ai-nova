@@ -1,0 +1,641 @@
+{
+ "code": 0,
+ "message": "A recipe is returned",
+ "data": {
+  "recipe": {
+   "id": 1905799,
+   "translationId": 434186,
+   "language": "pl-PL",
+   "author": {
+    "id": 1,
+    "name": "Autor",
+    "avatar": null
+   },
+   "name": "Zupa leczo",
+   "status": "publish",
+   "deviceType": "MC3.0",
+   "deviceTypes": [
+    "MC3.0"
+   ],
+   "publishedDate": "2022-09-10 14:36:05",
+   "createdDate": "2022-09-10 14:36:05",
+   "lastUpdated": "2026-04-20 15:18:58",
+   "thumbnail": {
+    "landscape": "https://mc-web-user-content-cdn.tecpal.com/wp-content/uploads/2022/09/12051146/zupa-leczo-1.jpg",
+    "portrait": null,
+    "landscapeIsAiGenerated": false,
+    "portraitIsAiGenerated": false
+   },
+   "complexity": "łatwe",
+   "complexityLevel": 1,
+   "preparationDuration": 15,
+   "duration": 55,
+   "rating": 4.6,
+   "totalRating": 3994,
+   "popularity": 2.4016,
+   "source": "member",
+   "media": null,
+   "url": "https://www.monsieur-cuisine.com/pl/recipe/zupa-leczo",
+   "categories": [
+    {
+     "id": 230,
+     "name": "Zupy & danie jednogarnkowe"
+    },
+    {
+     "id": 262,
+     "name": "Dania główne"
+    },
+    {
+     "id": 286,
+     "name": "One-Pot / All-in-One"
+    }
+   ],
+   "copyrightWatermark": null,
+   "servingSizes": [
+    {
+     "id": 1,
+     "amount": 4,
+     "servingUnit": "Porcje",
+     "instruction": "",
+     "preparationDuration": 15,
+     "duration": 55,
+     "modules": [],
+     "steps": [
+      {
+       "id": 12208570,
+       "translationId": 919374,
+       "step": 1,
+       "order": 0,
+       "name": "Olej 10g",
+       "description": "Do naczynia wlej olej.",
+       "video": null,
+       "deviceSetting": {
+        "reverse": false,
+        "turbo": false,
+        "size": null,
+        "texture": null,
+        "cleaningMode": null,
+        "mode": "scale",
+        "settings": [
+         {
+          "order": 0,
+          "speed": null,
+          "speedFloat": null,
+          "temperature": 0,
+          "time": null,
+          "weight": 10
+         }
+        ]
+       },
+       "ingredients": [],
+       "modules": null
+      },
+      {
+       "id": 12213867,
+       "translationId": 924671,
+       "step": 2,
+       "order": 1,
+       "name": "Pokrój 300g kiełbasy",
+       "description": "Przekrój każdą kiełbasę wzdłuż na ćwiartki, a następnie na cienkie plasterki.\nGotowe plasterki wrzuć do naczynia z olejem.",
+       "video": null,
+       "deviceSetting": {
+        "reverse": false,
+        "turbo": false,
+        "size": null,
+        "texture": null,
+        "cleaningMode": null,
+        "mode": "scale",
+        "settings": [
+         {
+          "order": 0,
+          "speed": null,
+          "speedFloat": null,
+          "temperature": 0,
+          "time": null,
+          "weight": 300
+         }
+        ]
+       },
+       "ingredients": [],
+       "modules": null
+      },
+      {
+       "id": 12213320,
+       "translationId": 924124,
+       "step": 3,
+       "order": 2,
+       "name": "Podsmaż kiełbasę",
+       "description": null,
+       "video": null,
+       "deviceSetting": {
+        "reverse": false,
+        "turbo": false,
+        "size": null,
+        "texture": null,
+        "cleaningMode": null,
+        "mode": "roasting",
+        "settings": [
+         {
+          "order": 0,
+          "speed": null,
+          "speedFloat": null,
+          "temperature": 130,
+          "time": 600,
+          "weight": null
+         }
+        ]
+       },
+       "ingredients": [],
+       "modules": null
+      },
+      {
+       "id": 12213321,
+       "translationId": 924125,
+       "step": 4,
+       "order": 3,
+       "name": "Kiełbaska na bok.",
+       "description": "W zależności od kiełbasy i stopnia wysmażenia możesz powtórzyć poprzedni krok by kiełbasa była dobrze zarumieniona.\nKiełbasę o zadowalającym Cię stopniu zarumienienia przełóż na razie na talerz.",
+       "video": null,
+       "deviceSetting": null,
+       "ingredients": [],
+       "modules": null
+      },
+      {
+       "id": 12213322,
+       "translationId": 924126,
+       "step": 5,
+       "order": 4,
+       "name": "Cebula 100g",
+       "description": "Obierz cebulę, przekrój na pół i dodaj do naczynia.",
+       "video": null,
+       "deviceSetting": {
+        "reverse": false,
+        "turbo": false,
+        "size": null,
+        "texture": null,
+        "cleaningMode": null,
+        "mode": "scale",
+        "settings": [
+         {
+          "order": 0,
+          "speed": null,
+          "speedFloat": null,
+          "temperature": 0,
+          "time": null,
+          "weight": 100
+         }
+        ]
+       },
+       "ingredients": [],
+       "modules": null
+      },
+      {
+       "id": 12213326,
+       "translationId": 924130,
+       "step": 6,
+       "order": 5,
+       "name": "Cukinia 400g",
+       "description": "Umyj ale nie obieraj cukinii. Pokrój na grube (np. 4-5cm) plastry i wrzuć do naczynia.",
+       "video": null,
+       "deviceSetting": {
+        "reverse": false,
+        "turbo": false,
+        "size": null,
+        "texture": null,
+        "cleaningMode": null,
+        "mode": "scale",
+        "settings": [
+         {
+          "order": 0,
+          "speed": null,
+          "speedFloat": null,
+          "temperature": 0,
+          "time": null,
+          "weight": 400
+         }
+        ]
+       },
+       "ingredients": [],
+       "modules": null
+      },
+      {
+       "id": 12213373,
+       "translationId": 924177,
+       "step": 7,
+       "order": 6,
+       "name": "Papryka 400g",
+       "description": "Umyj i pokrój na ćwiartki paprykę, dodaj do naczynia.",
+       "video": null,
+       "deviceSetting": {
+        "reverse": false,
+        "turbo": false,
+        "size": null,
+        "texture": null,
+        "cleaningMode": null,
+        "mode": "scale",
+        "settings": [
+         {
+          "order": 0,
+          "speed": null,
+          "speedFloat": null,
+          "temperature": 0,
+          "time": null,
+          "weight": 400
+         }
+        ]
+       },
+       "ingredients": [],
+       "modules": null
+      },
+      {
+       "id": 12213374,
+       "translationId": 924178,
+       "step": 8,
+       "order": 7,
+       "name": "Czosnek 3 ząbki",
+       "description": "Obierz czosnek i w całości dodaj do naczynia.",
+       "video": null,
+       "deviceSetting": null,
+       "ingredients": [],
+       "modules": null
+      },
+      {
+       "id": 12213375,
+       "translationId": 924179,
+       "step": 9,
+       "order": 8,
+       "name": "Rozdrobnij warzywa",
+       "description": null,
+       "video": null,
+       "deviceSetting": {
+        "reverse": false,
+        "turbo": false,
+        "size": null,
+        "texture": null,
+        "cleaningMode": null,
+        "mode": "customized",
+        "settings": [
+         {
+          "order": 0,
+          "speed": 6,
+          "speedFloat": 6,
+          "temperature": 0,
+          "time": 6,
+          "weight": null
+         }
+        ]
+       },
+       "ingredients": [],
+       "modules": null
+      },
+      {
+       "id": 12213376,
+       "translationId": 924180,
+       "step": 10,
+       "order": 9,
+       "name": "Zgarnij warzywa łopatką",
+       "description": "Składniki zgarnij łopatką ze ścianek naczynia.",
+       "video": null,
+       "deviceSetting": null,
+       "ingredients": [],
+       "modules": null
+      },
+      {
+       "id": 12213377,
+       "translationId": 924181,
+       "step": 11,
+       "order": 10,
+       "name": "Pomidory krojone 770-800g",
+       "description": "Dodaj krojone pomidory (min. 770g)",
+       "video": null,
+       "deviceSetting": {
+        "reverse": false,
+        "turbo": false,
+        "size": null,
+        "texture": null,
+        "cleaningMode": null,
+        "mode": "scale",
+        "settings": [
+         {
+          "order": 0,
+          "speed": null,
+          "speedFloat": null,
+          "temperature": 0,
+          "time": null,
+          "weight": 800
+         }
+        ]
+       },
+       "ingredients": [],
+       "modules": null
+      },
+      {
+       "id": 12213378,
+       "translationId": 924182,
+       "step": 12,
+       "order": 11,
+       "name": "Ryż 100g",
+       "description": "Dodaj ryż.",
+       "video": null,
+       "deviceSetting": {
+        "reverse": false,
+        "turbo": false,
+        "size": null,
+        "texture": null,
+        "cleaningMode": null,
+        "mode": "scale",
+        "settings": [
+         {
+          "order": 0,
+          "speed": null,
+          "speedFloat": null,
+          "temperature": 0,
+          "time": null,
+          "weight": 100
+         }
+        ]
+       },
+       "ingredients": [],
+       "modules": null
+      },
+      {
+       "id": 12213379,
+       "translationId": 924183,
+       "step": 13,
+       "order": 12,
+       "name": "Przyprawy",
+       "description": "Do naczynia wsyp:\n0,5 łyżeczki ostrej papryki,\n1 łyżeczkę słodkiej papryki,\n1 łyżeczkę ziół prowansalskich,\n2 łyżeczki soli,\n1 łyżeczkę pieprzu,\n1 łyżeczkę suszonej bazylii,\nWszystko przemieszaj łopatką.",
+       "video": null,
+       "deviceSetting": null,
+       "ingredients": [],
+       "modules": null
+      },
+      {
+       "id": 12213380,
+       "translationId": 924184,
+       "step": 14,
+       "order": 13,
+       "name": "Gotowanie warzyw",
+       "description": null,
+       "video": null,
+       "deviceSetting": {
+        "reverse": true,
+        "turbo": false,
+        "size": null,
+        "texture": null,
+        "cleaningMode": null,
+        "mode": "customized",
+        "settings": [
+         {
+          "order": 0,
+          "speed": 1,
+          "speedFloat": 1,
+          "temperature": 100,
+          "time": 900,
+          "weight": null
+         }
+        ]
+       },
+       "ingredients": [],
+       "modules": null
+      },
+      {
+       "id": 12213381,
+       "translationId": 924185,
+       "step": 15,
+       "order": 14,
+       "name": "Przemieszaj",
+       "description": "Otwórz naczynie i przemieszaj warzywa łopatką.\nSpróbuj czy danie jest dla Ciebie wystarczająco słone - w razie potrzeby dopraw.\nPamiętaj, że do zupy dojdzie jeszcze kiełbasa która też jest słona.",
+       "video": null,
+       "deviceSetting": null,
+       "ingredients": [],
+       "modules": null
+      },
+      {
+       "id": 12213382,
+       "translationId": 924186,
+       "step": 16,
+       "order": 15,
+       "name": "Gotowanie warzyw",
+       "description": null,
+       "video": null,
+       "deviceSetting": {
+        "reverse": true,
+        "turbo": false,
+        "size": null,
+        "texture": null,
+        "cleaningMode": null,
+        "mode": "customized",
+        "settings": [
+         {
+          "order": 0,
+          "speed": 1,
+          "speedFloat": 1,
+          "temperature": 100,
+          "time": 900,
+          "weight": null
+         }
+        ]
+       },
+       "ingredients": [],
+       "modules": null
+      },
+      {
+       "id": 12213383,
+       "translationId": 924187,
+       "step": 17,
+       "order": 16,
+       "name": "Łączenie",
+       "description": "Do ugotowanych warzyw z ryżem dorzuć wcześniej przygotowaną kiełbaskę.\nZamieszaj łopatką i smacznego!",
+       "video": null,
+       "deviceSetting": null,
+       "ingredients": [],
+       "modules": null
+      }
+     ],
+     "ingredientGroups": [],
+     "ingredients": [
+      {
+       "order": 0,
+       "amount": "10",
+       "unit": "g",
+       "systemIngredientId": -1,
+       "ingredientGroupId": null,
+       "name": "olej",
+       "ingredientCategory": null,
+       "description": null
+      },
+      {
+       "order": 1,
+       "amount": "300",
+       "unit": "g",
+       "systemIngredientId": -1,
+       "ingredientGroupId": null,
+       "name": "dobrej jakości kiełbasa",
+       "ingredientCategory": null,
+       "description": null
+      },
+      {
+       "order": 2,
+       "amount": "100",
+       "unit": "g",
+       "systemIngredientId": -1,
+       "ingredientGroupId": null,
+       "name": "cebula",
+       "ingredientCategory": null,
+       "description": null
+      },
+      {
+       "order": 3,
+       "amount": "400",
+       "unit": "g",
+       "systemIngredientId": -1,
+       "ingredientGroupId": null,
+       "name": "cukinia",
+       "ingredientCategory": null,
+       "description": null
+      },
+      {
+       "order": 4,
+       "amount": "400",
+       "unit": "g",
+       "systemIngredientId": -1,
+       "ingredientGroupId": null,
+       "name": "papryka",
+       "ingredientCategory": null,
+       "description": null
+      },
+      {
+       "order": 5,
+       "amount": "3",
+       "unit": "",
+       "systemIngredientId": -1,
+       "ingredientGroupId": null,
+       "name": "ząbek czosnku",
+       "ingredientCategory": null,
+       "description": null
+      },
+      {
+       "order": 6,
+       "amount": "770-800",
+       "unit": "g",
+       "systemIngredientId": -1,
+       "ingredientGroupId": null,
+       "name": "krojone pomidory z puszki",
+       "ingredientCategory": null,
+       "description": null
+      },
+      {
+       "order": 7,
+       "amount": "100",
+       "unit": "g",
+       "systemIngredientId": -1,
+       "ingredientGroupId": null,
+       "name": "ryż",
+       "ingredientCategory": null,
+       "description": null
+      },
+      {
+       "order": 8,
+       "amount": "0,5",
+       "unit": "łyżeczki",
+       "systemIngredientId": -1,
+       "ingredientGroupId": null,
+       "name": "ostra papryka",
+       "ingredientCategory": null,
+       "description": null
+      },
+      {
+       "order": 9,
+       "amount": "1",
+       "unit": "łyżeczki",
+       "systemIngredientId": -1,
+       "ingredientGroupId": null,
+       "name": "słodka papryka",
+       "ingredientCategory": null,
+       "description": null
+      },
+      {
+       "order": 10,
+       "amount": "1",
+       "unit": "łyżeczki",
+       "systemIngredientId": -1,
+       "ingredientGroupId": null,
+       "name": "zioła prowanslaskie",
+       "ingredientCategory": null,
+       "description": null
+      },
+      {
+       "order": 11,
+       "amount": "2",
+       "unit": "łyżeczki",
+       "systemIngredientId": -1,
+       "ingredientGroupId": null,
+       "name": "sól",
+       "ingredientCategory": null,
+       "description": null
+      },
+      {
+       "order": 12,
+       "amount": "1",
+       "unit": "łyżeczki",
+       "systemIngredientId": -1,
+       "ingredientGroupId": null,
+       "name": "czarny pieprz",
+       "ingredientCategory": null,
+       "description": null
+      },
+      {
+       "order": 13,
+       "amount": "1",
+       "unit": "łyżeczka",
+       "systemIngredientId": -1,
+       "ingredientGroupId": null,
+       "name": "bazylia suszona",
+       "ingredientCategory": null,
+       "description": null
+      }
+     ]
+    }
+   ],
+   "detailsImage": {
+    "landscape": "https://mc-web-user-content-cdn.tecpal.com/wp-content/uploads/2022/09/12051136/zupa-leczo.jpg",
+    "portrait": null,
+    "landscapeIsAiGenerated": false,
+    "portraitIsAiGenerated": false
+   },
+   "tags": [],
+   "description": "Gęsta i pożywna zupa leczo.\r\nZ podanych ilości wychodzą 4 duże porcje = ok. 2 litrów",
+   "hintsAndTips": null,
+   "mediaArchiveUrl": "",
+   "mediaArchiveMd5": "",
+   "defaultServingSizeId": 1,
+   "nutrients": [
+    {
+     "name": "Calories",
+     "unit": "kcal",
+     "amount": 0,
+     "amountFloat": 0
+    },
+    {
+     "name": "Carbohydrate",
+     "unit": "g",
+     "amount": 0,
+     "amountFloat": 0
+    },
+    {
+     "name": "Fat",
+     "unit": "g",
+     "amount": 0,
+     "amountFloat": 0
+    },
+    {
+     "name": "Protein",
+     "unit": "g",
+     "amount": 0,
+     "amountFloat": 0
+    }
+   ]
+  }
+ }
+}

@@ -1,0 +1,202 @@
+# NOVA: the full feature reference
+
+The short version and the install steps are in the [README](../README.md).
+
+A local assistant for one machine. It shows what it knows as a 3D graph, answers from your own notes, and
+tells you where each answer came from and how long it took. It also runs coding agents, keeps the memory
+they share, owns their skills and scheduled chores, and can control Home Assistant, play music, plan meals
+and listen for "hey NOVA". Everything runs on your machine unless you pick a cloud brain.
+
+## What it does
+
+- **Brain room.** Your notes, memory facts and skills as a 3D graph, coloured by kind,
+  with real counts. Click a node to read it; find any note by name.
+- **Ask.** A question is answered from the passages that cover it, in one to three sentences.
+  The answer lists its sources, and the camera flies to the note it came from. Small talk moves
+  nothing.
+- **Remember.** "Remember that …", "note to self …" or "don't let me forget …" stores a memory
+  fact in NOVA's memory. The answer shows its memory id, and the fact appears in the graph at once.
+- **Brain switch.** Any model installed in Ollama, or Claude (haiku, sonnet, opus) through the
+  Claude Code CLI on your subscription. A Claude brain is marked "in the cloud" and lasts until
+  you switch back or NOVA restarts.
+- **Talks.** Every conversation, with sources and timings per answer.
+- **Runs**. Agent runs on opencode (default), Claude, or Claude Code on a local Ollama
+  model, executed by NOVA's own runner. Start one with the **Run** button (Ctrl+Enter), with
+  "start a run: …", "/run …" or "/<skill> …" (these ask once before starting), or from the Runs
+  room. Each run shows its steps ticking off, elapsed time, tokens and cost; Stop, Reply (same
+  agent session), Resume after a failure, Restart. A run that fails on opencode is retried once
+  on Claude; a Claude run that hits its usage limit is retried once on opencode.
+  Attach text, images or PDFs to a new run (Attach files, drop them on the form, or paste an
+  image; 10 MB each, 10 per run). They are kept in `~/.local/share/nova/uploads/`; small text is
+  put in the prompt, the rest is named by path, and a PDF also gets its text from `pdftotext`
+  (poppler) so a model that can't read PDFs still has it. The runner deletes them once no run
+  needs them: 14 days after the last run that used them ended, or a day after an upload that
+  never made it into a run (removing a file from the form, or Cancel, deletes it at once).
+- **Projects** (Runs room, Projects tab). A project is several git repos that form one system (say
+  a CLI, the API it reports to and a web app), with a few lines on how they fit together. A run
+  on a project gets a fresh worktree of each repo on the branch `nova/<run-id>`, in
+  `~/.local/share/nova/projects/`, plus a `CLAUDE.md`/`AGENTS.md` describing the parts. After the
+  agent finishes, NOVA commits anything left over and runs each repo's test command. The run page
+  shows the change per repo (commits, files, diff, tests); **Merge all** fast-forwards every base
+  branch or none of them, **Discard** throws the change away. "Work in place" (and every plan-only
+  run) uses your own checkouts instead, with no branches.
+- **Memory**. The memory facts every agent uses, with full-text search, a character budget and
+  a user model: `/api/memory/*`, and the `memory_*` tools in NOVA's MCP server (`bin/nova-mcp.py`).
+- **Schedules**. The chores (memory pass every 6 h, health-check and
+  skill-lifecycle on Mondays, dream on the 1st) and your own timed runs, in a Schedules tab in
+  the Runs room: next run, last run, Run now, Pause, Delete, and a form for a new one (cron or a
+  date and time). NOVA's runner also queues the self-improvement reviews the Claude Code session
+  hook asks for (at most 1 an hour, 3 a day).
+- **Skills**. Every skill (yours, archived, quarantined, plugins) with a security scan that
+  runs before anything is written: filters, a skill's text and findings, Activate / Make inactive /
+  Archive / Restore / Delete / Trust, drafts to approve or reject, plugins on/off, "scan all". Agents
+  write skills through NOVA's `skill_*` tools, so the scan always runs.
+- **Home**. Home Assistant through NOVA with safety rules (what can be
+  controlled, locks/alarms/garage doors need `confirm`, blocked services, one device per call) and
+  an action log: Tuya switches, cameras (still picture, live view, privacy, pan/tilt), and the
+  `/api/home/*` API the agents' `home_*` tools call. NOVA talks to HA at the address you set with a
+  fresh request each time, so there is no held connection to lose.
+- **Connections**, at the top of the Overview: every connection orbits NOVA's reactor in 3D
+  (brains closest, agent tools furthest), with a one-line verdict and a named list that is the keyboard
+  and screen-reader twin of the scene. The live state of everything NOVA depends on:
+  Ollama, Claude Code (login, usage limit), opencode, NOVA's runner, headroom, Home Assistant, Tuya's cloud, the vault and index, Jev (from its logs), and the
+  MCP servers agents use (started as Claude Code starts them). `GET /api/connections` (`?fresh=1`).
+- **Kitchen.** Monsieur Cuisine recipes inside NOVA: search the public Lidl/Tecpal catalogue, open a
+  recipe, read reviews, keep favorites, edit your own recipes, plan the week and build a shopping
+  list. The Runs page suggests meals too.
+- **Preflight and drill.** Live checks with a latency budget, and proof that a turn stayed on
+  this machine.
+
+## Kitchen
+
+NOVA Kitchen brings Monsieur Cuisine Smart (MC3.0) recipes into NOVA. Public search, recipes and reviews
+need no login; favorites and your own recipes use your Lidl session.
+
+- **On the Runs page** the prompt box suggests meals. Try "what can I cook with chicken and rice in 30
+  minutes" and pick a recipe from the answer.
+- **In the chat box** a meal request ("co na obiad?", "dinner ideas") does not go to the local model,
+  which has no recipe tools: it proposes a run with the `kitchen-meals` skill, which you start with one
+  click. Start the message with `chat:` to ask the local chat anyway.
+- **The Kitchen room** has tabs for search, favorites, my recipes (an editor), the planner and the
+  shopping list.
+- **Login** is manual: run `nova kitchen login` on the NOVA machine. It opens a real browser, you log in to
+  Lidl yourself, and NOVA keeps only the session cookies. No password is stored. Session files live
+  under `~/.local/share/nova/kitchen` (files 0600, folders 0700); the browser profile is
+  `kitchen/profile`, not the spec's `browser-profile`. `nova kitchen status` shows the state.
+  `nova kitchen discover` records a scrubbed HAR (cookies, tokens and personal data removed) while you
+  browse. `nova kitchen capture` is not a HAR: it makes up to 6 read-only calls 1.5 s apart and writes
+  each answer as a scrubbed JSON fixture under `tests/fixtures/kitchen/captured/`. Both are for finding
+  out what Lidl changed.
+- **Pacing** keeps NOVA polite: one read per second, one write per 3 seconds, and a call that would
+  wait more than 10 seconds fails with 429. Answers are cached: filters and options 7 days, a recipe
+  1 day, reviews 1 hour, a search 10 minutes.
+- **Images** go through NOVA's image proxy (`/api/kitchen/v1/img?u=...`), which only fetches from an
+  allowlist of Tecpal and Google Cloud Storage hosts and refuses everything else with 400. The Tecpal
+  CDN does not send its intermediate certificate, so the Sectigo DV R36 intermediate is bundled
+  (`src/nova/kitchen_certs/`) and trusted only for that connection.
+- **The planner and the shopping list are NOVA-local.** They are not synced to Lidl.
+- **Writes to Lidl** (favorites, your recipes) happen only on an explicit action of yours. Publish,
+  submit for review, delete and restore ask first; saving a draft and the favorite heart act on the
+  click. Agents can add favorites through the `kitchen_favorite_add` tool.
+- **Agent tools** (`bin/nova-mcp.py`) answer searches and favorites with one compact line per recipe, no
+  pictures; `kitchen_cards` then returns the picture snippets for the ids the agent picks.
+  `kitchen_search` takes `source: "official"` to leave out community recipes.
+- **API for a phone app:** everything is under `/api/kitchen/v1`. A phone reaches it through the LAN
+  listener, behind NOVA's login (see `[remote]`).
+- **Config:** the `[kitchen]` block in `nova.toml` (`enabled`, `language`, `device`).
+- **Attribution:** the Tecpal client, the login and the device programs are ported from pgreda's
+  Unofficial-Monsieur-Cuisine-MCP (Apache-2.0); see `NOTICE`.
+
+## Requirements
+
+- Linux (tested on Fedora 45; macOS is not supported yet).
+- `git`, `uv` and Node.js with `npm` (Fedora: `sudo dnf install git uv nodejs-npm curl`).
+- Optional: Ollama (a local model), Home Assistant, an agent CLI (Claude Code, opencode, Cursor, Codex).
+  Whatever is not set up shows as `off` in preflight, with how to add it.
+
+## Install
+
+```bash
+git clone https://github.com/Arthus1/ai-nova.git nova
+cd nova
+scripts/install.sh
+```
+
+The installer asks a few questions, each with a default: where your notes are (an Obsidian vault, a new starter
+folder, or none), a local model through Ollama, which coding agents to install, and whether services should start
+NOVA at boot. It ends with `uv run nova preflight`. Run it again any time: it skips what is done and keeps what you
+set in `~/.config/nova/nova.toml`. `scripts/install.sh --yes` takes every default; the top of the script lists the
+flags. Logging in to an agent is yours to do.
+
+Without the installer:
+
+```bash
+uv python install 3.13                                  # if uv finds no Python 3.13
+uv sync
+npm --prefix ui install && npm --prefix ui run build
+mkdir -p ~/.config/nova && cp config/nova.example.toml ~/.config/nova/nova.toml
+uv run nova serve                                       # http://127.0.0.1:4700
+uv run nova runner                                      # in a second terminal: runs agent jobs
+```
+
+## First run
+
+Open http://127.0.0.1:4700. Press `/` to type a question, Enter to send, Esc to stop an answer.
+`uv run nova preflight` makes real calls against the running core and exits 1 on any failure. A check that
+says `off` is not a failure: that part is not configured (no notes folder, no Ollama, no Home Assistant, ...) and
+the line says how to turn it on. "Done" means preflight passes.
+
+## Configuration
+
+Settings live in `~/.config/nova/nova.toml`; every key is documented in
+[`config/nova.example.toml`](../config/nova.example.toml). NOVA's data (index, conversations, runs, memory, token)
+is under `~/.local/share/nova/`. Your notes are read only.
+
+## Agents
+
+Runs execute through NOVA's own runner (`uv run nova runner`) on Claude Code, opencode (any provider it is set up
+for), Cursor or Codex, or on a local model. Pick a backend and model per run, or pin one for the whole machine
+with `[runs] pin = "<backend>"` in `nova.toml`: every run and chore then goes to it, with no fallback. Agents
+reach NOVA's memory, skills, Home, Kitchen and player through the MCP server `bin/nova-mcp.py`.
+
+## Security notes
+
+- NOVA listens on 127.0.0.1 only, and 127.0.0.1 needs no login.
+- Using it from the LAN is opt-in (`[remote]`): HTTPS with a certificate NOVA makes, and a password you set with
+  `uv run nova password`. Everything on the LAN listener except the login page requires a session.
+- Agents and hooks call NOVA with a token (`X-Nova-Token`), made on the first start in
+  `~/.local/share/nova/secret`.
+- Every outbound HTTP call goes through one gate with a registered reason. `uv run nova drill` runs one turn
+  and lists every connection it opened and what needs the network.
+- Skills are scanned before anything is written, and agents write them only through NOVA's `skill_*` tools.
+- Voice: the microphone is read only while Voice is on, text without the wake phrase is dropped, and audio
+  stays in memory.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `uv run nova serve` | Run the core and serve the UI on 127.0.0.1:4700 |
+| `uv run nova runner` | Run agent jobs started in NOVA |
+| `uv run nova password` | Set the password for using NOVA from the LAN |
+| `uv run nova tls` | Make or renew the LAN certificate; shows where NOVA's CA file is |
+| `uv run nova index` | Rebuild the index and print counts |
+| `uv run nova preflight` | Real calls against the running core; exits 1 on any failure |
+| `uv run nova drill` | One turn, every connection it opened, and what needs the network |
+| `scripts/install-service.sh` | Write systemd user units for the core and the runner (does not enable them) |
+
+## Development
+
+```bash
+uv sync && npm --prefix ui install
+uv run pytest -q            # Python tests
+npm --prefix ui test        # UI tests
+scripts/dev.sh              # core with reload + Vite dev server on :5173
+```
+
+Tests use fakes and a throwaway HOME. See [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+## License
+
+GPL-3.0-or-later. Copyright NOVA contributors. See [LICENSE](../LICENSE). Kitchen includes code ported from an
+Apache-2.0 project; see `NOTICE`.

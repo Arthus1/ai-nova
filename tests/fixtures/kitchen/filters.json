@@ -1,0 +1,398 @@
+{
+ "code": 0,
+ "message": "Available recipe filters are returned",
+ "data": {
+  "filters": [
+   {
+    "identifier": "deviceType",
+    "type": "single",
+    "from": null,
+    "to": null,
+    "options": [
+     {
+      "identifier": "MC0.5",
+      "name": "Monsieur Cuisine compact",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 1
+     },
+     {
+      "identifier": "MC1.1",
+      "name": "Monsieur Cuisine édition plus",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 2
+     },
+     {
+      "identifier": "MC2.0",
+      "name": "Monsieur Cuisine connect",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 3
+     },
+     {
+      "identifier": "MC3.0",
+      "name": "Monsieur Cuisine smart",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 4
+     }
+    ],
+    "name": "Device Type",
+    "order": 0,
+    "iconUrl": null
+   },
+   {
+    "identifier": "category",
+    "type": "multiple",
+    "from": null,
+    "to": null,
+    "options": [
+     {
+      "identifier": "577",
+      "name": "Dania wegańskie",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 0
+     },
+     {
+      "identifier": "586",
+      "name": "Dania wegetariańskie",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 0
+     },
+     {
+      "identifier": "559",
+      "name": "Przystawka do krojenia warzyw",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 1
+     },
+     {
+      "identifier": "222",
+      "name": "Sosy i dipy",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 1
+     },
+     {
+      "identifier": "567",
+      "name": "Sokownik parowy",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 2
+     },
+     {
+      "identifier": "230",
+      "name": "Zupy & danie jednogarnkowe",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 2
+     },
+     {
+      "identifier": "238",
+      "name": "Sałatki",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 3
+     },
+     {
+      "identifier": "246",
+      "name": "Dodatki",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 4
+     },
+     {
+      "identifier": "254",
+      "name": "Przekąski",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 5
+     },
+     {
+      "identifier": "262",
+      "name": "Dania główne",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 6
+     },
+     {
+      "identifier": "270",
+      "name": "Potrawy dla niemowląt",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 7
+     },
+     {
+      "identifier": "278",
+      "name": "Napoje",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 8
+     },
+     {
+      "identifier": "286",
+      "name": "One-Pot / All-in-One",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 9
+     },
+     {
+      "identifier": "310",
+      "name": "Desery",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 11
+     },
+     {
+      "identifier": "318",
+      "name": "Wypieki",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 12
+     },
+     {
+      "identifier": "326",
+      "name": "Śniadania",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 13
+     },
+     {
+      "identifier": "334",
+      "name": "Kolacje",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 14
+     },
+     {
+      "identifier": "342",
+      "name": "Przystawki",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 15
+     },
+     {
+      "identifier": "350",
+      "name": "Dżemy i galaretki",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 16
+     },
+     {
+      "identifier": "478",
+      "name": "Kuchnia niemiecka",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 17
+     },
+     {
+      "identifier": "479",
+      "name": "Kuchnia francuska",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 18
+     },
+     {
+      "identifier": "480",
+      "name": "Kuchnia włoska",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 19
+     },
+     {
+      "identifier": "481",
+      "name": "Kuchnia polska",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 20
+     },
+     {
+      "identifier": "505",
+      "name": "Kuchnia hiszpańska",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 21
+     }
+    ],
+    "name": "Meal Type",
+    "order": 10,
+    "iconUrl": "https://storage.googleapis.com/mc-recipe-web-prod/api/icons/filter/cusineType_2x.png"
+   },
+   {
+    "identifier": "ingredientCategory",
+    "type": "multiple",
+    "from": null,
+    "to": null,
+    "options": [
+     {
+      "identifier": "428",
+      "name": "Ryby",
+      "iconUrl": "https://mc-web-content-cdn.tecpal.com/wp-content/uploads/2021/03/18104620/icingredientfish.png",
+      "iconPressUrl": "https://mc-web-content-cdn.tecpal.com/wp-content/uploads/2021/03/18104654/icingredientfishwhite.png",
+      "order": 1
+     },
+     {
+      "identifier": "429",
+      "name": "Owoce morza",
+      "iconUrl": "https://mc-web-content-cdn.tecpal.com/directus/9731b103-9846-4c2e-bb66-7b8921909e59.png",
+      "iconPressUrl": "https://mc-web-content-cdn.tecpal.com/directus/74cfc8e3-9f81-436c-89da-b2722bedb2a7.png",
+      "order": 2
+     },
+     {
+      "identifier": "430",
+      "name": "Makarony",
+      "iconUrl": "https://mc-web-content-cdn.tecpal.com/directus/4c9cff6a-91f9-42c6-8f7d-5df7765b7149.png",
+      "iconPressUrl": "https://mc-web-content-cdn.tecpal.com/directus/9c9b41e8-eb9b-4a00-80da-d2003770f867.png",
+      "order": 3
+     },
+     {
+      "identifier": "431",
+      "name": "Warzywa",
+      "iconUrl": "https://mc-web-content-cdn.tecpal.com/wp-content/uploads/2021/03/18111413/icingredientveggies.png",
+      "iconPressUrl": "https://mc-web-content-cdn.tecpal.com/wp-content/uploads/2021/03/18111425/icingredientveggieswhite.png",
+      "order": 4
+     },
+     {
+      "identifier": "432",
+      "name": "Ziemniaki",
+      "iconUrl": "https://mc-web-content-cdn.tecpal.com/directus/e8975b0b-023e-4734-ad4f-4c130ab14328.png",
+      "iconPressUrl": "https://mc-web-content-cdn.tecpal.com/directus/f787e6b8-2a98-450a-a649-c017418d9d09.png",
+      "order": 5
+     },
+     {
+      "identifier": "433",
+      "name": "Wołowina",
+      "iconUrl": "https://mc-web-content-cdn.tecpal.com/directus/46c58fc8-25b3-45bf-8170-b33718c589f6.png",
+      "iconPressUrl": "https://mc-web-content-cdn.tecpal.com/directus/c8a31197-a576-455e-ac3e-0df6ebc8c368.png",
+      "order": 6
+     },
+     {
+      "identifier": "434",
+      "name": "Wieprzowina",
+      "iconUrl": "https://mc-web-content-cdn.tecpal.com/wp-content/uploads/2020/03/24114854/pork_inactive.png",
+      "iconPressUrl": "https://mc-web-content-cdn.tecpal.com/wp-content/uploads/2020/03/24114852/pork_active.png",
+      "order": 7
+     },
+     {
+      "identifier": "435",
+      "name": "Drób",
+      "iconUrl": "https://mc-web-content-cdn.tecpal.com/directus/e8197d5b-0117-4909-bdea-21d3f36babe5.png",
+      "iconPressUrl": "https://mc-web-content-cdn.tecpal.com/directus/51038a38-1e59-4386-a333-28f60988658e.png",
+      "order": 8
+     },
+     {
+      "identifier": "436",
+      "name": "Jagnięcina",
+      "iconUrl": "https://mc-web-content-cdn.tecpal.com/directus/9245b06f-d0c5-40cb-b359-662074585ad6.png",
+      "iconPressUrl": "https://mc-web-content-cdn.tecpal.com/directus/a7caadd8-ad6a-4d37-898b-4bdaa834950b.png",
+      "order": 9
+     },
+     {
+      "identifier": "437",
+      "name": "Produkty mleczne",
+      "iconUrl": "https://mc-web-content-cdn.tecpal.com/wp-content/uploads/2021/03/18104001/icingredientdairy.png",
+      "iconPressUrl": "https://mc-web-content-cdn.tecpal.com/wp-content/uploads/2021/03/18104106/icingredientdairywhite.png",
+      "order": 10
+     },
+     {
+      "identifier": "438",
+      "name": "Grzyby",
+      "iconUrl": "https://mc-web-content-cdn.tecpal.com/directus/b152c9c9-a876-4f94-8942-5b4cce35d976.png",
+      "iconPressUrl": "https://mc-web-content-cdn.tecpal.com/directus/be02334b-26e1-41a9-bb1f-fd64293774b5.png",
+      "order": 11
+     },
+     {
+      "identifier": "439",
+      "name": "Owoce",
+      "iconUrl": "https://mc-web-content-cdn.tecpal.com/wp-content/uploads/2021/03/18104947/icingredientfruit.png",
+      "iconPressUrl": "https://mc-web-content-cdn.tecpal.com/wp-content/uploads/2021/03/18105004/icingredientfruitwhite.png",
+      "order": 12
+     },
+     {
+      "identifier": "440",
+      "name": "Ryż i zboża",
+      "iconUrl": "https://mc-web-content-cdn.tecpal.com/wp-content/uploads/2021/03/30151502/microsoftteams-image-25.png",
+      "iconPressUrl": "https://mc-web-content-cdn.tecpal.com/wp-content/uploads/2021/03/30151527/microsoftteams-image-26.png",
+      "order": 13
+     }
+    ],
+    "name": "Ingredients",
+    "order": 20,
+    "iconUrl": "https://storage.googleapis.com/mc-recipe-web-prod/api/icons/filter/ingredients_2x.png"
+   },
+   {
+    "identifier": "duration",
+    "type": "range",
+    "from": 1,
+    "to": 18000,
+    "options": null,
+    "name": "Ready In",
+    "order": 30,
+    "iconUrl": "https://storage.googleapis.com/mc-recipe-web-prod/api/icons/filter/cookingtime_2x.png"
+   },
+   {
+    "identifier": "complexity",
+    "type": "single",
+    "from": null,
+    "to": null,
+    "options": [
+     {
+      "identifier": "łatwe",
+      "name": "łatwe",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 1
+     },
+     {
+      "identifier": "średnio trudne",
+      "name": "średnio trudne",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 2
+     },
+     {
+      "identifier": "trudne",
+      "name": "trudne",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 3
+     }
+    ],
+    "name": "Level",
+    "order": 40,
+    "iconUrl": "https://storage.googleapis.com/mc-recipe-web-prod/api/icons/filter/level_2x.png"
+   },
+   {
+    "identifier": "media",
+    "type": "single",
+    "from": null,
+    "to": null,
+    "options": [
+     {
+      "identifier": "video",
+      "name": "Video Recipe",
+      "iconUrl": null,
+      "iconPressUrl": null,
+      "order": 0
+     }
+    ],
+    "name": "Media",
+    "order": 50,
+    "iconUrl": null
+   },
+   {
+    "identifier": "rating",
+    "type": "range",
+    "from": 0,
+    "to": 5,
+    "options": null,
+    "name": "Minimum Rating",
+    "order": 60,
+    "iconUrl": "https://storage.googleapis.com/mc-recipe-web-prod/api/icons/filter/rating_2x.png"
+   }
+  ]
+ }
+}

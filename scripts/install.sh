@@ -1,0 +1,328 @@
+#!/usr/bin/env bash
+# Interactive, idempotent installer for a fresh Linux machine (Fedora first). Run it from the repo:
+#   scripts/install.sh [--yes] [--notes existing:PATH|starter:PATH|none] [--ollama yes|no]
+#                      [--services yes|no] [--linger yes|no] [--agents opencode,claude,codex,cursor|none]
+# Every question shows what it is for and a default. A flag answers its question without asking;
+# --yes takes the default for every question left. A re-run skips what is done and only fills
+# nova.toml keys that are unset. git, uv and node are the user's to install, never installed here. Coding
+# agents are installed only after a yes for each one (--agents answers those questions); never with sudo.
+set -euo pipefail
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$repo"
+conf_dir="$HOME/.config/nova"
+conf="$conf_dir/nova.toml"
+helper="$repo/scripts/install_config.py"
+
+yes=0 notes="" ollama_answer="" services="" linger="" agents_answer=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --yes) yes=1 ;;
+    --notes) notes="${2:?--notes needs a value}"; shift ;;
+    --ollama) ollama_answer="${2:?--ollama needs yes or no}"; shift ;;
+    --services) services="${2:?--services needs yes or no}"; shift ;;
+    --linger) linger="${2:?--linger needs yes or no}"; shift ;;
+    --agents) agents_answer="${2:?--agents needs a list (opencode,claude,codex,cursor) or none}"; shift ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+if [ -n "$agents_answer" ] && [ "$agents_answer" != none ]; then
+  IFS=, read -r -a listed <<<"$agents_answer"
+  for name in "${listed[@]}"; do
+    case "$name" in opencode|claude|codex|cursor) ;; *) echo "unknown agent: $name (use opencode, claude, codex, cursor or none)" >&2; exit 2 ;; esac
+  done
+fi
+
+say() { printf '%s\n' "$*"; }
+step() { printf '\n== %s\n' "$*"; }
+
+# ask VAR "explanation" "question" default [sudo]  -- VAR already set (by a flag) is kept; else --yes or Enter takes
+# the default. Without a terminal and without --yes nobody can answer, so a question marked "sudo" (it would run
+# sudo) defaults to no: the command is printed instead.
+ask() {
+  local var="$1" why="$2" question="$3" default="$4" risky="${5:-}" reply=""
+  if [ -n "${!var}" ]; then return; fi
+  say "$why"
+  if [ "$yes" = 1 ]; then printf -v "$var" '%s' "$default"; return; fi
+  if [ ! -t 0 ]; then
+    [ -n "$risky" ] && default=no
+    printf -v "$var" '%s' "$default"; return
+  fi
+  read -r -p "$question [$default] " reply || true
+  printf -v "$var" '%s' "${reply:-$default}"
+}
+
+yesno() { [ "$1" = yes ] || [ "$1" = y ]; }
+# set_conf SECTION KEY [--list] VALUE...  -- raw values; the helper encodes them as TOML
+set_conf() { uv run python "$helper" set "$conf" "$@" >/dev/null; }
+
+was_running=""
+systemctl --user is-active --quiet nova 2>/dev/null && was_running=1
+
+# 1. prerequisites -----------------------------------------------------------------------------------
+step "Prerequisites"
+missing=()
+for tool in git uv node npm curl; do command -v "$tool" >/dev/null 2>&1 || missing+=("$tool"); done
+if [ ${#missing[@]} -gt 0 ]; then
+  say "Missing: ${missing[*]}"
+  if command -v dnf >/dev/null 2>&1; then
+    say "Install them with: sudo dnf install git uv nodejs-npm curl"
+  else
+    say "Install them with your package manager (git, uv, Node.js with npm, curl), then run this again."
+  fi
+  exit 1
+fi
+say "git, uv, node, npm and curl found."
+
+# 2. python ------------------------------------------------------------------------------------------
+step "Python 3.13"
+uv python find 3.13 >/dev/null 2>&1 || uv python install 3.13
+
+# 3. build -------------------------------------------------------------------------------------------
+step "Building NOVA"
+uv sync
+if [ -f ui/package-lock.json ]; then npm --prefix ui ci; else npm --prefix ui install; fi
+npm --prefix ui run build
+
+# 4. config ------------------------------------------------------------------------------------------
+step "Config"
+mkdir -p "$conf_dir"
+if [ -f "$conf" ]; then conf_before="$(cksum < "$conf")"; say "$conf exists; only unset keys will be filled."; else cp config/nova.example.toml "$conf"; conf_before="$(cksum < "$conf")"; say "Created $conf"; fi
+
+# 5. notes -------------------------------------------------------------------------------------------
+step "Notes (the AI brain)"
+ask notes "NOVA indexes a folder of Markdown notes (an Obsidian vault works as it is). They make the 3D brain,
+and the chat answers from them. Open Brain is not supported yet.
+Options: existing:PATH (use a vault you have), starter:PATH (make a small new one), none." \
+  "Notes (existing:PATH | starter:PATH | none)" "starter:$HOME/Documents/NOVA"
+case "$notes" in
+  existing:*)
+    vault="${notes#existing:}"; vault="${vault/#\~/$HOME}"
+    [ -d "$vault" ] || { say "No such folder: $vault"; exit 1; }
+    folders=()
+    if [ -d "$vault/AI Brain" ]; then folders=("AI Brain")
+    else
+      for d in "$vault"/*/; do
+        d="${d%/}"
+        [ -d "$d" ] && [ ! -L "$d" ] || continue
+        name="$(basename "$d")"; case "$name" in .*) continue ;; esac
+        folders+=("$name")
+      done
+    fi
+    set_conf vault dir "$vault"; set_conf vault include --list "${folders[@]}"
+    say "Using $vault, indexing: ${folders[*]:-nothing}." ;;
+  starter:*)
+    vault="${notes#starter:}"; vault="${vault/#\~/$HOME}"
+    for d in Repos Tools Errors Decisions Learnings Queries; do mkdir -p "$vault/AI Brain/$d"; done
+    [ -f "$vault/AI Brain/hot.md" ] || printf '# Hot\n\nWhat is in play right now. Keep it short; NOVA reads it first.\n' > "$vault/AI Brain/hot.md"
+    [ -f "$vault/AI Brain/_index.md" ] || printf '# Index\n\nOne line per note, grouped by folder: Repos, Tools, Errors, Decisions, Learnings, Queries.\n' > "$vault/AI Brain/_index.md"
+    if [ ! -f "$vault/AI Brain/Learnings/Welcome to NOVA.md" ]; then
+      cat > "$vault/AI Brain/Learnings/Welcome to NOVA.md" <<NOTE
+---
+tags: [nova, welcome]
+---
+# Welcome to NOVA
+
+NOVA is a local assistant for this machine. It shows your notes as a 3D brain and answers questions from them,
+saying which note each answer came from.
+
+NOVA's settings are in $conf. The notes it reads are in $vault/AI Brain.
+Add a Markdown note to any folder there and NOVA indexes it. Say "remember that ..." in the chat to save a fact.
+NOTE
+    fi
+    set_conf vault dir "$vault"; set_conf vault include --list "AI Brain"
+    say "Starter notes in $vault/AI Brain." ;;
+  none) say "No notes folder. Set [vault] dir in $conf any time." ;;
+  *) say "Unknown --notes value: $notes"; exit 2 ;;
+esac
+
+# 6. local model -------------------------------------------------------------------------------------
+step "Local model (Ollama)"
+# the model for this machine's memory, then smaller ones, then the older qwen3 family (works on older Ollama)
+mem_kb="$(awk '/^MemTotal:/ {print $2}' "${NOVA_INSTALL_MEMINFO:-/proc/meminfo}" 2>/dev/null || echo 0)"
+gb=$(( mem_kb / 1024 / 1024 ))
+if [ "$gb" -ge 16 ]; then models=(qwen3.5:9b qwen3.5:4b qwen3.5:2b qwen3:8b qwen3:4b qwen3:1.7b qwen3:0.6b)
+elif [ "$gb" -ge 8 ]; then models=(qwen3.5:4b qwen3.5:2b qwen3:4b qwen3:1.7b qwen3:0.6b)
+else models=(qwen3.5:2b qwen3:1.7b qwen3:0.6b); fi
+ask ollama_answer "The chat's fast brain is a small model that runs on this machine through Ollama. Without
+it NOVA can use Claude as the brain ([brain] boot = \"claude:haiku\"), but nothing answers until one is set up." \
+  "Set up Ollama and a model now?" yes sudo
+if yesno "$ollama_answer"; then
+  if ! command -v ollama >/dev/null 2>&1; then
+    if command -v dnf >/dev/null 2>&1 && dnf info ollama >/dev/null 2>&1; then
+      sudo dnf install -y ollama
+    else
+      # a script from the internet: never run by a flag or --yes, only after "yes" is typed at a terminal
+      say "Ollama's official installer: curl -fsSL https://ollama.com/install.sh | sh"
+      go=""
+      if [ "$yes" != 1 ] && [ -t 0 ]; then read -r -p "Type yes to run it now: " go || true; fi
+      if [ "$go" = yes ]; then curl -fsSL https://ollama.com/install.sh | sh
+      else say "Not run. Run it yourself if you trust it, then run scripts/install.sh again."; fi
+    fi
+  fi
+  if ! command -v ollama >/dev/null 2>&1; then
+    say "Ollama is not installed: install it (https://ollama.com/download), then run this again."
+  else
+    if systemctl list-unit-files ollama.service 2>/dev/null | grep -q ollama; then
+      sudo systemctl enable --now ollama
+    else
+      say "Start Ollama with: ollama serve"
+    fi
+    # a just-started Ollama takes a moment to listen; a pull before that fails like a missing model
+    for _ in $(seq 1 30); do ollama list >/dev/null 2>&1 && break; sleep 1; done
+    pulled=""; newer=""
+    for m in "${models[@]}"; do
+      say "Pulling $m ($gb GB of memory here)..."
+      if [ -t 1 ]; then
+        if ollama pull "$m"; then pulled="$m"; break; fi
+        pull_out=""
+      else  # not a terminal: ollama's progress bar would fill the log with escape codes
+        if pull_out="$(ollama pull "$m" 2>&1)"; then
+          pulled="$m"; say "$(printf '%s' "$pull_out" | tr '\r' '\n' | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | grep -v '^$' | tail -1)"; break
+        fi
+        say "$(printf '%s' "$pull_out" | tr '\r' '\n' | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | grep -v '^$' | tail -1)"
+      fi
+      say "Could not pull $m."
+      if printf '%s' "$pull_out" | grep -q "requires a newer version of Ollama" && [ -z "$newer" ]; then
+        newer=1
+        say "This Ollama is too old for $m (it needs a newer version); the official installer from ollama.com has newer ones."
+      fi
+    done
+    if [ -n "$pulled" ]; then
+      set_conf brain boot --replace-if "ollama:qwen3.5:9b" "ollama:$pulled"
+      say "Brain: ollama:$pulled"
+    else
+      say "No model could be pulled. Try later: ollama pull ${models[-1]}, then set [brain] boot in $conf."
+    fi
+  fi
+else
+  say "Later: install Ollama (https://ollama.com/download), run: ollama pull ${models[0]},"
+  say "then set [brain] boot = \"ollama:${models[0]}\" in $conf."
+fi
+
+# 7. agents ------------------------------------------------------------------------------------------
+step "Agents"
+say "NOVA runs coding agents through their command-line tools: Claude Code, opencode, Cursor and OpenAI's Codex."
+say "Each one needs its own account or login, which is yours to do. opencode also has free models that need none."
+found_agent=""
+installed_here=()
+for entry in "claude:Claude Code" "opencode:opencode" "cursor-agent:Cursor agent" "agent:Cursor agent (agent)" "codex:Codex CLI"; do
+  bin="${entry%%:*}"
+  if command -v "$bin" >/dev/null 2>&1; then
+    say "  found    $bin"
+    case "$bin" in claude|opencode) found_agent=1 ;; esac
+  else say "  missing  $bin"; fi
+done
+
+# want_agent NAME LABEL  -- one question per missing agent, default no. --agents answers it; --yes never does.
+want_agent() {
+  local reply=""
+  if [ -n "$agents_answer" ]; then case ",$agents_answer," in *",$1,"*) return 0 ;; esac; return 1; fi
+  if [ "$yes" = 1 ] || [ ! -t 0 ]; then return 1; fi
+  read -r -p "Install $2 now? [no] " reply || true
+  yesno "${reply:-no}"
+}
+# npm_agent NAME LABEL BIN PACKAGE LOGIN  -- into ~/.local (no sudo), then the service finds it by its path in nova.toml
+# conf_path SECTION KEY PATH  -- a failed write must not stop the run: the login lines still have to print
+conf_path() {
+  set_conf "$1" "$2" "$3" || say "Could not write $2 to $conf: set it yourself: [$1] $2 = \"$3\""
+}
+npm_agent() {
+  command -v "$3" >/dev/null 2>&1 && return
+  want_agent "$1" "$2" || return 0
+  if ! npm install -g --prefix "$HOME/.local" "$4"; then
+    say "Installing $2 did not work. Try it yourself: npm install -g --prefix \"\$HOME/.local\" $4"
+  elif [ ! -x "$HOME/.local/bin/$3" ]; then
+    say "npm finished but $3 is not in ~/.local/bin: look for it with: npm prefix -g, then run scripts/install.sh again."
+  else
+    installed_here+=("$2: $5")
+    case "$1" in claude|opencode) found_agent=1 ;; esac
+    # the services start with their own PATH, so NOVA is told where the program is
+    case "$1" in
+      opencode) conf_path runs opencode_bin "$HOME/.local/bin/$3" ;;
+      claude) conf_path claude bin "$HOME/.local/bin/$3" ;;
+      codex) conf_path codex bin "$HOME/.local/bin/$3" ;;
+    esac
+    case ":$PATH:" in *":$HOME/.local/bin:"*) ;;
+      *) say "$HOME/.local/bin is not on your PATH. Add it: echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.bashrc" ;;
+    esac
+  fi
+}
+npm_agent opencode "opencode" opencode opencode-ai "free models work without a login; for others run: opencode auth login"
+npm_agent claude "Claude Code" claude @anthropic-ai/claude-code "run claude once to log in"
+npm_agent codex "Codex" codex @openai/codex "run: codex login (or set OPENAI_API_KEY)"
+if ! command -v cursor-agent >/dev/null 2>&1 && ! command -v agent >/dev/null 2>&1 \
+   && { [ -z "$agents_answer" ] || want_agent cursor Cursor; }; then
+  # a script from the internet: never run by a flag or --yes, only after "yes" is typed at a terminal
+  say "Cursor's official installer: curl https://cursor.com/install -fsS | bash"
+  go=""
+  if [ -z "$agents_answer" ] && [ "$yes" != 1 ] && [ -t 0 ]; then read -r -p "Type yes to run it now: " go || true; fi
+  if [ "$go" = yes ] && curl https://cursor.com/install -fsS | bash; then
+    installed_here+=("Cursor: run: cursor-agent login")
+    if [ -x "$HOME/.local/bin/cursor-agent" ]; then conf_path cursor bin "$HOME/.local/bin/cursor-agent"; fi
+  else say "Not run. Run it yourself if you trust it, then run scripts/install.sh again."; fi
+fi
+if [ ${#installed_here[@]} -gt 0 ]; then
+  say "Installed here. Log in yourself:"
+  for line in "${installed_here[@]}"; do say "  $line"; done
+fi
+say "After installing one, run: uv run nova agents install   (connects it to NOVA: memory tools, hooks)"
+if [ -n "$found_agent" ]; then
+  connect=""
+  say "An agent is installed. Connecting edits that agent's own config."
+  if [ "$yes" = 1 ]; then connect=no; else read -r -p "Run uv run nova agents install now? [no] " connect || true; fi
+  if yesno "${connect:-no}"; then uv run nova agents install; fi
+fi
+
+# 8. services ----------------------------------------------------------------------------------------
+step "Services"
+ask services "NOVA runs as two systemd user services (the core and the runner), so it is there when you open it." \
+  "Install and start them?" yes
+if yesno "$services"; then
+  scripts/install-service.sh
+  systemctl --user daemon-reload
+  systemctl --user enable --now nova nova-runner
+  ask linger "Without linger, user services stop when you log out and do not start at boot." \
+    "Enable linger (needs sudo)?" yes sudo
+  if yesno "$linger"; then sudo loginctl enable-linger "$USER"
+  else say "Later: sudo loginctl enable-linger \"$USER\"   (keeps NOVA running after logout and starts it at boot)"; fi
+else
+  say "Later: scripts/install-service.sh, then systemctl --user enable --now nova nova-runner"
+  say "Or by hand: uv run nova serve, and in a second terminal uv run nova runner."
+fi
+
+# 9. check -------------------------------------------------------------------------------------------
+step "Check"
+port="$(uv run python "$helper" get "$conf" server port 4700)"
+url="http://127.0.0.1:$port"
+if ! yesno "$services"; then
+  say "Services not started here. Start NOVA, then run: uv run nova preflight"
+  say "NOVA will be at $url; config: $conf"
+  exit 0
+fi
+# a core that was already running has the old config in memory
+if [ -n "$was_running" ] && [ "$(cksum < "$conf")" != "$conf_before" ]; then
+  say "nova.toml changed: restarting NOVA."
+  systemctl --user restart nova nova-runner
+fi
+up=""
+for _ in $(seq 1 60); do
+  if curl -fs "$url/api/health" >/dev/null 2>&1; then up=1; break; fi
+  sleep 1
+done
+if [ -z "$up" ]; then
+  say "NOVA did not answer at $url within 60 s. See: journalctl --user -u nova"
+  exit 1
+fi
+out="$(uv run nova preflight 2>&1 || true)"
+off="$(printf '%s\n' "$out" | grep '^– ' || true)"
+say "$(printf '%s\n' "$out" | grep ' pass · ' | tail -1)"
+say ""
+say "NOVA is running: $url"
+say "Config: $conf"
+if [ -n "$off" ]; then
+  say "Not set up yet (optional):"
+  printf '%s\n' "$off" | sed 's/^/  /'
+fi
+exit 0

@@ -1,0 +1,391 @@
+{
+ "code": 0,
+ "message": "3 recipe bookmarks detail are returned",
+ "data": {
+  "language": "pl-PL",
+  "total": 60,
+  "resultNo": 3,
+  "pageSize": 3,
+  "currentPage": 1,
+  "totalPage": 20,
+  "bookmarks": [
+   {
+    "translationId": 118930,
+    "lastUpdated": "2026-01-01 00:00:00",
+    "recipe": {
+     "id": 278707,
+     "translationId": 118930,
+     "language": "pl-PL",
+     "author": {
+      "id": 1,
+      "name": "Autor",
+      "avatar": null
+     },
+     "name": "Francuska tarta z cukinią",
+     "status": "publish",
+     "deviceType": "MC2.0",
+     "deviceTypes": [
+      "MC2.0",
+      "MC3.0"
+     ],
+     "publishedDate": "2021-11-13 12:53:30",
+     "createdDate": "2021-11-13 12:53:30",
+     "lastUpdated": "2023-12-05 11:36:17",
+     "thumbnail": {
+      "landscape": "https://mc-web-content-cdn.tecpal.com/wp-content/uploads/2021/11/16203008/27602rezeptfoto.jpg",
+      "portrait": null,
+      "landscapeIsAiGenerated": false,
+      "portraitIsAiGenerated": false
+     },
+     "complexity": "łatwe",
+     "complexityLevel": 1,
+     "preparationDuration": 20,
+     "duration": 85,
+     "rating": 4.7,
+     "totalRating": 404,
+     "popularity": 1.91728,
+     "source": "official",
+     "media": null,
+     "url": "https://www.monsieur-cuisine.com/pl/recipe/francuska-tarta-z-cukinia",
+     "categories": [
+      {
+       "id": 222,
+       "name": "Sosy i dipy"
+      },
+      {
+       "id": 254,
+       "name": "Przekąski"
+      },
+      {
+       "id": 262,
+       "name": "Dania główne"
+      },
+      {
+       "id": 334,
+       "name": "Kolacje"
+      }
+     ],
+     "copyrightWatermark": null,
+     "detailsImage": {
+      "landscape": "https://mc-web-content-cdn.tecpal.com/wp-content/uploads/2021/11/16203008/27602rezeptfoto.jpg",
+      "portrait": null,
+      "landscapeIsAiGenerated": false,
+      "portraitIsAiGenerated": false
+     },
+     "tags": [],
+     "description": null,
+     "mediaArchiveUrl": "",
+     "mediaArchiveMd5": "",
+     "defaultServingSizeId": 1,
+     "servingSizes": [
+      {
+       "id": 1,
+       "amount": 4,
+       "servingUnit": "porcje",
+       "instruction": "Wszystkie składniki ciasta kruchego włożyć do pojemnika miksującego i wyrabiać (z zatkniętą miarką), ustawiwszy program ugniatanie/2 minuty.\r\n\r\nCiasto wyjąć z pojemnika miksującego, uformować kulę, włożyć ją na 30 minut do lodówki. Umyć pojemnik miksujący.\r\n\r\nSer comté pozbawić skórki, pokroić na 3-cm kawałki i włożyć do pojemnika miksującego. Rozdrabniać (z zatkniętą miarką) 8 sekund/prędkość 8. Przesypać ser do innego naczynia.\r\n\r\nDo pojemnika miksującego włożyć kozi twarożek i jajko. Tymianek umyć, otrząsnąć z wody, oberwać listki z łodyżek. Do pojemnika miksującego włożyć tymianek, musztardę, ½ łyżeczki soli i 3 szczypty pieprzu. Mieszać (z zatkniętą miarką) 10 sekund/prędkość 4.\r\n\r\nRozgrzać piekarnik do 200°C. Cukinie i pomidory oczyścić, umyć, osuszyć. Cukinie pokroić na plasterki grubości 0,5 cm. Z pomidorów usunąć szypułki, miąższ także pokroić na plasterki grubości 0,5 cm.\r\n\r\nCiasto cienko rozwałkować na posypanej mąką stolnicy i włożyć do natłuszczonej formy na tartę. Odciąć wystające brzegi.\r\n\r\nPlasterki warzyw rozłożyć w formie wachlarza na spodzie tarty. Polać mieszaniną twarożku i jajka. Posypać rozdrobnionym serem. Piec w rozgrzanym piekarniku 35 minut.\r\n\r\nRADA\nTarta najlepiej smakuje na ciepło albo gdy jest letnia. Można ją także spożywać na zimno.",
+       "preparationDuration": 20,
+       "duration": 85,
+       "steps": [
+        {
+         "id": 12630463,
+         "translationId": 1341266,
+         "step": 1,
+         "order": 0,
+         "name": "Do pojemnika miksującego włożyć ½ łyżeczki soli.",
+         "description": "Do pojemnika miksującego włożyć ½ łyżeczki soli.",
+         "video": null,
+         "deviceSetting": null,
+         "ingredients": []
+        }
+       ],
+       "ingredientGroups": [
+        {
+         "order": 0,
+         "id": 21914,
+         "name": "NA 4 PORCJE (1 FORMA DO TARTY Ø 28 cm)"
+        },
+        {
+         "order": 1,
+         "id": 21915,
+         "name": "CIASTO KRUCHE:"
+        },
+        {
+         "order": 2,
+         "id": 21916,
+         "name": "NADZIENIE:"
+        }
+       ],
+       "ingredients": [
+        {
+         "order": 0,
+         "amount": "",
+         "unit": "(brak)",
+         "systemIngredientId": 2808602,
+         "ingredientGroupId": 21914,
+         "name": "(brak)",
+         "iconUrl": "https://mc-web-content-cdn.tecpal.com/directus/Full-List-A-05.png",
+         "ingredientCategory": null
+        },
+        {
+         "order": 1,
+         "amount": "½",
+         "unit": "łyżeczki",
+         "systemIngredientId": 206169,
+         "ingredientGroupId": 21915,
+         "name": "sól",
+         "iconUrl": "https://mc-web-content-cdn.tecpal.com/directus/Full-List-A-05.png",
+         "ingredientCategory": null
+        }
+       ]
+      }
+     ],
+     "nutrients": [
+      {
+       "name": "Calories",
+       "unit": "kcal",
+       "amount": 578
+      },
+      {
+       "name": "Carbohydrate",
+       "unit": "g",
+       "amount": 39
+      },
+      {
+       "name": "Fat",
+       "unit": "g",
+       "amount": 38
+      },
+      {
+       "name": "Protein",
+       "unit": "g",
+       "amount": 21
+      }
+     ],
+     "servings": null,
+     "isDeleted": false
+    },
+    "listInfo": [
+     {
+      "listId": 100,
+      "name": "Lista 1",
+      "lastUpdated": "2026-01-01 00:00:00"
+     }
+    ]
+   },
+   {
+    "translationId": 69783,
+    "lastUpdated": "2026-01-01 00:00:00",
+    "recipe": {
+     "id": 128825,
+     "translationId": 69783,
+     "language": "pl-PL",
+     "author": {
+      "id": 1,
+      "name": "Autor",
+      "avatar": null
+     },
+     "name": "Penne z mielonym mięsem, grzybami i pomidorami",
+     "status": "publish",
+     "deviceType": "MC3.0",
+     "deviceTypes": [
+      "MC3.0"
+     ],
+     "publishedDate": "2021-02-27 12:38:49",
+     "createdDate": "2021-02-27 12:38:49",
+     "lastUpdated": "2025-08-06 03:06:14",
+     "thumbnail": {
+      "landscape": "https://mc-web-content-cdn.tecpal.com/wp-content/uploads/2021/02/27203852/24988rezeptfoto-5.jpg",
+      "portrait": null,
+      "landscapeIsAiGenerated": false,
+      "portraitIsAiGenerated": false
+     },
+     "complexity": "łatwe",
+     "complexityLevel": 1,
+     "preparationDuration": 10,
+     "duration": 37,
+     "rating": 4.5,
+     "totalRating": 2313,
+     "popularity": 2.37905,
+     "source": "official",
+     "media": null,
+     "url": "https://www.monsieur-cuisine.com/pl/recipe/penne-z-mielonym-miesem-grzybami-i-pomidorami",
+     "categories": [
+      {
+       "id": 262,
+       "name": "Dania główne"
+      },
+      {
+       "id": 334,
+       "name": "Kolacje"
+      }
+     ],
+     "copyrightWatermark": null,
+     "detailsImage": {
+      "landscape": "https://mc-web-content-cdn.tecpal.com/wp-content/uploads/2021/02/27203852/24988rezeptfoto-5.jpg",
+      "portrait": null,
+      "landscapeIsAiGenerated": false,
+      "portraitIsAiGenerated": false
+     },
+     "tags": [],
+     "description": null,
+     "mediaArchiveUrl": "",
+     "mediaArchiveMd5": "",
+     "defaultServingSizeId": 1,
+     "servingSizes": [
+      {
+       "id": 1,
+       "amount": 4,
+       "servingUnit": "porcje",
+       "instruction": "Suszone pomidory osączyć. Cebulę obrać, przekroić na pół i z osączonymi pomidorami rozdrabniać w pojemniku miksującym (z zatkniętą miarką) 8 sekund/prędkość 6, zgarnąć łopatką ze ścianek na dno pojemnika. Do pojemnika wlać olej, włożyć mięso mielone i smażyć wszystko (bez miarki), ustawiwszy program roast.\r\n\r\nW tym czasie pieczarki umyć i pokroić na ćwiartki. Do mięsa dodać ciepły bulion, pomidory z puszki, 1 łyżeczkę soli, szczyptę pieprzu, paprykę w proszku oraz cukier. Gotować to wszystko (z zatkniętą miarką) 8 minut/prędkość 2/100°C, potem dodać kluski i pieczarki. Wymieszać składniki łopatką, gotować wszystko (bez miarki), ustawiwszy reverse/czas podany na opakowaniu makaronu + 2 minuty/prędkość 1/100°C. Dla ochrony przed pryskaniem na pokrywie pojemnika umieścić wkład do gotowania. Pod koniec gotowania sprawdzić, czy kluski są miękkie, i czy płyn dostatecznie odparował. W razie potrzeby gotować jeszcze kilka minut. Potrawę przełożyć do miski, przed podaniem ostrożnie wymieszać i ponownie przyprawić solą i pieprzem.",
+       "preparationDuration": 10,
+       "duration": 37,
+       "steps": [
+        {
+         "id": 11378103,
+         "translationId": 84957,
+         "step": 1,
+         "order": 0,
+         "name": "100 g suszonych pomidorów w oleju osączyć i włożyć do pojemnika miksującego.",
+         "description": "100 g suszonych pomidorów w oleju osączyć i włożyć do pojemnika miksującego.",
+         "video": null,
+         "deviceSetting": {
+          "reverse": false,
+          "turbo": false,
+          "size": null,
+          "texture": null,
+          "cleaningMode": null,
+          "mode": "scale",
+          "settings": [
+           {
+            "order": 0,
+            "speed": null,
+            "temperature": null,
+            "time": null,
+            "weight": 100
+           }
+          ]
+         },
+         "ingredients": []
+        }
+       ],
+       "ingredientGroups": [],
+       "ingredients": [
+        {
+         "order": 0,
+         "amount": "",
+         "unit": "",
+         "systemIngredientId": 122803,
+         "ingredientGroupId": null,
+         "name": "100 g suszonych pomidorów w oleju",
+         "iconUrl": "https://mc-web-content-cdn.tecpal.com/directus/Full-List-A-05.png",
+         "ingredientCategory": null
+        },
+        {
+         "order": 1,
+         "amount": "",
+         "unit": "",
+         "systemIngredientId": 119525,
+         "ingredientGroupId": null,
+         "name": "1 cebula (70 g)",
+         "iconUrl": "https://mc-web-content-cdn.tecpal.com/directus/Full-List-A-05.png",
+         "ingredientCategory": null
+        }
+       ]
+      },
+      {
+       "id": 2,
+       "amount": 2,
+       "servingUnit": "porcje",
+       "instruction": "Suszone pomidory osączyć. Cebulę obrać, przekroić na pół i z osączonymi pomidorami rozdrabniać w pojemniku miksującym (z zatkniętą miarką) 8 sekund/prędkość 6, zgarnąć łopatką ze ścianek na dno pojemnika.\n\nDo pojemnika wlać oliwę, włożyć mięso mielone i smażyć wszystko (bez miarki), ustawiwszy program przysmażanie. W tym czasie pieczarki umyć i pokroić na ćwiartki.\n\nDo mięsa dodać ciepły bulion wołowy, pomidory z puszki, 1/2 łyżeczki soli, 1/4 łyżeczki pieprzu, paprykę w proszku, cukier oraz suszone zioła włoske. Gotować to wszystko (z zatkniętą miarką) 8 minut/ prędkość 2/100°C, potem dodać makaron i pieczarki. Wymieszać składniki łopatką, gotować wszystko (bez miarki), ustawiwszy mieszanie/czas podany na opakowaniu makaronu + 2 minuty/ prędkość 1/100°C. Do ochrony przed pryskaniem na pokrywie pojemnika umieścić wkład do gotowania. Pod koniec gotowania sprawdzić, czy penne są miękkie i czy płyn dostatecznie odparował. W razie potrzeby gotować jeszcze kilka minut.\n\nPotrawę przełożyć do miski, przed podaniem ostrożnie wymieszać i ponownie przyprawić solą i pieprzem.\n\nRADY\nGdy makaron gotujemy, tak jak tutaj, bezpośrednio w sosie, jego smak jest bardziej wyrazisty i aromatyczny. \nPieczarki można zastąpić pokrojoną w kostkę cukinią albo czerwoną papryką.\nPenne po ugotowaniu od razu przełożyć do innego naczynia, ponieważ pozostawiona w pojemniku miksującym nadal by się gotowała.",
+       "preparationDuration": 10,
+       "duration": 37,
+       "steps": [
+        {
+         "id": 11724635,
+         "translationId": 437241,
+         "step": 1,
+         "order": 0,
+         "name": "50 g suszonych pomidorów w oleju osączyć i włożyć do pojemnika miksującego.",
+         "description": "50 g suszonych pomidorów w oleju osączyć i włożyć do pojemnika miksującego.",
+         "video": null,
+         "deviceSetting": {
+          "reverse": false,
+          "turbo": false,
+          "size": null,
+          "texture": null,
+          "cleaningMode": null,
+          "mode": "scale",
+          "settings": [
+           {
+            "order": 0,
+            "speed": null,
+            "temperature": null,
+            "time": null,
+            "weight": 50
+           }
+          ]
+         },
+         "ingredients": []
+        }
+       ],
+       "ingredientGroups": [],
+       "ingredients": [
+        {
+         "order": 0,
+         "amount": "",
+         "unit": "",
+         "systemIngredientId": -1,
+         "ingredientGroupId": null,
+         "name": " 50 g suszonych pomidorów w oleju ",
+         "iconUrl": null,
+         "ingredientCategory": null
+        },
+        {
+         "order": 1,
+         "amount": "",
+         "unit": "",
+         "systemIngredientId": -1,
+         "ingredientGroupId": null,
+         "name": "1/2 średniej cebuli (35 g) ",
+         "iconUrl": null,
+         "ingredientCategory": null
+        }
+       ]
+      }
+     ],
+     "nutrients": [
+      {
+       "name": "Calories",
+       "unit": "kcal",
+       "amount": 716
+      },
+      {
+       "name": "Carbohydrate",
+       "unit": "g",
+       "amount": 74
+      },
+      {
+       "name": "Fat",
+       "unit": "g",
+       "amount": 31
+      },
+      {
+       "name": "Protein",
+       "unit": "g",
+       "amount": 36
+      }
+     ],
+     "servings": null,
+     "isDeleted": false
+    },
+    "listInfo": [
+     {
+      "listId": 101,
+      "name": "Lista 2",
+      "lastUpdated": "2026-01-01 00:00:00"
+     }
+    ]
+   }
+  ]
+ }
+}

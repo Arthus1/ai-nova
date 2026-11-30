@@ -1,0 +1,19 @@
+{
+    "id": "cli:agent:prompt",
+    "result": {
+        "agent": {
+            "agent": "claude",
+            "agent_status": "working",
+            "cwd": "/tmp/claude-1000/hp/proj",
+            "focused": true,
+            "foreground_cwd": "/tmp/claude-1000/hp/proj",
+            "pane_id": "w1:p1",
+            "revision": 0,
+            "state_change_seq": 3,
+            "tab_id": "w1:t1",
+            "terminal_id": "term_6612b893625c01",
+            "workspace_id": "w1"
+        },
+        "type": "agent_prompted"
+    }
+}

@@ -1,0 +1,22 @@
+{
+    "id": "cli:pane:split",
+    "result": {
+        "pane": {
+            "agent_status": "unknown",
+            "cwd": "/tmp/claude-1000/hd/proj",
+            "focused": false,
+            "foreground_cwd": "/tmp/claude-1000/hd/proj",
+            "pane_id": "w1:p3",
+            "revision": 0,
+            "scroll": {
+                "max_offset_from_bottom": 0,
+                "offset_from_bottom": 0,
+                "viewport_rows": 18
+            },
+            "tab_id": "w1:t1",
+            "terminal_id": "term_6612a1610afd43",
+            "workspace_id": "w1"
+        },
+        "type": "pane_info"
+    }
+}

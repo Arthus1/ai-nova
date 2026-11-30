@@ -1,0 +1,671 @@
+import asyncio
+import json
+import os
+import subprocess
+import sys
+import time
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from nova import runs
+from nova.config import Config
+from nova.runner import RESTART_ERROR, Runner, RunnerBusy, sweep_orphans
+from nova.store import open_db
+
+FAKE = Path(__file__).parent / "fake_agent.py"
+
+
+def claude_lines(text="All done.", session="sess-1", cost=0.02, error=None):
+    lines = [
+        {"type": "system", "subtype": "init", "session_id": session, "model": "claude-haiku-5-5"},
+        {"type": "assistant", "session_id": session, "message": {"id": "m1", "content": [
+            {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}]}},
+        {"type": "user", "session_id": session, "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "t1", "content": "a b", "is_error": False}]}},
+        {"type": "assistant", "session_id": session, "message": {"id": "m2", "content": [{"type": "text", "text": text}]}},
+    ]
+    lines.append({"type": "result", "subtype": "success", "is_error": bool(error), "num_turns": 2,
+                  "total_cost_usd": cost, "result": error or text, "session_id": session,
+                  "usage": {"input_tokens": 10, "output_tokens": 5}})
+    return lines
+
+
+def opencode_lines(text="Opencode done.", session="ses_abc"):
+    return [
+        {"type": "step_start", "sessionID": session, "part": {}},
+        {"type": "text", "sessionID": session, "part": {"text": text}},
+        {"type": "step_finish", "sessionID": session, "part": {"cost": 0, "tokens": {"input": 3, "output": 2}}},
+    ]
+
+
+class Agents:
+    """Fake claude and opencode binaries whose behaviour each test scripts."""
+
+    def __init__(self, tmp: Path):
+        self.tmp = tmp
+        self.log = tmp / "agent.log"
+        self.bins = {}
+        for name in ("claude", "opencode", "cursor", "codex"):
+            self.script(name, {"lines": []})
+            wrapper = tmp / f"fake-{name}"
+            wrapper.write_text(
+                f"#!/bin/sh\nFAKE_AGENT_SCRIPT={tmp}/{name}.json FAKE_AGENT_LOG={self.log} "
+                f"exec {sys.executable} {FAKE} \"$@\"\n")
+            wrapper.chmod(0o755)
+            self.bins[name] = str(wrapper)
+
+    def script(self, name, script):
+        (self.tmp / f"{name}.json").write_text(json.dumps(script))
+
+    def calls(self):
+        if not self.log.exists():
+            return []
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+
+@pytest.fixture
+def agents(tmp_path):
+    return Agents(tmp_path)
+
+
+@pytest.fixture
+def cfg(tmp_path, agents):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    return Config(data_dir=tmp_path / "data", claude_bin=agents.bins["claude"],
+                  runs_opencode_bin=agents.bins["opencode"], runs_workspace=ws,
+                  cursor_bin=agents.bins["cursor"], codex_bin=agents.bins["codex"])
+
+
+@pytest.fixture
+def db(cfg):
+    return open_db(cfg.db_path)
+
+
+def make_runner(cfg, **kw):
+    kw.setdefault("poll_s", 0.05)
+    kw.setdefault("stall_s", {"opencode": 0.6, "ollama": 0.6})
+    kw.setdefault("kill_grace_s", 0.5)
+    kw.setdefault("timeout_s", 30)
+    kw.setdefault("list_models", False)
+    kw.setdefault("jev", None)  # never the real Jev: it would find the owner's key
+    kw.setdefault("notify", lambda title, body: None)
+    return Runner(cfg, **kw)
+
+
+async def until(check, timeout=10.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        result = check()
+        if result:
+            return result
+        await asyncio.sleep(0.05)
+    raise AssertionError("condition not met in time")
+
+
+async def run_one(cfg, db, **runner_kw):
+    """Start a runner, wait for every run to be final, stop it."""
+    runner = make_runner(cfg, **runner_kw)
+    task = asyncio.create_task(runner.run_forever())
+    try:
+        await until(lambda: all(r.status in runs.FINAL for r in runs.list_runs(db)))
+    finally:
+        runner.request_stop()
+        runner.request_stop()
+        await asyncio.wait_for(task, 10)
+    return runner
+
+
+async def test_runs_to_finished_with_events_and_cost(cfg, db, agents):
+    agents.script("claude", {"lines": claude_lines()})
+    run = runs.create_run(db, prompt="list files", backend_choice="claude")
+    await run_one(cfg, db)
+    done = runs.get_run(db, run.id)
+    assert done.status == "finished" and done.error is None
+    assert (done.backend, done.model, done.session_id) == ("claude", "haiku", "sess-1")
+    assert done.cost_usd == 0.02 and done.turns == 2 and done.tool_count == 1
+    assert done.input_tokens == 10 and done.output_tokens == 5
+    assert done.output == "All done." and done.finished_at and done.agent_pid
+    kinds = [e["kind"] for e in runs.events_after(db, run.id, 0)]
+    assert kinds[:2] == ["tool_start", "tool_end"] and "text" in kinds
+    assert (cfg.runs_dir / run.id / "raw.jsonl").read_text().count("\n") == len(claude_lines())
+
+
+async def test_stdin_is_the_prompt_and_env_and_cwd(cfg, db, agents):
+    agents.script("claude", {"lines": claude_lines()})
+    run = runs.create_run(db, prompt="--looks-like-a-flag\nsecond line", skill="health-check",
+                          backend_choice="claude")
+    await run_one(cfg, db)
+    call = agents.calls()[0]
+    assert call["stdin"] == "Use the `health-check` skill.\n\n--looks-like-a-flag\nsecond line"
+    assert call["env"]["NOVA_RUN_ID"] == run.id
+    assert Path(call["env"]["PROMPT_FILE"]).read_text() == call["stdin"]
+    assert call["cwd"] == str(cfg.runs_workspace)
+
+
+async def test_workspace_of_the_run_wins_and_missing_one_falls_back(cfg, db, agents, tmp_path):
+    agents.script("claude", {"lines": claude_lines()})
+    other = tmp_path / "other"
+    other.mkdir()
+    runs.create_run(db, prompt="a", backend_choice="claude", workspace=str(other))
+    runs.create_run(db, prompt="b", backend_choice="claude", workspace=str(tmp_path / "missing"))
+    await run_one(cfg, db)
+    assert sorted(c["cwd"] for c in agents.calls()) == sorted([str(other), str(cfg.runs_workspace)])
+
+
+async def test_agent_missing_binary_errors(cfg, db):
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    await run_one(replace(cfg, claude_bin="/nonexistent/claude"), db)
+    done = runs.get_run(db, run.id)
+    assert done.status == "error" and "/nonexistent/claude" in done.error
+
+
+async def test_exit_without_output_uses_stderr(cfg, db, agents):
+    agents.script("claude", {"lines": [], "stderr": "Error: not logged in", "exit": 1})
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    await run_one(cfg, db)
+    done = runs.get_run(db, run.id)
+    assert done.status == "error" and "not logged in" in done.error
+
+
+async def test_exit_with_nothing_at_all(cfg, db, agents):
+    agents.script("claude", {"lines": [], "exit": 3})
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    await run_one(cfg, db)
+    assert runs.get_run(db, run.id).error == "The agent exited with code 3 and no output."
+
+
+async def test_auto_opencode_failure_falls_back_to_claude_once(cfg, db, agents):
+    agents.script("opencode", {"lines": [{"type": "error", "sessionID": "ses_1",
+                                          "error": {"data": {"message": "Free usage limit reached"}}}], "exit": 1})
+    agents.script("claude", {"lines": claude_lines()})
+    run = runs.create_run(db, prompt="x")
+    await run_one(cfg, db)
+    done = runs.get_run(db, run.id)
+    assert (done.status, done.backend, done.fallback_from) == ("finished", "claude", "opencode")
+    assert done.session_id == "sess-1"
+    notes = [e for e in runs.events_after(db, run.id, 0) if e["kind"] == "note"]
+    assert "Free usage limit reached" in notes[0]["data"]["text"]
+    assert [c["argv"][0] for c in agents.calls()] == ["run", "-p"]
+
+
+async def test_empty_opencode_answer_falls_back(cfg, db, agents):
+    agents.script("opencode", {"lines": opencode_lines(text="")})
+    agents.script("claude", {"lines": claude_lines()})
+    run = runs.create_run(db, prompt="x")
+    await run_one(cfg, db)
+    assert runs.get_run(db, run.id).fallback_from == "opencode"
+
+
+async def test_explicit_backend_never_falls_back(cfg, db, agents):
+    agents.script("opencode", {"lines": [], "stderr": "boom", "exit": 1})
+    run = runs.create_run(db, prompt="x", backend_choice="opencode")
+    await run_one(cfg, db)
+    done = runs.get_run(db, run.id)
+    assert (done.status, done.fallback_from) == ("error", None) and len(agents.calls()) == 1
+
+
+async def test_claude_usage_limit_falls_back_to_opencode(cfg, db, agents):
+    agents.script("claude", {"lines": claude_lines(error="You've hit your 5-hour limit · resets 3pm"), "exit": 1})
+    agents.script("opencode", {"lines": opencode_lines()})
+    run = runs.create_run(db, prompt="x", model_choice="haiku")   # auto, but a Claude model
+    await run_one(cfg, db)
+    done = runs.get_run(db, run.id)
+    assert (done.status, done.backend, done.fallback_from, done.session_id) == (
+        "finished", "opencode", "claude", "ses_abc")
+    assert done.output == "Opencode done."
+
+
+async def test_no_second_fallback(cfg, db, agents):
+    agents.script("opencode", {"lines": [], "stderr": "quota", "exit": 1})
+    agents.script("claude", {"lines": claude_lines(error="You've hit your weekly limit"), "exit": 1})
+    run = runs.create_run(db, prompt="x")
+    await run_one(cfg, db)
+    done = runs.get_run(db, run.id)
+    assert done.status == "error" and len(agents.calls()) == 2
+
+
+async def test_stall_watchdog_stops_silent_opencode(cfg, db, agents):
+    agents.script("opencode", {"lines": [], "hang": True})
+    run = runs.create_run(db, prompt="x", backend_choice="opencode")
+    await run_one(cfg, db)
+    done = runs.get_run(db, run.id)
+    assert done.status == "error"
+    assert done.error.startswith("opencode produced no output for 0.6 s")
+
+
+async def test_stall_watchdog_ignores_claude(cfg, db, agents):
+    agents.script("claude", {"lines": [claude_lines()[0]] + claude_lines()[1:], "sleep": 0.3})
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    await run_one(cfg, db, stall_s={"opencode": 0.1, "ollama": 0.1})
+    assert runs.get_run(db, run.id).status == "finished"
+
+
+async def test_timeout(cfg, db, agents):
+    agents.script("claude", {"lines": [claude_lines()[0]], "hang": True})
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    await run_one(cfg, db, timeout_s=0.8)
+    done = runs.get_run(db, run.id)
+    assert done.status == "error" and done.error.startswith("Stopped after")
+
+
+async def test_cancel_running_run(cfg, db, agents):
+    agents.script("claude", {"lines": [claude_lines()[0]], "hang": True})
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    runner = make_runner(cfg)
+    task = asyncio.create_task(runner.run_forever())
+    pid = await until(lambda: runs.get_run(db, run.id).agent_pid)
+    await until(lambda: runs.get_run(db, run.id).session_id)
+    runs.update_run(db, run.id, status="cancelling")
+    await until(lambda: runs.get_run(db, run.id).status == "cancelled")
+    assert not runs.pid_alive(pid)
+    assert runs.get_run(db, run.id).error is None
+    runner.request_stop()
+    await asyncio.wait_for(task, 10)
+
+
+async def test_max_parallel_two(cfg, db, agents):
+    agents.script("claude", {"lines": [], "hang": True})
+    ids = [runs.create_run(db, prompt=str(i), backend_choice="claude").id for i in range(3)]
+    runner = make_runner(cfg)
+    task = asyncio.create_task(runner.run_forever())
+    await until(lambda: sum(runs.get_run(db, i).status == "running" for i in ids) == 2)
+    await asyncio.sleep(0.4)
+    assert [runs.get_run(db, i).status for i in ids].count("queued") == 1
+    runner.request_stop()
+    runner.request_stop()
+    await asyncio.wait_for(task, 10)
+
+
+async def test_sweep_orphans_marks_restart_error(cfg, db):
+    dead = runs.create_run(db, prompt="a")
+    runs.update_run(db, dead.id, status="running", agent_pid=999999)
+    stopping = runs.create_run(db, prompt="b")
+    runs.update_run(db, stopping.id, status="cancelling", agent_pid=999998)
+    queued = runs.create_run(db, prompt="c")
+    assert sweep_orphans(db) == 2
+    assert (runs.get_run(db, dead.id).status, runs.get_run(db, dead.id).error) == ("error", RESTART_ERROR)
+    assert runs.get_run(db, stopping.id).status == "cancelled"
+    assert runs.get_run(db, queued.id).status == "queued"
+
+
+async def test_drain_then_second_signal_kills(cfg, db, agents):
+    agents.script("claude", {"lines": [claude_lines()[0]], "hang": True})
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    runner = make_runner(cfg)
+    task = asyncio.create_task(runner.run_forever())
+    await until(lambda: runs.get_run(db, run.id).session_id)
+    later = runs.create_run(db, prompt="later", backend_choice="claude")
+    runner.request_stop()
+    await asyncio.sleep(0.5)
+    assert runs.get_run(db, run.id).status == "running" and not task.done()
+    assert runs.get_run(db, later.id).status == "queued"   # draining claims nothing new
+    runner.request_stop()
+    await asyncio.wait_for(task, 10)
+    done = runs.get_run(db, run.id)
+    assert (done.status, done.error) == ("error", RESTART_ERROR)
+
+
+async def test_chat_run_adds_receipt_turn(cfg, db, agents):
+    agents.script("claude", {"lines": claude_lines(text="First line.\n\nThe last paragraph.")})
+    db.execute("INSERT INTO conversations VALUES ('c1', 't', '2026', '2026')")
+    db.commit()
+    run = runs.create_run(db, prompt="tidy up", backend_choice="claude", conversation_id="c1")
+    await run_one(cfg, db)
+    turn = db.execute("SELECT * FROM turns WHERE conversation_id = 'c1'").fetchone()
+    assert turn["route"] == "run" and turn["status"] == "ok" and turn["question"] == "tidy up"
+    assert turn["answer"].startswith(f"Run {run.id} finished in ") and turn["answer"].endswith("The last paragraph.")
+    assert json.loads(turn["timings"]) == {"run_id": run.id}
+
+
+async def test_failed_chat_run_says_so(cfg, db, agents):
+    agents.script("claude", {"lines": [], "stderr": "Error: not logged in", "exit": 1})
+    db.execute("INSERT INTO conversations VALUES ('c1', 't', '2026', '2026')")
+    db.commit()
+    run = runs.create_run(db, prompt="x", backend_choice="claude", conversation_id="c1")
+    await run_one(cfg, db)
+    turn = db.execute("SELECT * FROM turns").fetchone()
+    assert turn["status"] == "error" and turn["answer"].startswith(f"Run {run.id} failed: ")
+
+
+async def test_heartbeat_written(cfg, db, agents):
+    runner = make_runner(cfg)
+    task = asyncio.create_task(runner.run_forever())
+    beat = await until(lambda: runs.read_heartbeat(db))
+    assert beat["pid"] == os.getpid() and beat["slots_in_use"] == 0
+    assert set(beat["info"]["backends"]) == {"claude", "opencode", "ollama", "cursor", "codex"}
+    assert beat["info"]["max_parallel"] == 2
+    assert beat["info"]["pin"] is None
+    assert beat["info"]["models"] == {"claude": ["haiku", "sonnet", "opus"], "opencode": [],
+                                      "cursor": ["auto"], "codex": []}
+    runner.request_stop()
+    await asyncio.wait_for(task, 10)
+
+
+async def test_single_instance_lock(cfg, db):
+    first = make_runner(cfg)
+    task = asyncio.create_task(first.run_forever())
+    await until(lambda: runs.read_heartbeat(db))
+    with pytest.raises(RunnerBusy):
+        await make_runner(cfg).run_forever()
+    first.request_stop()
+    await asyncio.wait_for(task, 10)
+
+
+async def test_stall_watchdog_only_until_the_first_output(cfg, db, agents):
+    # opencode reports a tool only when it ends, so a long command is silent: not a stall
+    agents.script("opencode", {"lines": [{"type": "step_start", "sessionID": "ses_1", "part": {}}], "hang": True})
+    run = runs.create_run(db, prompt="x", backend_choice="opencode")
+    await run_one(cfg, db, timeout_s=2.0, stall_s={"opencode": 0.5, "ollama": 0.5})
+    assert runs.get_run(db, run.id).error.startswith("Stopped after")
+
+
+LIMIT_LOG = ('timestamp=2026-11-18T09:31:13.779Z level=ERROR run=4e5510f4 message="stream error" '
+             'providerID=opencode error.error="AI_APICallError: Free usage limit reached. Free models work in OpenCode"')
+
+
+async def test_opencode_usage_limit_mid_run_falls_back_to_claude(cfg, db, agents):
+    # the real failure (2026-11-18): opencode logs the limit to stderr, then hangs with no more output
+    agents.script("opencode", {"lines": [{"type": "step_start", "sessionID": "ses_1", "part": {}}],
+                               "stderr": LIMIT_LOG, "hang": True})
+    agents.script("claude", {"lines": claude_lines()})
+    run = runs.create_run(db, prompt="x")
+    started = time.monotonic()
+    await run_one(cfg, db, timeout_s=5.0)
+    assert time.monotonic() - started < 4
+    done = runs.get_run(db, run.id)
+    assert (done.status, done.backend, done.fallback_from) == ("finished", "claude", "opencode")
+    note = [e for e in runs.events_after(db, run.id, 0) if e["kind"] == "note"][0]["data"]["text"]
+    assert note == "opencode failed: opencode's free usage limit is reached. Trying again on claude."
+
+
+async def test_opencode_usage_limit_on_an_explicit_backend_fails_fast(cfg, db, agents):
+    agents.script("opencode", {"lines": [{"type": "step_start", "sessionID": "ses_1", "part": {}}],
+                               "stderr": LIMIT_LOG, "hang": True})
+    run = runs.create_run(db, prompt="x", backend_choice="opencode")
+    await run_one(cfg, db, timeout_s=5.0)
+    done = runs.get_run(db, run.id)
+    assert (done.status, done.error) == ("error", "opencode's free usage limit is reached.")
+
+
+async def test_fallback_note_reads_cleanly(cfg, db, agents):
+    agents.script("opencode", {"lines": [], "hang": True})
+    agents.script("claude", {"lines": claude_lines()})
+    run = runs.create_run(db, prompt="x")
+    await run_one(cfg, db)
+    note = [e for e in runs.events_after(db, run.id, 0) if e["kind"] == "note"][0]["data"]["text"]
+    assert note == ("opencode failed: opencode produced no output for 0.6 s (free model unavailable?). "
+                    "Trying again on claude.")
+
+
+async def test_stop_before_the_agent_starts_is_kept(cfg, db, agents):
+    # Stop pressed between the claim and the start of the agent: no agent, run ends cancelled
+    agents.script("claude", {"lines": claude_lines()})
+    runs.create_run(db, prompt="x", backend_choice="claude")
+    runner = make_runner(cfg)
+    run = runs.claim_next(db, os.getpid())
+    runs.update_run(db, run.id, status="cancelling")
+    await runner.execute(run)
+    assert runs.get_run(db, run.id).status == "cancelled"
+    assert agents.calls() == []
+
+
+async def test_stop_between_attempts_skips_the_fallback(cfg, db, agents):
+    agents.script("opencode", {"lines": [], "stderr": "quota", "exit": 1})
+    agents.script("claude", {"lines": claude_lines()})
+    run = runs.create_run(db, prompt="x")
+    runner = make_runner(cfg)
+    original = runner._attempt
+
+    async def attempt_then_stop(r, backend):
+        result = await original(r, backend)
+        runs.update_run(db, r.id, status="cancelling")   # the owner pressed Stop just now
+        return result
+
+    runner._attempt = attempt_then_stop
+    await runner.execute(runs.claim_next(db, os.getpid()))
+    assert runs.get_run(db, run.id).status == "cancelled"
+    assert [c["argv"][0] for c in agents.calls()] == ["run"]
+
+
+def test_request_stop_is_conditional(db):
+    queued = runs.create_run(db, prompt="a")
+    assert runs.request_stop(db, queued.id).status == "cancelled"
+    claimed = runs.create_run(db, prompt="b")
+    runs.claim_next(db, 1)
+    assert runs.request_stop(db, claimed.id).status == "cancelling"
+    assert runs.request_stop(db, claimed.id).status == "cancelling"
+    runs.update_run(db, claimed.id, status="finished")
+    assert runs.request_stop(db, claimed.id).status == "finished"
+
+
+async def test_a_run_that_finished_stays_finished_when_stop_comes_late(cfg, db, agents):
+    agents.script("claude", {"lines": claude_lines()})
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    runner = make_runner(cfg)
+    original = runner._attempt
+
+    async def attempt_then_stop(r, backend):
+        result = await original(r, backend)
+        runs.update_run(db, r.id, status="cancelling")
+        return result
+
+    runner._attempt = attempt_then_stop
+    await runner.execute(runs.claim_next(db, os.getpid()))
+    assert runs.get_run(db, run.id).status == "finished"
+
+
+# -- the scheduler and the review queue live in the runner (Phase 4a) ----------
+
+def test_runner_seeds_chores_and_fires_due_schedules(cfg, db, tmp_path):
+    from datetime import datetime, timedelta
+    from nova import schedules
+    cfg = replace(cfg, runs_max_parallel=0, claude_home=tmp_path / "claude", runs_local_agent="agent.py")  # queue only
+    for name in ("memory-observe", "health-check", "skill-lifecycle", "dream"):
+        (cfg.claude_home / "skills" / name).mkdir(parents=True)
+        (cfg.claude_home / "skills" / name / "SKILL.md").write_text("x")
+    runner = make_runner(cfg, chores_every_s=0)
+    past = datetime.now().astimezone() - timedelta(minutes=5)
+    sched = schedules.add_schedule(db, label="once", prompt="say hi", run_at=past, now=past)
+    cfg.review_queue_dir.mkdir()
+    (cfg.review_queue_dir / "s.json").write_text('{"session_id": "s", "tool_count": 9}')
+    asyncio.run(runner.tick())
+    labels = {s.label for s in schedules.list_schedules(db)}
+    assert {"memory-observe", "health-check", "skill-lifecycle", "dream"} <= labels
+    prompts = {r.prompt.splitlines()[0] for r in runs.list_runs(db)}
+    assert "say hi" in prompts and "Review session s." in prompts
+    assert schedules.get_schedule(db, sched.id).last_run_id is not None
+
+
+async def test_the_agents_text_is_saved_while_it_still_works(cfg, db, agents):
+    delta = {"type": "stream_event", "event": {"type": "content_block_delta",
+                                                "delta": {"type": "text_delta", "text": "Looking at the files"}}}
+    agents.script("claude", {"lines": [claude_lines()[0], delta], "hang": True})
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    runner = make_runner(cfg)
+    task = asyncio.create_task(runner.run_forever())
+    texts = await until(lambda: [e for e in runs.events_after(db, run.id, 0) if e["kind"] == "text"], timeout=5)
+    assert texts[0]["data"]["text"] == "Looking at the files"
+    assert runs.get_run(db, run.id).status == "running"  # seen live, before the agent is done
+    runs.update_run(db, run.id, status="cancelling")
+    await until(lambda: runs.get_run(db, run.id).status == "cancelled")
+    runner.request_stop()
+    await asyncio.wait_for(task, 10)
+
+
+def test_runner_sweeps_old_uploads(cfg, db):
+    import os, time
+    from nova import uploads
+    old = uploads.save(cfg.uploads_dir, "left.txt", b"x")
+    t = time.time() - 2 * 24 * 3600
+    for p in [cfg.uploads_dir / old["id"], *(cfg.uploads_dir / old["id"]).iterdir()]:
+        os.utime(p, (t, t))
+    runner = make_runner(replace(cfg, runs_max_parallel=0), chores_every_s=0)
+    asyncio.run(runner.tick())
+    assert not (cfg.uploads_dir / old["id"]).exists()
+
+
+# -- projects --------------------------------------------------------------------
+
+def project_run(cfg, db, tmp_path, *, break_base=False):
+    from nova import projects
+    from test_projects import repo
+    cli, api = repo(tmp_path, "cli"), repo(tmp_path, "api")
+    project = projects.save_project(db, {"name": "Telemetry", "repos": [
+        {"path": cli, "role": "CLI"}, {"path": api, "role": "API", "test": "true"}]})
+    if break_base:
+        subprocess.run(["git", "-C", api, "branch", "-m", "main", "trunk"], check=True)
+    run_id = runs.new_run_id()
+    change = projects.open_change(db, cfg, project, run_id, in_place=False)
+    run = runs.create_run(db, prompt="Rename the field", backend_choice="claude", workspace=str(change.folder),
+                          change_id=change.id, run_id=run_id)
+    return run, change, cli
+
+
+async def test_project_run_works_in_its_worktrees(cfg, db, agents, tmp_path):
+    from nova import projects
+    agents.script("claude", {"lines": claude_lines(), "write": {"cli/feature.txt": "new\n"}})
+    run, change, cli = project_run(cfg, db, tmp_path)
+    await run_one(cfg, db)
+    done = runs.get_run(db, run.id)
+    assert done.status == "finished"
+    assert agents.calls()[0]["cwd"] == str(change.folder)
+    files = subprocess.run(["git", "-C", cli, "show", "--name-only", "--format=", f"nova/{run.id}"],
+                           capture_output=True, text=True, check=True).stdout.split()
+    assert files == ["feature.txt"]
+    notes = [e["data"]["text"] for e in runs.events_after(db, run.id, 0) if e["kind"] == "note"]
+    assert any(n.startswith("Working in 2 repos") for n in notes)
+    assert "api: tests passed" in notes
+    assert projects.get_change(db, run.id).tests["api"]["code"] == 0
+
+
+async def test_prepare_failure_fails_the_run(cfg, db, agents, tmp_path):
+    agents.script("claude", {"lines": claude_lines()})
+    run, change, cli = project_run(cfg, db, tmp_path, break_base=True)
+    await run_one(cfg, db)
+    done = runs.get_run(db, run.id)
+    assert done.status == "error" and "api" in done.error and "main" in done.error
+    assert agents.calls() == []
+
+
+async def test_cancelled_run_commits_but_does_not_test(cfg, db, agents, tmp_path):
+    from nova import projects
+    agents.script("claude", {"lines": [claude_lines()[0]], "write": {"cli/half.txt": "half\n"}, "hang": True})
+    run, change, cli = project_run(cfg, db, tmp_path)
+    runner = make_runner(cfg)
+    task = asyncio.create_task(runner.run_forever())
+    try:
+        await until(lambda: runs.get_run(db, run.id).status == "running" and agents.calls())
+        await asyncio.sleep(0.3)
+        runs.request_stop(db, run.id)
+        await until(lambda: runs.get_run(db, run.id).status in runs.FINAL)
+    finally:
+        runner.request_stop()
+        runner.request_stop()
+        await task
+    assert runs.get_run(db, run.id).status == "cancelled"
+    log = subprocess.run(["git", "-C", cli, "log", "-1", "--format=%s", f"nova/{run.id}"],
+                         capture_output=True, text=True, check=True).stdout.strip()
+    assert log == f"NOVA {run.id}: Rename the field"
+    assert projects.get_change(db, run.id).tests == {}
+
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def fixture_lines(name):
+    return (FIXTURES / name).read_text().splitlines()
+
+
+async def test_cursor_run_from_the_recorded_stream(cfg, db, agents):
+    agents.script("cursor", {"lines": fixture_lines("cursor_stream.jsonl")})
+    run = runs.create_run(db, prompt="do it", backend_choice="cursor")
+    await run_one(cfg, db)
+    done = runs.get_run(db, run.id)
+    assert (done.status, done.backend, done.model) == ("finished", "cursor", "auto")
+    assert done.output == "Let me look.All done." and done.tool_count == 3
+    assert done.session_id == "c1b2f3a4-0000-4000-8000-00000000cafe"
+    call = agents.calls()[0]
+    assert call["stdin"] == "do it" and "--force" in call["argv"]
+
+
+async def test_codex_run_from_the_recorded_stream(cfg, db, agents):
+    agents.script("codex", {"lines": fixture_lines("codex_stream.jsonl")})
+    run = runs.create_run(db, prompt="do it", backend_choice="codex", mode="ask")
+    await run_one(cfg, db)
+    done = runs.get_run(db, run.id)
+    assert (done.status, done.backend, done.output) == ("finished", "codex", "All done.")
+    assert done.session_id == "019a0000-aaaa-7000-8000-000000000001" and done.input_tokens == 120
+    argv = agents.calls()[0]["argv"]
+    assert argv[0] == "exec" and argv[argv.index("--sandbox") + 1] == "read-only" and argv[-1] == "-"
+
+
+async def test_cursor_not_logged_in_ends_with_the_way_to_log_in(cfg, db, agents):
+    agents.script("cursor", {"stderr": "Error: Authentication required. Please run 'agent login' first.", "exit": 1})
+    run = runs.create_run(db, prompt="x", backend_choice="cursor")
+    await run_one(cfg, db)
+    done = runs.get_run(db, run.id)
+    assert done.status == "error" and "cursor-agent login" in done.error
+
+
+async def test_codex_not_logged_in_ends_with_the_way_to_log_in(cfg, db, agents):
+    agents.script("codex", {"lines": [{"type": "error", "message": "Not logged in. Run `codex login` or set OPENAI_API_KEY"},
+                                      {"type": "turn.failed", "error": {"message": "Not logged in"}}], "exit": 1})
+    run = runs.create_run(db, prompt="x", backend_choice="codex")
+    await run_one(cfg, db)
+    done = runs.get_run(db, run.id)
+    assert done.status == "error" and "codex login" in done.error and "OPENAI_API_KEY" in done.error
+
+
+async def test_a_pinned_machine_runs_everything_there_and_never_falls_back(cfg, db, agents):
+    from dataclasses import replace
+    agents.script("opencode", {"lines": [{"type": "error", "sessionID": "ses_1",
+                                          "error": {"data": {"message": "Free usage limit reached"}}}], "exit": 1})
+    agents.script("claude", {"lines": claude_lines()})
+    run = runs.create_run(db, prompt="x", model_choice="haiku")
+    await run_one(replace(cfg, runs_pin="opencode"), db)
+    done = runs.get_run(db, run.id)
+    assert (done.status, done.backend, done.fallback_from) == ("error", "opencode", None)
+    assert [c["argv"][0] for c in agents.calls()] == ["run"]
+
+
+async def test_a_session_that_cannot_be_resumed_starts_fresh_with_a_note(cfg, db, agents):
+    agents.script("cursor", {"lines": fixture_lines("cursor_stream.jsonl")})
+    run = runs.create_run(db, prompt="x", backend_choice="cursor", session_id="--flag")
+    await run_one(cfg, db)
+    assert runs.get_run(db, run.id).status == "finished"
+    assert "--flag" not in agents.calls()[0]["argv"] and "--resume" not in agents.calls()[0]["argv"]
+    notes = [e["data"]["text"] for e in runs.events_after(db, run.id, 0) if e["kind"] == "note"]
+    assert any(t.startswith("Starting fresh:") for t in notes)
+
+
+async def test_claude_not_logged_in_gets_novas_wording(cfg, db, agents):
+    agents.script("claude", {"lines": [{"type": "result", "subtype": "success", "is_error": True,
+                                        "result": "Not logged in · Please run /login", "session_id": "s"}], "exit": 1})
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    await run_one(cfg, db)
+    assert "run `claude` once to log in" in runs.get_run(db, run.id).error
+
+
+async def test_a_claude_answer_that_mentions_login_is_not_rewritten(cfg, db, agents):
+    agents.script("claude", {"lines": claude_lines(text="Please run /login if you see not logged in errors.")})
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    await run_one(cfg, db)
+    done = runs.get_run(db, run.id)
+    assert done.status == "finished" and "/login" in done.output
+
+
+def test_only_the_agents_a_machine_has_are_reported(cfg, tmp_path):
+    from dataclasses import replace
+    gone = str(tmp_path / "nowhere" / "agent")
+    # Cursor and Codex not installed and not named: left out, so the Overview never calls them "not available"
+    bare = replace(cfg, ollama_url="http://127.0.0.1:9", cursor_bin="no-such-cursor-agent",
+                   codex_bin="no-such-codex")
+    found = make_runner(bare)._probe()
+    assert found["claude"] and found["opencode"] and "ollama" in found
+    assert "cursor" not in found and "codex" not in found
+    # named in nova.toml but missing: reported as down
+    named = replace(bare, codex_bin=gone, codex_explicit=True)
+    assert make_runner(named)._probe()["codex"] is False

@@ -1,0 +1,36 @@
+[project]
+name = "nova"
+version = "0.1.0"
+description = "N.O.V.A.: a local assistant OS built around a brain graph and a fast chat turn"
+requires-python = ">=3.13,<3.14"
+license = "GPL-3.0-or-later"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.32",
+    "httpx>=0.27",
+    "apscheduler>=3.10,<4",
+    "pyyaml>=6.0.3",
+    "websockets>=13",
+    "cryptography>=44",
+    "playwright>=1.45",
+    "faster-whisper>=1.2",
+    "piper-tts>=1.3",
+]
+
+[project.scripts]
+nova = "nova.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.24"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/nova"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests", "agents"]

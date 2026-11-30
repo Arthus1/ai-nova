@@ -1,0 +1,130 @@
+"""Projects and changes over HTTP. Real git in tmp_path."""
+
+from pathlib import Path
+
+import pytest
+
+from nova import projects, runs
+
+from test_api_runs import alive, env, post  # noqa: F401  (env is a fixture)
+from test_projects import commit_in, repo
+
+
+@pytest.fixture
+def two(tmp_path):
+    return repo(tmp_path, "cli"), repo(tmp_path, "api")
+
+
+def make_project(client, cli, api):
+    r = post(client, "/api/projects", {"name": "Telemetry", "notes": "CLI posts to API",
+                                       "repos": [{"path": cli, "role": "CLI"}, {"path": api, "role": "API"}]})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def test_projects_crud(env, two, tmp_path):
+    client, db, _ = env
+    cli, api = two
+    made = make_project(client, cli, api)
+    assert made["id"] == "telemetry" and [r["name"] for r in made["repos"]] == ["cli", "api"]
+    assert [p["id"] for p in client.get("/api/projects").json()] == ["telemetry"]
+    changed = client.put("/api/projects/telemetry", json={**made, "name": "Telemetry stack"})
+    assert changed.status_code == 200 and changed.json()["name"] == "Telemetry stack"
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    bad = post(client, "/api/projects", {"name": "X", "repos": [{"path": str(plain)}]})
+    assert bad.status_code == 400 and "not a git repo" in bad.json()["error"]
+    assert client.delete("/api/projects/telemetry").status_code == 204
+    assert client.get("/api/projects").json() == []
+    assert client.put("/api/projects/nope", json=made).status_code == 404
+
+
+def test_project_run_opens_a_change(env, two, cfg):
+    client, db, _ = env
+    alive(db)
+    make_project(client, *two)
+    r = post(client, "/api/runs", {"prompt": "Rename the field", "project_id": "telemetry"})
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["change_id"] == body["id"]
+    change = projects.get_change(db, body["id"])
+    assert body["workspace"] == str(change.folder) and change.state == "open" and change.in_place is False
+    ask = post(client, "/api/runs", {"prompt": "Where is the payload built?", "project_id": "telemetry", "mode": "ask"})
+    assert projects.get_change(db, ask.json()["id"]).in_place is True
+    here = post(client, "/api/runs", {"prompt": "x", "project_id": "telemetry", "in_place": True})
+    assert projects.get_change(db, here.json()["id"]).in_place is True
+    assert post(client, "/api/runs", {"prompt": "x", "project_id": "nope"}).status_code == 400
+    both = post(client, "/api/runs", {"prompt": "x", "project_id": "telemetry", "workspace": str(cfg.data_dir)})
+    assert both.status_code == 400 and "not both" in both.json()["error"]
+
+
+def test_reply_keeps_the_change(env, two):
+    client, db, _ = env
+    alive(db)
+    make_project(client, *two)
+    first = post(client, "/api/runs", {"prompt": "x", "project_id": "telemetry"}).json()
+    runs.update_run(db, first["id"], status="finished", session_id="s1", backend="claude")
+    reply = post(client, f"/api/runs/{first['id']}/reply", {"text": "and the docs"})
+    assert reply.status_code == 201, reply.text
+    assert reply.json()["change_id"] == first["id"] and reply.json()["workspace"] == first["workspace"]
+    assert db.execute("SELECT count(*) FROM changes").fetchone()[0] == 1
+
+
+def test_restart_opens_a_new_change(env, two):
+    client, db, _ = env
+    alive(db)
+    make_project(client, *two)
+    first = post(client, "/api/runs", {"prompt": "x", "project_id": "telemetry", "in_place": True}).json()
+    runs.update_run(db, first["id"], status="error")
+    again = post(client, f"/api/runs/{first['id']}/restart").json()
+    assert again["change_id"] == again["id"] != first["id"]
+    assert projects.get_change(db, again["id"]).in_place is True
+    assert db.execute("SELECT count(*) FROM changes").fetchone()[0] == 2
+
+
+def test_change_routes(env, two):
+    client, db, _ = env
+    alive(db)
+    cli, _ = two
+    make_project(client, *two)
+    run = post(client, "/api/runs", {"prompt": "x", "project_id": "telemetry"}).json()
+    runs.update_run(db, run["id"], status="finished")
+    change = projects.get_change(db, run["id"])
+    projects.prepare(db, change, projects.get_project(db, "telemetry"))
+    commit_in(change.folder / "cli", "new.txt", "hello\n")
+    status = client.get(f"/api/changes/{run['id']}").json()
+    assert {r["name"]: r["ahead"] for r in status["repos"]} == {"cli": 1, "api": 0}
+    d = client.get(f"/api/changes/{run['id']}/diff", params={"repo": "cli"}).json()
+    assert "+hello" in d["text"] and d["cut"] is False
+    merged = post(client, f"/api/changes/{run['id']}/merge", {"anyway": False})
+    assert merged.status_code == 200 and merged.json() == {"merged": ["cli"]}
+    assert (Path(cli) / "new.txt").is_file()
+    assert client.get(f"/api/changes/{run['id']}").json()["state"] == "merged"
+
+
+def test_merge_and_discard_wait_for_runs(env, two):
+    client, db, _ = env
+    alive(db)
+    make_project(client, *two)
+    run = post(client, "/api/runs", {"prompt": "x", "project_id": "telemetry"}).json()
+    runs.update_run(db, run["id"], status="running")
+    for action in ("merge", "discard"):
+        r = post(client, f"/api/changes/{run['id']}/{action}")
+        assert r.status_code == 409 and r.json()["error"] == projects.BUSY
+
+
+def test_discard_route(env, two):
+    client, db, _ = env
+    alive(db)
+    make_project(client, *two)
+    run = post(client, "/api/runs", {"prompt": "x", "project_id": "telemetry"}).json()
+    runs.update_run(db, run["id"], status="finished")
+    projects.prepare(db, projects.get_change(db, run["id"]), projects.get_project(db, "telemetry"))
+    r = post(client, f"/api/changes/{run['id']}/discard")
+    assert r.status_code == 200 and r.json() == {"state": "discarded"}
+
+
+def test_unknown_change_404(env):
+    client, _, _ = env
+    assert client.get("/api/changes/r-nope00").status_code == 404
+    assert post(client, "/api/changes/r-nope00/merge").status_code == 404

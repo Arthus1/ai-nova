@@ -1,0 +1,10 @@
+{"code": 0, "message": "ok", "data": {"total": 2, "totalPage": 1, "currentPage": 1, "pageSize": 20, "recipes": [
+ {"id": 4242, "title": "Moja zupa", "status": "draft", "complexity": {"id": 1, "name": "łatwe"},
+  "categories": [{"id": 230, "name": "Zupy"}], "preparationTime": 10, "readyInTime": 40,
+  "thumbnail": {"landscapeMedia": {"id": 77, "url": "https://mc-web-user-content-cdn.tecpal.com/u/zupa.jpg"}},
+  "detailsImage": null, "createdAt": "2026-11-01 10:00:00", "updatedAt": "2026-11-02 10:00:00", "rating": null},
+ {"id": 4243, "title": "Szarlotka", "status": "pending", "complexity": "trudne",
+  "categories": [], "preparationTime": 30, "readyInTime": 90, "thumbnail": null,
+  "detailsImage": {"landscapeMedia": {"id": 78, "url": "https://mc-web-user-content-cdn.tecpal.com/u/szarlotka.jpg"}},
+  "createdAt": "2026-10-01 10:00:00", "updatedAt": "2026-10-02 10:00:00", "rating": 4.5}
+]}}

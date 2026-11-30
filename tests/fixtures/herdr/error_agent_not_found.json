@@ -1,0 +1,7 @@
+{
+    "error": {
+        "code": "agent_not_found",
+        "message": "agent target nosuch not found"
+    },
+    "id": "cli:agent:prompt"
+}

@@ -1,0 +1,121 @@
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "bookmarks": [
+      {
+        "translationId": 5187876,
+        "lastUpdated": "2026-04-20 09:07:57",
+        "recipe": {
+          "id": 10188485,
+          "translationId": 5187876,
+          "language": "pl-PL",
+          "author": {
+            "id": 1,
+            "name": "Autor",
+            "avatar": null
+          },
+          "name": "Leczo",
+          "status": "publish",
+          "deviceType": "MC3.0",
+          "deviceTypes": [
+            "MC3.0"
+          ],
+          "publishedDate": "2023-10-15 14:44:20",
+          "createdDate": "2023-09-14 14:03:32",
+          "lastUpdated": "2026-04-20 09:07:57",
+          "thumbnail": {
+            "landscape": "https://mc-web-user-content-cdn.tecpal.com/media-service-upload/images/20230914021635/2pvnv-19935867f88d90cd9259eb1992b6bd0f-20230914160709.jpg",
+            "portrait": null,
+            "landscapeIsAiGenerated": false,
+            "portraitIsAiGenerated": false
+          },
+          "complexity": "łatwe",
+          "complexityLevel": 1,
+          "preparationDuration": 30,
+          "duration": 75,
+          "rating": 4.8,
+          "totalRating": 5110,
+          "popularity": 2.45095,
+          "source": "member",
+          "media": null,
+          "url": "https://www.monsieur-cuisine.com/pl/recipe/leczo-1",
+          "categories": [
+            {
+              "id": 230,
+              "name": "Zupy & danie jednogarnkowe"
+            }
+          ],
+          "copyrightWatermark": null
+        },
+        "listInfo": [
+          {
+            "listId": 100,
+            "name": "Lista 1",
+            "lastUpdated": "2026-04-20 09:07:57"
+          }
+        ]
+      },
+      {
+        "translationId": 5338075,
+        "lastUpdated": "2026-04-16 03:46:04",
+        "recipe": {
+          "id": 10349746,
+          "translationId": 5338075,
+          "language": "pl-PL",
+          "author": {
+            "id": 1,
+            "name": "Autor",
+            "avatar": null
+          },
+          "name": "Leczo z dynią i warzywami korzeniowymi",
+          "status": "publish",
+          "deviceType": "MC3.0",
+          "deviceTypes": [
+            "MC3.0"
+          ],
+          "publishedDate": "2025-10-04 18:19:48",
+          "createdDate": "2025-09-29 12:43:46",
+          "lastUpdated": "2026-04-16 03:46:04",
+          "thumbnail": {
+            "landscape": "https://mc-web-user-content-cdn.tecpal.com/media-service-upload/images/20250929124344/LPL_KL_Przepisy_MC_Smart_Kinga_leczo_1560x945_thumbnail.jpg",
+            "portrait": null,
+            "landscapeIsAiGenerated": false,
+            "portraitIsAiGenerated": false
+          },
+          "complexity": "łatwe",
+          "complexityLevel": 1,
+          "preparationDuration": 10,
+          "duration": 40,
+          "rating": 4.7,
+          "totalRating": 194,
+          "popularity": 1.91495,
+          "source": "member",
+          "media": null,
+          "url": "https://www.monsieur-cuisine.com/pl/recipe/leczo-z-dynia-i-warzywami-korzeniowymi",
+          "categories": [
+            {
+              "id": 262,
+              "name": "Dania główne"
+            },
+            {
+              "id": 586,
+              "name": "Dania wegetariańskie"
+            }
+          ],
+          "copyrightWatermark": null
+        },
+        "listInfo": [
+          {
+            "listId": 100,
+            "name": "Lista 1",
+            "lastUpdated": "2026-04-16 03:46:04"
+          }
+        ]
+      }
+    ],
+    "total": 2,
+    "currentPage": 1,
+    "totalPage": 1
+  }
+}

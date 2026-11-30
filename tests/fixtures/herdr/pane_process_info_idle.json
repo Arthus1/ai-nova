@@ -1,0 +1,22 @@
+{
+    "id": "cli:pane:process_info",
+    "result": {
+        "process_info": {
+            "foreground_process_group_id": 1399238,
+            "foreground_processes": [
+                {
+                    "argv": [
+                        "/bin/bash"
+                    ],
+                    "cmdline": "/bin/bash",
+                    "cwd": "/tmp/claude-1000/hd/proj",
+                    "name": "bash",
+                    "pid": 1399238
+                }
+            ],
+            "pane_id": "w1:p3",
+            "shell_pid": 1399238
+        },
+        "type": "pane_process_info"
+    }
+}

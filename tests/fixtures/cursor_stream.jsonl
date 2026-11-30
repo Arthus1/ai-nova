@@ -1,0 +1,16 @@
+{"type": "system", "subtype": "init", "session_id": "c1b2f3a4-0000-4000-8000-00000000cafe", "model": "Auto", "cwd": "/work", "permissionMode": "default"}
+{"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "do it"}]}, "session_id": "c1b2f3a4-0000-4000-8000-00000000cafe"}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Let me "}]}, "session_id": "c1b2f3a4-0000-4000-8000-00000000cafe", "timestamp_ms": 1}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "look."}]}, "session_id": "c1b2f3a4-0000-4000-8000-00000000cafe", "timestamp_ms": 2}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Let me look."}]}, "session_id": "c1b2f3a4-0000-4000-8000-00000000cafe"}
+{"type": "tool_call", "subtype": "started", "call_id": "call_1", "tool_call": {"shellToolCall": {"args": {"command": "echo nova"}}}, "session_id": "c1b2f3a4-0000-4000-8000-00000000cafe"}
+{"type": "tool_call", "subtype": "completed", "call_id": "call_1", "tool_call": {"shellToolCall": {"args": {"command": "echo nova"}, "result": {"success": {"exitCode": 0, "output": "nova\n"}}}}, "session_id": "c1b2f3a4-0000-4000-8000-00000000cafe"}
+{"type": "tool_call", "subtype": "started", "call_id": "call_2", "tool_call": {"readToolCall": {"args": {"path": "/work/a.txt"}}}, "session_id": "c1b2f3a4-0000-4000-8000-00000000cafe"}
+{"type": "tool_call", "subtype": "completed", "call_id": "call_2", "tool_call": {"readToolCall": {"args": {"path": "/work/a.txt"}, "result": {"success": {"content": "hello", "totalLines": 1}}}}, "session_id": "c1b2f3a4-0000-4000-8000-00000000cafe"}
+{"type": "tool_call", "subtype": "started", "call_id": "call_3", "tool_call": {"editToolCall": {"args": {"path": "/work/b.txt", "streamContent": "x"}}}, "session_id": "c1b2f3a4-0000-4000-8000-00000000cafe"}
+{"type": "tool_call", "subtype": "completed", "call_id": "call_3", "tool_call": {"editToolCall": {"args": {"path": "/work/b.txt"}, "result": {"error": {"message": "read-only"}}}}, "session_id": "c1b2f3a4-0000-4000-8000-00000000cafe"}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "All "}]}, "session_id": "c1b2f3a4-0000-4000-8000-00000000cafe", "timestamp_ms": 3}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "done."}]}, "session_id": "c1b2f3a4-0000-4000-8000-00000000cafe", "timestamp_ms": 4}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "All done."}]}, "session_id": "c1b2f3a4-0000-4000-8000-00000000cafe"}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Let me look.All done."}]}, "session_id": "c1b2f3a4-0000-4000-8000-00000000cafe"}
+{"type": "result", "subtype": "success", "is_error": false, "duration_ms": 4200, "result": "Let me look.All done.", "session_id": "c1b2f3a4-0000-4000-8000-00000000cafe"}

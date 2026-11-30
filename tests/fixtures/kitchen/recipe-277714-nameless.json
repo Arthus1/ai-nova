@@ -1,0 +1,187 @@
+{
+ "code": 0,
+ "message": "A recipe is returned",
+ "data": {
+  "recipe": {
+   "id": 277714,
+   "translationId": 118643,
+   "language": "pl-PL",
+   "author": {
+    "id": 0,
+    "name": "Placeholder Author",
+    "avatar": null
+   },
+   "name": "Zapiekanka makaronowa",
+   "status": "publish",
+   "deviceType": "MC2.0",
+   "deviceTypes": [
+    "MC2.0"
+   ],
+   "publishedDate": "2021-11-13 12:41:14",
+   "createdDate": "2021-11-13 12:41:14",
+   "lastUpdated": "2026-03-18 17:13:11",
+   "thumbnail": {
+    "landscape": "https://mc-web-content-cdn.tecpal.com/wp-content/uploads/2021/11/16164537/27296rezeptfoto.jpg",
+    "portrait": null,
+    "landscapeIsAiGenerated": false,
+    "portraitIsAiGenerated": false
+   },
+   "complexity": "łatwe",
+   "complexityLevel": 1,
+   "preparationDuration": 10,
+   "duration": 57,
+   "rating": 4.8,
+   "totalRating": 25,
+   "popularity": 1.45,
+   "source": "official",
+   "media": null,
+   "url": "https://www.monsieur-cuisine.com/pl/recipe/zapiekanka-makaronowa",
+   "categories": [
+    {
+     "id": 254,
+     "name": "Przekąski"
+    },
+    {
+     "id": 262,
+     "name": "Dania główne"
+    },
+    {
+     "id": 318,
+     "name": "Wypieki"
+    },
+    {
+     "id": 334,
+     "name": "Kolacje"
+    },
+    {
+     "id": 478,
+     "name": "Kuchnia niemiecka"
+    }
+   ],
+   "copyrightWatermark": null,
+   "servingSizes": [
+    {
+     "id": 1,
+     "amount": 6,
+     "servingUnit": "porcji",
+     "instruction": "Makaron penne ugotować według przepisu na opakowaniu.\r\n\r\nRozgrzać piekarnik do 180°C. Natłuścić masłem wnętrze żaroodpornej formy.\r\n\r\nOdkroić skórkę goudy, ser pokroić w kostkę o boku 3 cm, włożyć do pojemnika miksującego i rozdrabniać (z zatkniętą miarką) 10 sekund/prędkość 10. Przesypać ser do innego naczynia.\r\n\r\nUsunąć skórkę z parmezanu, pokroić ser w kostkę o boku 3 cm, włożyć do pojemnika miksującego, rozdrabniać (z zatkniętą miarką) 10 sekund/prędkość 10, potem przesypać do innego naczynia.\r\n\r\nCebulę obrać, przekroić na pół, włożyć do pojemnika miksującego i rozdrabniać (z zatkniętą miarką) 8 sekund/prędkość 6. Masę zgarnąć łopatką ze ścianek na dno pojemnika. Dodać masło i dusić cebulę (bez miarki), ustawiwszy program przysmażanie/3 minuty/110°C. Dodać mąkę i mieszać (z zatkniętą miarką) 20 sekund/prędkość 6. Masę zgarnąć łopatką ze ścianek na dno pojemnika i gotować (z zatkniętą miarką) 4 minuty/prędkość 2/100°C.\r\n\r\nWlać schłodzone mleko i gotować (bez miarki) 10 minut/prędkość 2/120°. Dodać parmezan, 1 łyżeczkę soli, ¼ łyżeczki pieprzu, paprykę w proszku, oregano, gałkę muszkatołową i sok z cytryny. Wszystko zgarnąć łopatką ze ścianek na dno pojemnika i mieszać (z zatkniętą miarką) 15 sekund/prędkość 5.\r\n\r\nPomidory koktajlowe umyć, przepołowić. Szynkę gotowaną pokroić na kawałki o boku 2 cm. Do formy włożyć makaron penne, pomidory koktajlowe, szynkę oraz groszek. Zalać wszystko polewą z mleka. Lekko wymieszać składniki w formie. Posypać goudą i bułką tartą. Zapiekać potrawę 30 minut w piekarniku na złotobrązowo.\r\n\r\nRADY:\nSzynkę gotowaną można zastąpić szynką surową albo kostkami boczku.\nKto woli wegetariańską potrawę, może zastąpić szynkę blanszowanymi różyczkami brokułu, liśćmi szpinaku, pokrojoną papryką albo pieczarkami.",
+     "preparationDuration": 10,
+     "duration": 57,
+     "modules": [],
+     "steps": [
+      {
+       "id": 12628795,
+       "translationId": 1339598,
+       "step": 1,
+       "order": 0,
+       "name": "Makaron penne ugotować według przepisu na opakowaniu.",
+       "description": "Makaron penne ugotować według przepisu na opakowaniu.",
+       "video": null,
+       "deviceSetting": null,
+       "ingredients": [],
+       "modules": null
+      }
+     ],
+     "ingredientGroups": [
+      {
+       "order": 0,
+       "id": 21781,
+       "name": "PONADTO:"
+      }
+     ],
+     "ingredients": [
+      {
+       "order": 0,
+       "amount": "500",
+       "unit": "g",
+       "systemIngredientId": 48486,
+       "ingredientGroupId": null,
+       "name": null,
+       "ingredientCategory": {
+        "id": 430,
+        "name": "Makarony",
+        "iconUrl": "https://mc-web-content-cdn.tecpal.com/directus/4c9cff6a-91f9-42c6-8f7d-5df7765b7149.png",
+        "iconPressUrl": "https://mc-web-content-cdn.tecpal.com/directus/9c9b41e8-eb9b-4a00-80da-d2003770f867.png",
+        "secondIconUrl": null,
+        "secondIconPressUrl": null
+       },
+       "description": null
+      },
+      {
+       "order": 1,
+       "amount": "200",
+       "unit": "g",
+       "systemIngredientId": 2811059,
+       "ingredientGroupId": null,
+       "name": null,
+       "ingredientCategory": {
+        "id": 430,
+        "name": "Makarony",
+        "iconUrl": "https://mc-web-content-cdn.tecpal.com/directus/4c9cff6a-91f9-42c6-8f7d-5df7765b7149.png",
+        "iconPressUrl": "https://mc-web-content-cdn.tecpal.com/directus/9c9b41e8-eb9b-4a00-80da-d2003770f867.png",
+        "secondIconUrl": null,
+        "secondIconPressUrl": null
+       },
+       "description": null
+      },
+      {
+       "order": 2,
+       "amount": "60",
+       "unit": "g",
+       "systemIngredientId": 1107993,
+       "ingredientGroupId": null,
+       "name": null,
+       "ingredientCategory": {
+        "id": 430,
+        "name": "Makarony",
+        "iconUrl": "https://mc-web-content-cdn.tecpal.com/directus/4c9cff6a-91f9-42c6-8f7d-5df7765b7149.png",
+        "iconPressUrl": "https://mc-web-content-cdn.tecpal.com/directus/9c9b41e8-eb9b-4a00-80da-d2003770f867.png",
+        "secondIconUrl": null,
+        "secondIconPressUrl": null
+       },
+       "description": null
+      }
+     ]
+    }
+   ],
+   "detailsImage": {
+    "landscape": "https://mc-web-content-cdn.tecpal.com/wp-content/uploads/2021/11/16164537/27296rezeptfoto.jpg",
+    "portrait": null,
+    "landscapeIsAiGenerated": false,
+    "portraitIsAiGenerated": false
+   },
+   "tags": [],
+   "description": null,
+   "hintsAndTips": null,
+   "mediaArchiveUrl": "",
+   "mediaArchiveMd5": "",
+   "defaultServingSizeId": 1,
+   "nutrients": [
+    {
+     "name": "Calories",
+     "unit": "kcal",
+     "amount": 642,
+     "amountFloat": 642
+    },
+    {
+     "name": "Carbohydrate",
+     "unit": "g",
+     "amount": 72,
+     "amountFloat": 72
+    },
+    {
+     "name": "Fat",
+     "unit": "g",
+     "amount": 24,
+     "amountFloat": 24
+    },
+    {
+     "name": "Protein",
+     "unit": "g",
+     "amount": 33,
+     "amountFloat": 33
+    }
+   ]
+  }
+ }
+}

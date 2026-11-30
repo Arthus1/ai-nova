@@ -1,0 +1,6 @@
+NOVA Kitchen portions
+
+Portions of src/nova/kitchen.py, src/nova/kitchenhttp.py, src/nova/kitchenauth.py and
+src/nova/kitchendevices.py are ported from
+Unofficial-Monsieur-Cuisine-MCP, Copyright pgreda, licensed under the Apache License 2.0
+(http://www.apache.org/licenses/LICENSE-2.0).

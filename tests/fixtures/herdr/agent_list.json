@@ -1,0 +1,35 @@
+{
+    "id": "cli:agent:list",
+    "result": {
+        "agents": [
+            {
+                "agent": "claude",
+                "agent_status": "working",
+                "cwd": "/tmp/claude-1000/hd/proj",
+                "focused": true,
+                "foreground_cwd": "/tmp/claude-1000/hd/proj",
+                "name": "reviewer",
+                "pane_id": "w1:p1",
+                "revision": 0,
+                "state_change_seq": 1,
+                "tab_id": "w1:t1",
+                "terminal_id": "term_6612a159824441",
+                "workspace_id": "w1"
+            },
+            {
+                "agent": "codex",
+                "agent_status": "blocked",
+                "cwd": "/tmp/claude-1000/hd",
+                "focused": false,
+                "foreground_cwd": "/tmp/claude-1000/hd",
+                "pane_id": "w1:p2",
+                "revision": 0,
+                "state_change_seq": 2,
+                "tab_id": "w1:t2",
+                "terminal_id": "term_6612a15983aa72",
+                "workspace_id": "w1"
+            }
+        ],
+        "type": "agent_list"
+    }
+}

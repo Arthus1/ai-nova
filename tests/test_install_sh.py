@@ -1,0 +1,415 @@
+"""scripts/install.sh, run with stub programs on PATH and a throwaway HOME: never the real sudo, systemctl,
+ollama, dnf or uv."""
+import os
+import shutil
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from nova.config import load_config
+
+REPO = Path(__file__).resolve().parents[1]
+SCRIPT = REPO / "scripts" / "install.sh"
+SYSTEM_TOOLS = ("bash", "env", "mkdir", "cp", "cat", "grep", "sed", "awk", "seq", "sleep", "dirname", "basename",
+                "printf", "tr", "head", "tail", "rm", "ls", "chmod", "sort", "uname", "id", "mktemp", "cut", "wc", "cksum")
+
+
+def stub(path: Path, body: str) -> None:
+    path.write_text("#!/bin/bash\n" + body)
+    path.chmod(0o755)
+
+
+@pytest.fixture
+def box(tmp_path):
+    """A PATH holding only the basic tools and stubs; `log` records every stub call."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for tool in SYSTEM_TOOLS:
+        real = shutil.which(tool)
+        if real:
+            (bin_dir / tool).symlink_to(real)
+    log = tmp_path / "calls.log"
+    log.write_text("")
+    logline = f'echo "$(basename "$0") $*" >> {log}\n'
+    stub(bin_dir / "uv", logline + f'''if [ "$1" = run ] && [ "$2" = python ]; then shift 2; exec {sys.executable} -I "$@"; fi
+if [ "$1" = run ] && [ "$2" = nova ] && [ "$3" = preflight ]; then
+  echo "– Lidl session: off"; echo "3 pass · 1 warn · 0 fail · 1 off"; fi
+exit 0
+''')
+    for name in ("git", "node", "npm", "curl", "systemctl", "loginctl", "sudo", "dnf"):
+        body = logline
+        if name == "systemctl":
+            body += '[ "$1" = list-unit-files ] && echo "ollama.service enabled"\n'
+            body += '[ "$2" = is-active ] && [ -z "$NOVA_TEST_ACTIVE" ] && exit 3\n'
+        if name == "sudo":
+            body += 'exit 0\n'
+        stub(bin_dir / name, body + "exit 0\n")
+    stub(bin_dir / "ollama", logline + f'''if [ "$1" = pull ] && [[ " $NOVA_TEST_PULL_FAIL " == *" $2 "* ]]; then echo "Error: pull model manifest: 412: requires a newer version of Ollama"; exit 1; fi
+if [ "$1" = pull ]; then printf 'pulling manifest \\033[?25l\\rpulling 100%%\\nsuccess\\n'; fi
+exit 0
+''')
+    home = tmp_path / "home"
+    home.mkdir()
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text("MemTotal:       32000000 kB\n")
+    env = {"PATH": str(bin_dir), "HOME": str(home), "USER": "tester", "NOVA_INSTALL_MEMINFO": str(meminfo)}
+
+    class Box:
+        pass
+
+    b = Box()
+    b.bin, b.log, b.home, b.env, b.meminfo = bin_dir, log, home, env, meminfo
+    b.conf = home / ".config" / "nova" / "nova.toml"
+    b.run = lambda *args, **extra: subprocess.run([str(bin_dir / "bash"), str(SCRIPT), "--yes", *args], cwd=REPO,
+                                                  env={**env, **extra}, capture_output=True, text=True, timeout=120,
+                                                  stdin=subprocess.DEVNULL)
+    b.run_asking = lambda *args, **extra: subprocess.run(  # no --yes, no terminal: nobody can answer
+        [str(bin_dir / "bash"), str(SCRIPT), *args], cwd=REPO, env={**env, **extra}, capture_output=True,
+        text=True, timeout=120, stdin=subprocess.DEVNULL)
+    b.calls = lambda: log.read_text().splitlines()
+    b.mem = lambda gb: meminfo.write_text(f"MemTotal: {gb * 1024 * 1024} kB\n")
+    b.toml = lambda: tomllib.loads(b.conf.read_text())
+    return b
+
+
+QUIET = ("--notes", "none", "--ollama", "no", "--services", "no", "--linger", "no")
+
+
+def test_a_missing_prerequisite_stops_with_the_install_line(box):
+    (box.bin / "git").unlink()
+    done = box.run(*QUIET)
+    assert done.returncode == 1
+    assert "Missing: git" in done.stdout and "sudo dnf install git uv nodejs-npm curl" in done.stdout
+    assert not any(c.startswith("uv") for c in box.calls())  # nothing was built
+
+
+def test_without_dnf_the_line_is_generic(box):
+    (box.bin / "git").unlink()
+    (box.bin / "dnf").unlink()
+    done = box.run(*QUIET)
+    assert done.returncode == 1 and "package manager" in done.stdout and "dnf" not in done.stdout
+
+
+def test_nothing_optional_touches_a_service(box):
+    done = box.run(*QUIET)
+    assert done.returncode == 0, done.stdout + done.stderr
+    calls = box.calls()
+    assert not any(c.startswith(("systemctl", "loginctl", "sudo", "ollama", "dnf")) and "is-active" not in c for c in calls)
+    assert "uv sync" in calls and "npm --prefix ui run build" in calls
+    config = load_config(box.conf)  # the written file loads
+    assert config.vault_dir is None
+
+
+def test_a_starter_vault_is_made_and_written_to_the_config(box):
+    vault = box.home / "Documents" / "NOVA"
+    done = box.run("--notes", f"starter:{vault}", "--ollama", "no", "--services", "no")
+    assert done.returncode == 0, done.stdout + done.stderr
+    for name in ("Repos", "Tools", "Errors", "Decisions", "Learnings", "Queries"):
+        assert (vault / "AI Brain" / name).is_dir()
+    assert (vault / "AI Brain" / "hot.md").is_file() and (vault / "AI Brain" / "_index.md").is_file()
+    assert box.toml()["vault"] == {"dir": str(vault), "include": ["AI Brain"]}
+    config = load_config(box.conf)
+    assert config.vault_dir == vault and config.vault_include == ("AI Brain",)
+
+
+def test_an_existing_vault_lists_its_folders_or_takes_ai_brain(box, tmp_path):
+    vault = tmp_path / "vault"
+    for d in ("Daily", "Projects", ".obsidian"):
+        (vault / d).mkdir(parents=True)
+    done = box.run("--notes", f"existing:{vault}", "--ollama", "no", "--services", "no")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert box.toml()["vault"]["include"] == ["Daily", "Projects"]
+    (vault / "AI Brain").mkdir()
+    box.conf.unlink()
+    box.run("--notes", f"existing:{vault}", "--ollama", "no", "--services", "no")
+    assert box.toml()["vault"]["include"] == ["AI Brain"]
+    assert box.run("--notes", f"existing:{tmp_path / 'nope'}", "--ollama", "no").returncode == 1
+
+
+@pytest.mark.parametrize("gb, model", [(6, "qwen3.5:2b"), (12, "qwen3.5:4b"), (32, "qwen3.5:9b")])
+def test_the_model_follows_the_memory(box, gb, model):
+    box.mem(gb)
+    done = box.run("--notes", "none", "--ollama", "yes", "--services", "no")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"ollama pull {model}" in box.calls()
+    assert "sudo systemctl enable --now ollama" in box.calls()
+    assert box.toml()["brain"]["boot"] == f"ollama:{model}"
+    assert load_config(box.conf).boot_brain == f"ollama:{model}"
+
+
+def test_a_failing_pull_falls_back_to_a_smaller_model_then_gives_up(box):
+    box.mem(32)
+    done = box.run("--notes", "none", "--ollama", "yes", "--services", "no", NOVA_TEST_PULL_FAIL="qwen3.5:9b")
+    assert box.toml()["brain"]["boot"] == "ollama:qwen3.5:4b" and "Could not pull qwen3.5:9b" in done.stdout
+    box.conf.unlink()
+    done = box.run("--notes", "none", "--ollama", "yes", "--services", "no",
+                   NOVA_TEST_PULL_FAIL="qwen3.5:9b qwen3.5:4b qwen3.5:2b qwen3:8b qwen3:4b qwen3:1.7b qwen3:0.6b")
+    assert done.returncode == 0 and "No model could be pulled" in done.stdout
+    assert "boot" not in box.toml()["brain"]
+
+
+def test_ollama_is_installed_from_dnf_when_missing(box):
+    (box.bin / "ollama").unlink()
+    stub(box.bin / "dnf", f'echo "dnf $*" >> {box.log}\n'
+         f'[ "$1" = install ] && printf \'#!/bin/bash\\nexit 0\\n\' > {box.bin}/ollama && chmod +x {box.bin}/ollama\nexit 0\n')
+    done = box.run("--notes", "none", "--ollama", "yes", "--services", "no")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "sudo dnf install -y ollama" in box.calls()
+
+
+def test_a_rerun_keeps_what_the_user_edited(box):
+    box.mem(12)
+    args = ("--notes", f"starter:{box.home / 'n'}", "--ollama", "yes", "--services", "no")
+    box.run(*args)
+    text = box.conf.read_text().replace('boot = "ollama:qwen3.5:4b"', 'boot = "claude:haiku"')
+    box.conf.write_text(text.replace(f'dir = "{box.home / "n"}"', 'dir = "/my/own/notes"'))
+    done = box.run(*args)
+    assert done.returncode == 0
+    assert box.toml()["brain"]["boot"] == "claude:haiku" and box.toml()["vault"]["dir"] == "/my/own/notes"
+    assert box.conf.read_text().count("[vault]") == 1 and box.conf.read_text().count("[brain]") == 1
+
+
+def test_services_and_linger_when_wanted(box):
+    done = box.run("--notes", "none", "--ollama", "no", "--services", "yes", "--linger", "yes")
+    assert done.returncode == 0, done.stdout + done.stderr
+    calls = box.calls()
+    assert "systemctl --user daemon-reload" in calls
+    assert "systemctl --user enable --now nova nova-runner" in calls
+    assert "sudo loginctl enable-linger tester" in calls
+    assert (box.home / ".config" / "systemd" / "user" / "nova.service").is_file()
+    assert "1 off" in done.stdout and "Lidl session" in done.stdout  # the closing block lists what is off
+
+
+def test_nova_that_does_not_start_is_exit_1(box):
+    stub(box.bin / "curl", "exit 22\n")
+    (box.bin / "sleep").unlink()
+    stub(box.bin / "sleep", "exit 0\n")
+    done = box.run("--notes", "none", "--ollama", "no", "--services", "yes", "--linger", "no")
+    assert done.returncode == 1 and "did not answer" in done.stdout
+
+
+def test_the_port_comes_from_nova_toml(box):
+    box.conf.parent.mkdir(parents=True)
+    box.conf.write_text("[server]\nport = 4999\n")
+    done = box.run("--notes", "none", "--ollama", "no", "--services", "yes", "--linger", "no")
+    assert "http://127.0.0.1:4999" in done.stdout
+
+
+def test_the_internet_installer_is_never_run_by_a_flag(box):
+    (box.bin / "ollama").unlink()
+    (box.bin / "dnf").unlink()
+    for args in (("--yes",), ("--yes", "--ollama", "yes"), ("--ollama", "yes")):
+        done = box.run_asking(*args, "--notes", "none", "--services", "no")
+        assert "curl -fsSL https://ollama.com/install.sh | sh" in done.stdout and "Not run" in done.stdout
+        assert not any("ollama.com/install.sh" in c for c in box.calls())
+
+
+def test_without_a_terminal_or_yes_sudo_questions_default_to_no(box):
+    done = box.run_asking("--notes", "none", "--services", "yes")
+    assert done.returncode == 0, done.stdout + done.stderr
+    calls = box.calls()
+    assert not any(c.startswith(("sudo", "dnf", "ollama", "loginctl")) for c in calls)
+    assert "systemctl --user enable --now nova nova-runner" in calls  # a user service needs no sudo: its default is yes
+    assert "sudo loginctl enable-linger" in done.stdout  # printed for later
+    assert "ollama pull" in done.stdout
+
+
+def test_an_explicit_flag_may_answer_a_sudo_question_without_a_terminal(box):
+    done = box.run_asking("--notes", "none", "--ollama", "yes", "--services", "yes", "--linger", "yes")
+    assert "sudo systemctl enable --now ollama" in box.calls() and "sudo loginctl enable-linger tester" in box.calls()
+    assert done.returncode == 0
+
+
+@pytest.mark.parametrize("folder", ['my notes', 'say "hi"', "back\\slash", "uni\u00e9"])
+def test_awkward_paths_are_written_as_valid_toml(box, tmp_path, folder):
+    vault = tmp_path / folder
+    (vault / "Sub dir").mkdir(parents=True)
+    done = box.run("--notes", f"existing:{vault}", "--ollama", "no", "--services", "no")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert box.toml()["vault"] == {"dir": str(vault), "include": ["Sub dir"]}
+
+
+def test_a_path_with_a_newline_is_refused_and_the_file_is_left_alone(box, tmp_path):
+    vault = tmp_path / "bad\nname"
+    vault.mkdir()
+    box.conf.parent.mkdir(parents=True)
+    box.conf.write_text("[vault]\n# dir = \"x\"\n")
+    done = box.run("--notes", f"existing:{vault}", "--ollama", "no", "--services", "no")
+    assert done.returncode != 0 and "control character" in done.stderr
+    assert box.conf.read_text() == "[vault]\n# dir = \"x\"\n"
+
+
+def test_existing_vault_skips_symlinks_and_dot_folders(box, tmp_path):
+    vault = tmp_path / "vault"
+    for d in ("Real", ".hidden"):
+        (vault / d).mkdir(parents=True)
+    (vault / "Link").symlink_to(tmp_path)
+    done = box.run("--notes", f"existing:{vault}", "--ollama", "no", "--services", "no")
+    assert done.returncode == 0 and box.toml()["vault"]["include"] == ["Real"]
+
+
+def test_the_helper_prefers_the_live_key_and_keeps_the_file_mode(tmp_path):
+    sys.path.insert(0, str(REPO / "scripts"))
+    import install_config
+
+    conf = tmp_path / "nova.toml"
+    conf.write_text('[brain]\n# boot = "example"\nboot = "ollama:qwen3.5:9b"\n')
+    conf.chmod(0o600)
+    assert install_config.set_key(conf, "brain", "boot", ["ollama:qwen3.5:2b"], replace_if="ollama:qwen3.5:9b")
+    assert conf.read_text() == '[brain]\n# boot = "example"\nboot = "ollama:qwen3.5:2b"\n'
+    assert (conf.stat().st_mode & 0o777) == 0o600
+    assert not install_config.set_key(conf, "brain", "boot", ["other"])  # the user's value stays
+    assert not list(tmp_path.glob(".nova.toml.*"))  # no temp file left behind
+
+
+def test_older_ollama_falls_back_to_qwen3_and_says_why(box):
+    box.mem(32)
+    old = "qwen3.5:9b qwen3.5:4b qwen3.5:2b"
+    done = box.run("--notes", "none", "--ollama", "yes", "--services", "no", NOVA_TEST_PULL_FAIL=old)
+    assert box.toml()["brain"]["boot"] == "ollama:qwen3:8b"
+    assert done.stdout.count("needs a newer version") == 1 and "ollama.com" in done.stdout
+    box.conf.unlink()
+    box.mem(6)
+    box.run("--notes", "none", "--ollama", "yes", "--services", "no", NOVA_TEST_PULL_FAIL="qwen3.5:2b")
+    assert box.toml()["brain"]["boot"] == "ollama:qwen3:1.7b"
+
+
+def test_the_later_hint_names_the_model_for_this_memory(box):
+    box.mem(12)
+    done = box.run("--notes", "none", "--ollama", "no", "--services", "no")
+    assert "ollama pull qwen3.5:4b" in done.stdout
+    box.mem(32)
+    assert "ollama pull qwen3.5:9b" in box.run("--notes", "none", "--ollama", "no", "--services", "no").stdout
+
+
+def test_a_quiet_pull_shows_no_escape_codes(box):
+    done = box.run("--notes", "none", "--ollama", "yes", "--services", "no")
+    assert "\x1b" not in done.stdout and "success" in done.stdout
+
+
+def test_running_services_are_restarted_when_the_config_changed(box):
+    args = ("--notes", f"starter:{box.home / 'n'}", "--ollama", "no", "--services", "yes", "--linger", "no")
+    box.run(*args)  # first run: nothing was running, nothing to restart
+    assert "systemctl --user restart nova nova-runner" not in box.calls()
+    box.run(*args, NOVA_TEST_ACTIVE="1")  # rerun, nothing changed
+    assert "systemctl --user restart nova nova-runner" not in box.calls()
+    box.mem(12)
+    box.run("--notes", f"starter:{box.home / 'n'}", "--ollama", "yes", "--services", "yes", "--linger", "no",
+            NOVA_TEST_ACTIVE="1")
+    assert "systemctl --user restart nova nova-runner" in box.calls()
+
+
+def test_the_starter_vault_has_a_real_note(box):
+    vault = box.home / "v"
+    box.run("--notes", f"starter:{vault}", "--ollama", "no", "--services", "no")
+    note = (vault / "AI Brain" / "Learnings" / "Welcome to NOVA.md").read_text()
+    assert note.startswith("---\n") and "NOVA is a local assistant" in note and str(box.conf) in note
+
+
+# -- agents ---------------------------------------------------------------------------
+
+def npm_makes_binaries(box):
+    """An npm stub that, like the real one, puts the program in <prefix>/bin."""
+    stub(box.bin / "npm", f'''echo "npm $*" >> {box.log}
+if [ "$1" = install ]; then
+  while [ $# -gt 0 ]; do case "$1" in --prefix) prefix="$2"; shift ;; *) pkg="$1" ;; esac; shift; done
+  mkdir -p "$prefix/bin"
+  case "$pkg" in opencode-ai) n=opencode ;; @anthropic-ai/claude-code) n=claude ;; @openai/codex) n=codex ;; esac
+  printf '#!/bin/sh\\n' > "$prefix/bin/$n"; chmod +x "$prefix/bin/$n"
+fi
+exit 0
+''')
+
+
+def installs(box):
+    return [c for c in box.calls() if c.startswith("npm install")]
+
+
+def test_agents_flag_installs_the_npm_ones_into_local_without_sudo(box):
+    npm_makes_binaries(box)
+    done = box.run(*QUIET, "--agents", "opencode,claude,codex")
+    assert done.returncode == 0, done.stdout + done.stderr
+    prefix = f"--prefix {box.home}/.local"
+    assert installs(box) == [f"npm install -g {prefix} opencode-ai", f"npm install -g {prefix} @anthropic-ai/claude-code",
+                             f"npm install -g {prefix} @openai/codex"]
+    assert not any(c.startswith(("sudo", "curl")) for c in box.calls())
+    for line in ("opencode auth login", "run claude once to log in", "codex login"):
+        assert line in done.stdout
+
+
+def test_the_services_are_told_where_the_programs_are(box):
+    npm_makes_binaries(box)
+    done = box.run(*QUIET, "--agents", "opencode,claude,codex")
+    assert done.returncode == 0, done.stdout + done.stderr
+    local = f"{box.home}/.local/bin"
+    config = box.toml()
+    assert config["runs"]["opencode_bin"] == f"{local}/opencode"
+    assert config["claude"]["bin"] == f"{local}/claude" and config["codex"]["bin"] == f"{local}/codex"
+    assert f"{local} is not on your PATH" in done.stdout  # the test PATH lacks it
+    assert load_config(box.conf).codex_explicit
+
+
+def test_a_path_that_has_local_bin_gets_no_warning(box):
+    npm_makes_binaries(box)
+    done = box.run(*QUIET, "--agents", "codex", PATH=f"{box.env['PATH']}:{box.home}/.local/bin")
+    assert done.returncode == 0 and "is not on your PATH" not in done.stdout
+
+
+def test_cursor_by_flag_only_prints_its_command(box):
+    done = box.run(*QUIET, "--agents", "cursor")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "curl https://cursor.com/install -fsS | bash" in done.stdout and "Not run" in done.stdout
+    assert not any(c.startswith("curl") for c in box.calls()) and not installs(box)
+
+
+def test_yes_alone_installs_no_agent(box):
+    done = box.run(*QUIET)
+    assert done.returncode == 0 and not installs(box)
+    assert not any(c.startswith("curl") for c in box.calls())
+    assert "curl https://cursor.com/install -fsS | bash" in done.stdout  # printed, never run
+
+
+def test_agents_none_installs_nothing(box):
+    done = box.run(*QUIET, "--agents", "none")
+    assert done.returncode == 0 and not installs(box) and "cursor.com" not in done.stdout
+
+
+def test_an_unknown_agent_is_refused_before_anything_runs(box):
+    done = box.run(*QUIET, "--agents", "opencode,gemini")
+    assert done.returncode == 2 and "unknown agent: gemini" in done.stderr
+    assert box.calls() == []
+
+
+def test_an_agent_that_is_already_there_is_not_installed_again(box):
+    stub(box.bin / "codex", "exit 0\n")
+    done = box.run(*QUIET, "--agents", "codex")
+    assert done.returncode == 0 and not installs(box) and "found    codex" in done.stdout
+
+
+def test_an_install_that_leaves_no_program_says_so(box):
+    done = box.run(*QUIET, "--agents", "codex")  # the plain npm stub succeeds but makes no binary
+    assert done.returncode == 0 and "npm finished but codex is not in ~/.local/bin" in done.stdout
+    assert "codex" not in box.toml()
+
+
+def test_a_failed_npm_install_says_it_did_not_work(box):
+    stub(box.bin / "npm", '[ "$1" = install ] && exit 1\nexit 0\n')
+    done = box.run(*QUIET, "--agents", "codex")
+    assert done.returncode == 0 and "Installing Codex did not work" in done.stdout
+
+
+def test_a_failing_config_write_does_not_stop_the_login_lines(box):
+    npm_makes_binaries(box)
+    uv = (box.bin / "uv").read_text()
+    # the helper (uv run python .../install_config.py set ...) fails only for the agents' keys
+    stub(box.bin / "uv", uv.replace('if [ "$1" = run ] && [ "$2" = python ]; then',
+                                    'if [ "$1" = run ] && [ "$2" = python ] && [ "$4" = set ] && [ "$6" = codex ]; then exit 1; fi\n'
+                                    'if [ "$1" = run ] && [ "$2" = python ]; then', 1))
+    done = box.run(*QUIET, "--agents", "codex,opencode")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "Could not write bin to" in done.stdout and '[codex] bin = ' in done.stdout
+    assert "codex login" in done.stdout and "opencode auth login" in done.stdout
+    assert "opencode_bin" in box.toml()["runs"]
