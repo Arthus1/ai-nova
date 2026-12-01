@@ -130,6 +130,7 @@ answers.
 Home and Kitchen are optional (`[home] enabled`, `[kitchen] enabled`; `uv run nova module add|remove`,
 `modules.py`). A module that is off has no API routes, no menu item, no MCP tools and no commands; removing one
 moves its data files (settings, logins) into `~/.local/share/nova/backups/` and adding it back restores them.
+To write a new one, see [modules.md](modules.md).
 
 ## Where things live
 

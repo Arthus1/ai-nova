@@ -32,6 +32,11 @@ Rules that matter for tests:
 - No personal data in the tree: use `/home/user`, `Alex`, `nova-host` and the documentation address ranges
   (`192.0.2.0/24`, `198.51.100.0/24`). `tests/test_clean.py` checks this.
 
+## Adding a module
+
+A new optional integration (like Home or Kitchen) follows [docs/modules.md](docs/modules.md): the rules a module
+keeps, and a checklist of every place in the code that has to know about it.
+
 ## Commits
 
 A plain imperative subject ("Fix the retry after a usage limit"), then the reason in the body: what was wrong or
