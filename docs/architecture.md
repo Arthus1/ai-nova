@@ -62,6 +62,33 @@ A question that is not a command is answered from your notes: the index (`index.
 that cover it, and the brain (the local model, or Claude if you switched) writes one to three sentences with
 the sources listed.
 
+## How a run works
+
+The core only records a run (`runs.py`); `nova-runner` (`runner.py`) does the work, at most `[runs] max_parallel`
+at a time (2 by default).
+
+1. **Queued.** The run is saved in `nova.db` with its prompt, skills, files, mode and backend choice. On
+   *Automatic* the backend is picked when it starts (Jev's lane if set up, else opencode when it is installed, else Claude; a reply stays with the agent that owns
+   the session).
+2. **Prepared** (project runs only, `projects.prepare`): for every repo a `git worktree` on the branch
+   `nova/<change-id>` from its base branch, in `~/.local/share/nova/projects/<project-id>/<change-id>/<repo>/` (the change id is the id of the run that
+   started it; replies and resumes reuse the change, a restart makes a fresh one); the repo's setup
+   command runs there; a `CLAUDE.md` and an `AGENTS.md` at the top describe the project, each repo's role, base
+   branch and test command, and the rules (change what the task needs, commit in each repo, run the tests, never
+   push or switch branches). *Work in place* links your own checkouts instead, with rules that say "don't commit".
+3. **Running.** The runner starts the agent CLI in that folder (or the run's folder for a folder run) and streams
+   its steps, tokens and cost into `run_events`; `agentstream.py` turns each CLI's output into the same steps.
+   Jev's supervisor, if set up, looks every few minutes for a run that waits for you or is stuck.
+4. **Finished, error or cancelled.** On *Automatic*, an opencode run that fails or returns nothing is retried once
+   on Claude, and a Claude run that hits its usage limit is retried once on opencode. A reply continues the same agent session as a new run.
+5. **Wrapped up** (project runs, `projects.wrap_up`): what the agent left uncommitted is committed as
+   `NOVA <change-id>: <first line of the task>`, then each repo's test command runs and its exit code and output
+   tail are kept.
+6. **Merge all or Discard** (`projects.merge_all`, `discard`). Merge checks every changed repo first (base branch
+   still there, the change still a fast-forward of it, no uncommitted work in your checkout of that branch), then
+   moves each base branch; if one fails, the ones already moved are put back, so it is all or nothing. Both end by
+   removing the worktrees and the `nova/…` branches. Nothing is ever pushed.
+
 ## Models: what runs where
 
 | Job | Default | Leaves the machine? |

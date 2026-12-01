@@ -55,7 +55,7 @@ notes, and twelve colour themes.
 ![Conversations, each answer with its sources](docs/images/conversations.png)
 ![Themes](docs/images/themes.png)
 
-## Talking to NOVA: three examples
+## Talking to NOVA: examples
 
 Type in the chat box, or switch Voice on and start with "hey NOVA". The same sentence does the same thing both
 ways.
@@ -110,6 +110,52 @@ You:  When does the backup run?
 NOVA: Every night at 2 am, to the USB drive.
       Sources: Tools/backup.md, Daily Notes/2026-11-20.md   · 2.1 s on qwen3.5:9b
 ```
+
+## Run a coding agent
+
+A run is one task for one coding agent, started and watched by NOVA. Open the **Runs** room and press **New run**
+(or type the task in the chat box and press `Ctrl+Enter`):
+
+1. **What should the agent do?** Plain words, as you would ask a colleague: "add a CSV export to the reports page
+   and a test for it". Attach screenshots, logs or PDFs if they help, and pick skills to use if you like.
+2. **Where.** *A folder* (any folder, `~/projects` by default): the agent works right there. *A project*: several
+   repos changed together, each in a fresh copy (see below).
+3. **Mode.** *Do the work*, or *Only plan, change nothing* for a plan to read first.
+4. **Backend and model.** Claude Code, opencode (free models included), Cursor, Codex or a local model, or
+   *Automatic*: opencode when it is installed, else Claude (a reply stays with the agent that owns the session); with Jev, easy tasks go to a free model and hard ones to Claude.
+
+You can also start one from the chat or by voice ("start a run: fix the failing date test in nova"), or as a
+schedule ("every Monday at 9"); both are read back and wait for your yes.
+
+While it runs, the run page shows every step the agent takes, the model, tokens, cost and time. **Stop** ends it;
+**Reply to this run** continues the same agent session ("also update the docs"); a failed or stopped run can be resumed (when it
+got an agent session) or restarted from scratch. On *Automatic*, an opencode run that fails or returns nothing is
+retried once on Claude, and a Claude run that hits its usage limit is retried once on opencode. Two runs go at the same time (`[runs] max_parallel`); the rest wait their turn.
+
+### Projects: one change across several repos
+
+Many tasks touch more than one repo: a command-line tool, the API it reports to and the web page that shows the
+results. A **project** (Runs room, **Projects** tab) names those repos, and for each one a role, a base branch and,
+optionally, a test command and a setup command; plus a few lines on how the parts fit together, which the agent
+reads first.
+
+A run on a project never touches your own checkouts:
+
+```text
+ your repos (main)            fresh copy per repo on branch nova/<run>        you decide
+ ───────────────────          ────────────────────────────────────────        ───────────────────────
+ ~/projects/cli      ──┐      cli/      setup → agent works → commit → tests   Merge all: every base
+ ~/projects/api      ──┼──►   api/      setup → agent works → commit → tests ─► branch moves forward,
+ ~/projects/web      ──┘      web/      setup → agent works → commit → tests   or none of them
+                              + CLAUDE.md / AGENTS.md: the project and its rules  Discard: all thrown away
+```
+
+When the agent is done, NOVA commits anything it left uncommitted and runs each repo's tests. The run page then
+shows the change per repo: commits, files, the diff and the test result. **Merge all** fast-forwards every changed
+repo's base branch, or none of them if one cannot move (failed tests ask "Merge anyway?"; a base branch that moved
+on meanwhile asks you to reply "rebase onto main and fix conflicts" first). **Discard** deletes the copies and the
+branches. Tick *Work in place* to skip the copies and let the agent change your checkouts directly (planning-only
+runs always do).
 
 ## How it works
 
