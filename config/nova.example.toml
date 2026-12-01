@@ -88,6 +88,11 @@
 # language = "pl-PL"
 # device = "MC3.0"
 
+[terminal]
+# herdr (a terminal workspace for AI coding agents), optional: "what are my agents doing", "read my terminal",
+# "tell the agent in nova to …", "ask Claude to … in nova". Nothing to set unless your projects live elsewhere.
+# projects = "~/projects"      # "… in nova" starts a new Claude in <projects>/nova when that folder exists
+
 [voice]
 # Voice, one switch (Settings → Voice): on, a speech worker runs and this machine's microphone is recorded all
 # the time, listening for "hey NOVA" (anything else is dropped at once); answers come from its speakers and the

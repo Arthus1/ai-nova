@@ -34,6 +34,12 @@ merge its changes when the tests pass. Schedule runs with plain words like "ever
 
 ![A finished agent run: every step, the model, tokens, and the answer](docs/images/runs.png)
 
+**Your terminals, by voice.** If you run your coding agents in [herdr](https://herdr.dev) (a terminal workspace
+for AI coding agents), NOVA can see them: "what are my agents doing?", "read my terminal", "tell the agent in
+nova to run the tests", "ask Claude to fix the flaky login test in nova". It reads back what it will send and
+waits for your yes; it never types into an agent that is waiting for you, and what a terminal shows is only
+summarised by the local model, never acted on or sent anywhere.
+
 **Skills with a security scan.** Every skill your agents use, in one list, scanned before anything is written.
 
 ![Skills: status, source and the scan verdict](docs/images/skills.png)
@@ -83,6 +89,20 @@ NOVA: Playing: Indie Rock Mix 2025.          (the same item, no new search)
 With several saved playlists, "play my saved indie playlist" picks the one that matches; if more than one does,
 NOVA reads you the names instead of guessing.
 
+**Drive your coding agents** (with [herdr](https://herdr.dev)). NOVA checks on them and passes your words on,
+never its own:
+
+```text
+You:  Hey NOVA, what are my agents doing?
+NOVA: 2 agents. Claude in nova is working. opencode in webapp is waiting for you.
+You:  Hey NOVA, tell the agent in nova to run the tests.
+NOVA: Tell Claude in nova: run the tests. Go ahead?
+You:  Yes.
+NOVA: Sent. Claude in nova is working.
+You:  Hey NOVA, ask Claude to fix the flaky login test in webapp.
+NOVA: Start a new Claude in ~/projects/webapp: fix the flaky login test. Go ahead?
+```
+
 **Ask your notes.** The answer comes from your own files and says which ones:
 
 ```text
@@ -101,7 +121,7 @@ NOVA: Every night at 2 am, to the USB drive.
                                    │
         ┌───────────┬──────────────┼──────────────┬─────────────┬──────────────┐
      your notes   memory        player          Home         Kitchen       agent runs
-     (answers)    (facts)    (mpv + yt-dlp)  (Home Assist.)  (Lidl MC)    (nova-runner)
+     (answers)    (facts)    (mpv + yt-dlp)  (Home Assist.)  (Lidl MC)    (nova-runner, herdr)
 ```
 
 - **The local model does the thinking.** A question is answered by a model in [Ollama](https://ollama.com) on your
@@ -201,6 +221,8 @@ It explains every choice and suggests a default; press Enter to take it. It asks
   do; the installer prints how. opencode has free models that need no account.
 - **Starting with your computer.** NOVA runs as two small background services, so it is there whenever you open it.
 - **Modules.** Whether to add Home Assistant and Kitchen (both off unless you say yes). You can change your mind later.
+- **NOVA's own skills.** The memory pass, health check, skill lifecycle, dream, self-improvement review and more are
+  installed with a security scan; skills you already have are kept (`uv run nova skills` lists them).
 
 The whole installation takes about 5 to 15 minutes, most of it downloading the model.
 

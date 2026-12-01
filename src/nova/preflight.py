@@ -22,7 +22,7 @@ from pathlib import Path
 
 import httpx
 
-from . import runs, schedules
+from . import bundled, runs, schedules
 from .backends import usage_limit
 from .brain import CLAUDE_API
 from .config import Config
@@ -179,6 +179,13 @@ def skill_checks(info: dict) -> list[Check]:
         Check("no trusted skill is in quarantine", "fail" if clash else "pass",
               f"trusted but quarantined: {', '.join(clash)}" if clash else "none"),
     ]
+
+
+def bundled_skills_check(missing: list[str]) -> Check:
+    """NOVA's own skills (the chores', the review skill, the modules' that are on) are installed."""
+    if missing:
+        return Check("skills", "warn", f"not installed: {', '.join(missing)} (run: uv run nova skills install)")
+    return Check("skills", "pass", "NOVA's own skills are installed")
 
 
 def module_off(name: str) -> str:
@@ -787,6 +794,7 @@ async def run_preflight(cfg: Config, base_url: str) -> tuple[list[Check], dict |
             "quarantined_and_trusted": [s["id"] for s in listed if s.get("quarantined") and f"user:{s['id']}" in trusted],
             "probe": await asyncio.to_thread(mcp_call, "skill_create", SKILL_PROBE),
         }))
+        checks.append(bundled_skills_check(bundled.missing(cfg)))
 
         # home: HA answers, and the agents' tools reach it through NOVA
         hstatus = (await client.get(f"{base_url}/api/home/status")).json() if cfg.home_enabled else {}

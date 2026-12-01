@@ -316,6 +316,11 @@ else
   say "Or by hand: uv run nova serve, and in a second terminal uv run nova runner."
 fi
 
+# 8b. skills -----------------------------------------------------------------------------------------
+step "Skills"
+say "NOVA's own skills (memory pass, health check, ...) are installed through NOVA's security scan; skills you have are kept."
+uv run nova skills install || say "Some skills were not installed (see above). Later: uv run nova skills install"
+
 # 9. check -------------------------------------------------------------------------------------------
 step "Check"
 port="$(uv run python "$helper" get "$conf" server port 4700)"

@@ -21,6 +21,8 @@ phone (HTTPS, opt-in) ────┼─► nova  (uv run nova serve)
                                 ├─ scheduled chores
                                 └─ run supervisor (Jev, optional)
 
+                              herdr (optional) ◄── nova reads panes and agent states, sends your words after a yes
+
 coding agents ──► MCP server `nova` (bin/nova-mcp.py) ──► nova's API (memory_*, home_*, media_*, skill_*, …)
 your notes vault ──► read by nova (never changed)
 ```
@@ -51,8 +53,8 @@ your notes vault ──► read by nova (never changed)
 3. **Resolving, in code.** A device name is matched against Home Assistant's own list; "this song" becomes the
    player's title and link; "my saved playlist" becomes the fact in memory that holds a YouTube link; time words
    become a date or a cron line (`timewords.py`).
-4. **Asking first.** A device change, a new run, a schedule or a message to an agent is read back ("Turn off TV
-   Lights (light.tv_lights). Go ahead?") and waits for a clear yes. Locks and alarms are refused by voice unless
+4. **Asking first.** A device change, a new run, a schedule, a message to an agent in herdr or a new Claude tab
+   is read back ("Turn off TV Lights (light.tv_lights). Go ahead?") and waits for a clear yes. Locks and alarms are refused by voice unless
    you allow it. Playing music acts at once (it is easy to undo).
 5. **Acting and answering.** The answer is spoken (Piper) or shown, and recorded with the conversation.
 

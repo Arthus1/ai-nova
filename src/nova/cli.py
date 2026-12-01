@@ -1,4 +1,4 @@
-"""`nova serve | runner | index | agents | module | kitchen | password | tls | preflight | drill | voice-diag`: the command line."""
+"""`nova serve | runner | index | agents | module | skills | kitchen | password | tls | preflight | drill | voice-diag`: the command line."""
 
 from __future__ import annotations
 
@@ -162,6 +162,10 @@ def main(argv: list[str] | None = None) -> int:
     mod.add_argument("action", nargs="?", choices=["list", "add", "remove"], default="list")
     mod.add_argument("name", nargs="?", choices=["home", "kitchen"])
     mod.add_argument("--yes", action="store_true", help="do not ask for confirmation")
+    skl = sub.add_parser("skills", help="NOVA's own skills (config/skills/): list them, or install the missing ones")
+    skl.add_argument("action", nargs="?", choices=["list", "install"], default="list")
+    skl.add_argument("names", nargs="*", help="only these skills (default: all)")
+    skl.add_argument("--update", action="store_true", help="replace your copy of a same-named skill with the bundled one (still scanned)")
     kit = sub.add_parser("kitchen", help="the Lidl session for Monsieur Cuisine: login, status, discover, capture")
     kit.add_argument("action", choices=["login", "status", "discover", "capture"])
     sub.add_parser("password", help="set the password for signing in to NOVA from the LAN")
@@ -283,6 +287,20 @@ def main(argv: list[str] | None = None) -> int:
         from . import modules
 
         return modules.run(cfg, args.action, args.name, args.yes)
+
+    if args.command == "skills":
+        from . import bundled
+
+        unknown = [n for n in args.names if n not in bundled.names()]
+        if unknown:
+            print(f"Unknown skill(s): {', '.join(unknown)}. Bundled: {', '.join(bundled.names())}")
+            return 2
+        if args.action == "list":
+            print("\n".join(bundled.listing(cfg)))
+            return 0
+        found = bundled.install(cfg, args.names or None, update=args.update)
+        print("\n".join(o.line() for o in found))
+        return 1 if any(o.failed for o in found) else 0
 
     if args.command == "kitchen":
         import asyncio

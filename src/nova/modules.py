@@ -19,11 +19,11 @@ import tomllib
 from datetime import datetime
 from pathlib import Path
 
-from . import skills
+from . import bundled, skills
 from .config import DEFAULT_CONFIG_PATH, REPO_ROOT, Config
 
 NAMES = ("home", "kitchen")
-SKILL = {"home": "home-control", "kitchen": "kitchen-meals"}
+SKILL = {module: skill for skill, module in bundled.MODULE_OF.items()}
 NEXT = {"home": "Connect Home Assistant on the Home page.",
         "kitchen": "Log in on the Kitchen page (or: uv run nova kitchen login)."}
 
@@ -141,6 +141,9 @@ def _add(cfg: Config, name: str) -> int:
             newest.rmdir()
     if line := _transition(cfg, name, "active"):
         print(line)
+    elif skills.find_skill(skills.Folders.from_config(cfg), SKILL[name], include_archived=True) is None:
+        for outcome in bundled.install(cfg, [SKILL[name]], modules_on=frozenset({name})):
+            print(outcome.line())
     print(NEXT[name])
     print(restart_services())
     return 0

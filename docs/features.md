@@ -60,6 +60,22 @@ and listen for "hey NOVA". Everything runs on your machine unless you pick a clo
   runs before anything is written: filters, a skill's text and findings, Activate / Make inactive /
   Archive / Restore / Delete / Trust, drafts to approve or reject, plugins on/off, "scan all". Agents
   write skills through NOVA's `skill_*` tools, so the scan always runs.
+- **Bundled skills** (`config/skills/`; `uv run nova skills` lists them, `uv run nova skills install [--update]` installs
+  the missing ones through the security scan, and the installer runs it). Skills you have are never replaced
+  without `--update`, and none is ever deleted.
+  - `memory-observe`, `memory-consolidate`, `memory-sync`: the memory pass, session consolidation, the weekly catch-up.
+  - `health-check`, `skill-lifecycle`, `dream`: the Monday audits and the monthly maintenance pass (the chores).
+  - `self-improvement-review`: what the review queue's runs follow.
+  - `schedule-task`, `runs-db-inspect`, `search-history`, `new-skill`, `spot-patterns`: schedules, run history, past chats, new skills.
+  - `prune-memory-facts`, `memory-budget-verify`, `backup`: memory budget and the backup to a drive.
+  - `home-control`, `kitchen-meals`: installed only with their module (`nova module add` installs the skill).
+- **Terminals** (with [herdr](https://herdr.dev), a terminal workspace for AI coding agents; optional). "What are my
+  agents doing?" says what each agent in herdr is doing (idle, working, waiting for you, done). "Read my
+  terminal" (or "read the nova terminal", "… exactly") reads a pane out, summarised by the local model only; the
+  text is data and is never acted on. "Tell the agent in nova to run the tests" reads your words back and sends
+  them with herdr after your yes, never to an agent that is waiting for you. "Ask Claude to … in nova" starts a
+  new Claude in its own tab in that project (under `[terminal] projects`, default `~/projects`) after your yes.
+  Works by voice too. `uv run nova preflight` says whether NOVA can reach herdr.
 - **Home** (an optional module: `[home] enabled`, `uv run nova module add|remove home`). Home Assistant through NOVA with safety rules (what can be
   controlled, locks/alarms/garage doors need `confirm`, blocked services, one device per call) and
   an action log: Tuya switches, cameras (still picture, live view, privacy, pan/tilt), and the
@@ -190,6 +206,7 @@ reach NOVA's memory, skills, Home, Kitchen and player through the MCP server `bi
 | `uv run nova password` | Set the password for using NOVA from the LAN |
 | `uv run nova tls` | Make or renew the LAN certificate; shows where NOVA's CA file is |
 | `uv run nova index` | Rebuild the index and print counts |
+| `uv run nova skills [install [--update] [names]]` | List NOVA's bundled skills, or install the missing ones through the security scan |
 | `uv run nova preflight` | Real calls against the running core; exits 1 on any failure |
 | `uv run nova drill` | One turn, every connection it opened, and what needs the network |
 | `scripts/install-service.sh` | Write systemd user units for the core and the runner (does not enable them) |
