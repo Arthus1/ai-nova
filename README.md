@@ -157,6 +157,8 @@ on meanwhile asks you to reply "rebase onto main and fix conflicts" first). **Di
 branches. Tick *Work in place* to skip the copies and let the agent change your checkouts directly (planning-only
 runs always do).
 
+![A finished project run: the agent's steps, a commit and passing tests in each of three repos, then Merge all or Discard](docs/images/project-run.png)
+
 ## How it works
 
 ```text
