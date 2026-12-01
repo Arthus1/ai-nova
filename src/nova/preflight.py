@@ -22,7 +22,7 @@ from pathlib import Path
 
 import httpx
 
-from . import bundled, runs, schedules
+from . import agentsetup, bundled, runs, schedules
 from .backends import usage_limit
 from .brain import CLAUDE_API
 from .config import Config
@@ -186,6 +186,20 @@ def bundled_skills_check(missing: list[str]) -> Check:
     if missing:
         return Check("skills", "warn", f"not installed: {', '.join(missing)} (run: uv run nova skills install)")
     return Check("skills", "pass", "NOVA's own skills are installed")
+
+
+def agents_mcp_check(found: dict[str, str]) -> Check:
+    """Every installed agent has MCP server `nova` (agent -> nova | other | none | unreadable)."""
+    if not found:
+        return Check("agents mcp", "off", "no coding agent installed (Claude Code, opencode, Cursor, Codex)")
+    missing = [a for a, state in found.items() if state == "none"]
+    elsewhere = [a for a, state in found.items() if state in ("other", "unreadable")]
+    if missing or elsewhere:
+        parts = ([f"not set up: {', '.join(missing)} (run: uv run nova agents install mcp)"] if missing else []) + \
+                ([f"points elsewhere or unreadable: {', '.join(elsewhere)} (see uv run nova agents status)"]
+                 if elsewhere else [])
+        return Check("agents mcp", "warn", "; ".join(parts))
+    return Check("agents mcp", "pass", f"MCP server nova is set up for {', '.join(found)}")
 
 
 def module_off(name: str) -> str:
@@ -795,6 +809,8 @@ async def run_preflight(cfg: Config, base_url: str) -> tuple[list[Check], dict |
             "probe": await asyncio.to_thread(mcp_call, "skill_create", SKILL_PROBE),
         }))
         checks.append(bundled_skills_check(bundled.missing(cfg)))
+        mcp_paths = agentsetup.Paths.default(cfg)
+        checks.append(agents_mcp_check({a: agentsetup.mcp_state(mcp_paths, a, p) for a, p in mcp_paths.mcp_configs}))
 
         # home: HA answers, and the agents' tools reach it through NOVA
         hstatus = (await client.get(f"{base_url}/api/home/status")).json() if cfg.home_enabled else {}

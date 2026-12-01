@@ -5,6 +5,9 @@ Targets:
   opencode      ~/.config/opencode/plugins/nova.ts (runs the same hooks)
   jevq          ~/.local/bin/jevq and ~/.local/bin/oc-continue
   local-agent   [runs] local_agent in NOVA's nova.toml (the local memory pass)
+  mcp           MCP server `nova` (bin/nova-mcp.py: memory, skill, Home, kitchen and media tools) for every installed
+                agent: ~/.claude.json, ~/.config/opencode/opencode.json, ~/.cursor/mcp.json, ~/.codex/config.toml.
+                A `nova` entry that points somewhere else is left alone.
 
 Every file that is changed is copied to <data_dir>/backups/agents-<time>/ first. Hook entries of another tool
 that run a `*_hooks.py <event>` script for the same events are replaced, any other hook is left alone, and an
@@ -18,13 +21,14 @@ import os
 import re
 import shutil
 import time
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
 from .config import DEFAULT_CONFIG_PATH, Config
 
 AGENTS = Path(__file__).resolve().parents[2] / "agents"
-TARGETS = ("claude-code", "opencode", "jevq", "local-agent")
+TARGETS = ("claude-code", "opencode", "jevq", "local-agent", "mcp")
 # (Claude Code event, matcher, the hook's own name)
 HOOKS = (
     ("SessionStart", None, "session-start"),
@@ -38,6 +42,7 @@ HOOKS = (
 TIMEOUT_S = 15
 _HOOK_COMMAND = re.compile(r"_hooks\.py\s+(" + "|".join(h[2] for h in HOOKS) + r")\b")
 LINKS = {"jevq": "jevq.py", "oc-continue": "opencode/oc-continue.py"}
+MCP_SERVER = AGENTS.parent / "bin" / "nova-mcp.py"
 
 
 @dataclass(frozen=True)
@@ -48,15 +53,26 @@ class Paths:
     nova_toml: Path
     backups: Path
     agents: Path = AGENTS
+    # where each installed agent keeps its MCP servers; an agent that is not installed is left out
+    mcp_configs: tuple[tuple[str, Path], ...] = ()
+    mcp_server: Path = MCP_SERVER
 
     @classmethod
     def default(cls, cfg: Config) -> "Paths":
         home = Path.home()
+        claude_dir = Path(os.environ["CLAUDE_CONFIG_DIR"]) if os.environ.get("CLAUDE_CONFIG_DIR") else home
+        codex_dir = Path(os.environ["CODEX_HOME"]) if os.environ.get("CODEX_HOME") else home / ".codex"
+        configs = {"claude": (claude_dir / ".claude.json", cfg.claude_bin),
+                   "opencode": (home / ".config" / "opencode" / "opencode.json", cfg.runs_opencode_bin),
+                   "cursor": (home / ".cursor" / "mcp.json", cfg.cursor_bin),
+                   "codex": (codex_dir / "config.toml", cfg.codex_bin)}
+        installed = tuple((agent, path) for agent, (path, binary) in configs.items()
+                          if path.is_file() or shutil.which(binary))
         return cls(claude_settings=cfg.claude_home / "settings.json",
                    opencode_plugins=home / ".config" / "opencode" / "plugins",
                    bin_dir=home / ".local" / "bin",
                    nova_toml=Path(os.environ.get("NOVA_CONFIG") or DEFAULT_CONFIG_PATH),
-                   backups=cfg.data_dir / "backups")
+                   backups=cfg.data_dir / "backups", mcp_configs=installed)
 
 
 def hook_command(paths: Paths, name: str) -> str:
@@ -136,7 +152,144 @@ def status(paths: Paths) -> dict[str, dict]:
     mine_agent = str(paths.agents / "local_memory_agent.py")
     out["local-agent"] = {"state": "nova" if agent and Path(agent).expanduser() == Path(mine_agent) else
                           "other" if agent else "none", "detail": [agent] if agent else []}
+    found = {agent: mcp_state(paths, agent, path) for agent, path in paths.mcp_configs}
+    states = set(found.values())
+    out["mcp"] = {"state": "nova" if states == {"nova"} else "other" if states & {"other", "unreadable"} else "none",
+                  "detail": [f"{agent}: {state}" for agent, state in found.items()]}
     return out
+
+
+# -- MCP server `nova` ---------------------------------------------------------------------
+
+def mcp_entry(paths: Paths, agent: str) -> dict:
+    """The `nova` entry in the agent's own format."""
+    server = str(paths.mcp_server)
+    if agent == "opencode":
+        return {"type": "local", "enabled": True, "command": ["python3", server], "timeout": 15000}
+    if agent == "claude":
+        return {"type": "stdio", "command": "python3", "args": [server], "env": {}}
+    return {"command": "python3", "args": [server]}
+
+
+_CODEX_HEADER = re.compile(r'^\s*\[\s*mcp_servers\s*\.\s*"?nova"?\s*(\.[^\]]*)?\]')
+
+
+def _mcp_key(agent: str) -> str:
+    return "mcp" if agent == "opencode" else "mcp_servers" if agent == "codex" else "mcpServers"
+
+
+def _parse(agent: str, text: str) -> dict:
+    """The whole config; raises ValueError when it is not plain JSON / TOML or not shaped as expected."""
+    if not text.strip():
+        return {}
+    data = tomllib.loads(text) if agent == "codex" else json.loads(text)
+    if not isinstance(data, dict) or not isinstance(data.get(_mcp_key(agent), {}), dict):
+        raise ValueError("unexpected shape")  # noqa: TRY004  (callers treat ValueError as "unreadable")
+    return data
+
+
+def _mcp_current(agent: str, path: Path) -> dict | None:
+    """The `nova` entry as it is now, None when absent. Raises ValueError when the file cannot be read."""
+    try:
+        data = _parse(agent, _read(path))
+    except tomllib.TOMLDecodeError as err:
+        raise ValueError(str(err)) from err
+    entry = (data.get(_mcp_key(agent)) or {}).get("nova")
+    return entry
+
+
+def _codex_table(paths: Paths) -> str:
+    return f'[mcp_servers.nova]\ncommand = "python3"\nargs = [{json.dumps(str(paths.mcp_server))}]\n'
+
+
+def mcp_state(paths: Paths, agent: str, path: Path) -> str:
+    """nova (points at this NOVA), other (a `nova` entry that points elsewhere), none, or unreadable."""
+    try:
+        current = _mcp_current(agent, path)
+    except ValueError:
+        return "unreadable"
+    if current is None:
+        return "none"
+    if not isinstance(current, dict):
+        return "other"
+    command, args = current.get("command"), current.get("args")
+    argv = command if isinstance(command, list) else [command, *(args if isinstance(args, list) else [])]
+    return "nova" if str(paths.mcp_server) in map(str, argv) else "other"
+
+
+def _mcp_plan(paths: Paths, remove: bool) -> list[str]:
+    if not paths.mcp_configs:
+        return ["MCP server nova: no agent found (Claude Code, opencode, Cursor, Codex); nothing to do"]
+    lines = []
+    for agent, path in paths.mcp_configs:
+        state = mcp_state(paths, agent, path)
+        if state == "unreadable":
+            lines.append(f"{path}: could not read it, left alone; add MCP server nova by hand "
+                         f"(python3 {paths.mcp_server})")
+        elif remove:
+            lines.append(f"{path}: " + ("remove MCP server nova" if state == "nova" else "no NOVA entry, nothing to do"))
+        elif state == "other":
+            lines.append(f"{path}: has its own MCP server nova, left alone")
+        elif state == "nova":
+            lines.append(f"{path}: MCP server nova already there")
+        else:
+            lines.append(f"{path}: add MCP server nova (python3 {paths.mcp_server})"
+                         + ("; close running Claude Code sessions first, they rewrite this file" if agent == "claude"
+                            else ""))
+    return lines
+
+
+def _codex_edit(text: str, paths: Paths, remove: bool) -> str | None:
+    """The new config.toml text, or None when the edit would change anything but NOVA's table."""
+    if remove:
+        kept, inside = [], False
+        for line in text.splitlines(keepends=True):
+            if line.lstrip().startswith("["):
+                inside = bool(_CODEX_HEADER.match(line))
+            if not inside:
+                kept.append(line)
+        new = "".join(kept).rstrip("\n") + "\n"
+    else:
+        new = (text.rstrip("\n") + "\n\n" if text.strip() else "") + _codex_table(paths)
+    try:
+        before, after = tomllib.loads(text), tomllib.loads(new)
+    except tomllib.TOMLDecodeError:
+        return None
+    before.get("mcp_servers", {}).pop("nova", None)
+    ours = after.get("mcp_servers", {}).pop("nova", None)
+    if (ours is None) != remove:
+        return None
+    for data in (before, after):
+        if data.get("mcp_servers") == {}:
+            data.pop("mcp_servers")
+    return new if before == after else None
+
+
+def _mcp_apply(paths: Paths, folder: Path, remove: bool) -> list[str]:
+    """Add (or remove) NOVA's entry; returns the files left alone because the edit was not clean."""
+    skipped = []
+    for agent, link in paths.mcp_configs:
+        path = link.resolve()  # a dotfile manager's link: change the file it points at
+        state = mcp_state(paths, agent, path)
+        if state in ("other", "unreadable") or (state == "nova") != remove:
+            continue  # someone else's entry, a file we cannot read, or nothing to change
+        text = _read(path)
+        if agent == "codex":
+            new = _codex_edit(text, paths, remove)
+            if new is None:
+                skipped.append(str(link))
+                continue
+        else:
+            data = _parse(agent, text)
+            servers = data.setdefault(_mcp_key(agent), {})
+            if remove:
+                servers.pop("nova", None)
+            else:
+                servers["nova"] = mcp_entry(paths, agent)
+            new = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+        _backup(paths, folder, path)
+        _write(path, new)
+    return skipped
 
 
 # -- changing it ----------------------------------------------------------------------
@@ -187,6 +340,8 @@ def plan(paths: Paths, targets: list[str], remove: bool = False) -> list[str]:
     if "local-agent" in targets:
         lines.append(f"{paths.nova_toml}: " + ("remove [runs] local_agent" if remove else
                                                f"[runs] local_agent = {paths.agents / 'local_memory_agent.py'}"))
+    if "mcp" in targets:
+        lines.extend(_mcp_plan(paths, remove))
     return lines
 
 
@@ -222,6 +377,9 @@ def apply(paths: Paths, targets: list[str], remove: bool = False) -> Path:
     if "local-agent" in targets:
         _backup(paths, folder, paths.nova_toml)
         _write(paths.nova_toml, _with_local_agent(_read(paths.nova_toml), paths, remove))
+    if "mcp" in targets:
+        for path in _mcp_apply(paths, folder, remove):
+            print(f"{path}: left alone, the change would not be clean; edit MCP server nova by hand")
     return folder
 
 

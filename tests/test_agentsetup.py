@@ -45,7 +45,7 @@ def commands(paths):
 def test_status_sees_another_tools_wiring(machine):
     found = agentsetup.status(machine)
     assert {name: info["state"] for name, info in found.items()} == {
-        "claude-code": "other", "opencode": "other", "jevq": "other", "local-agent": "other"}
+        "claude-code": "other", "opencode": "other", "jevq": "other", "local-agent": "other", "mcp": "none"}
 
 
 def test_install_replaces_only_the_hook_entries_and_backs_everything_up(machine):
@@ -69,7 +69,8 @@ def test_install_replaces_only_the_hook_entries_and_backs_everything_up(machine)
     assert (folder / ".local/bin/jevq.link").read_text().strip().endswith("old-jevq.py")
     toml = machine.nova_toml.read_text()
     assert f'local_agent = "{machine.agents / "local_memory_agent.py"}"' in toml and "max_parallel = 2" in toml
-    assert {info["state"] for info in agentsetup.status(machine).values()} == {"nova"}
+    assert {n: i["state"] for n, i in agentsetup.status(machine).items() if n != "mcp"} == dict.fromkeys(
+        ("claude-code", "opencode", "jevq", "local-agent"), "nova")   # no agent installed here: mcp is none
 
 
 def test_install_twice_changes_nothing_more(machine):
@@ -98,3 +99,182 @@ def test_the_plugin_template_and_the_hooks_exist():
     assert "__NOVA_HOOKS__" in (agentsetup.AGENTS / "opencode" / "nova.ts").read_text()
     for name in ("nova_hooks.py", "jevq.py", "local_memory_agent.py", "opencode/oc-continue.py"):
         assert (agentsetup.AGENTS / name).is_file(), name
+
+
+# -- MCP server `nova` -----------------------------------------------------------------------
+
+SERVER = Path("/opt/nova/bin/nova-mcp.py")
+
+
+@pytest.fixture
+def agents(machine, tmp_path):
+    """Four installed agents: Claude Code with other servers, opencode with nothing yet, Cursor with someone
+    else's `nova`, Codex with a config of its own."""
+    home = tmp_path / "home"
+    claude, opencode = home / ".claude.json", home / ".config" / "opencode" / "opencode.json"
+    cursor, codex = home / ".cursor" / "mcp.json", home / ".codex" / "config.toml"
+    claude.write_text(json.dumps({"numStartups": 3, "mcpServers": {"github": {"command": "gh-mcp"}}}))
+    opencode.parent.mkdir(parents=True, exist_ok=True)
+    opencode.write_text(json.dumps({"model": "x/y", "instructions": ["a.md"]}))
+    cursor.parent.mkdir(parents=True)
+    cursor.write_text(json.dumps({"mcpServers": {"nova": {"command": "node", "args": ["/elsewhere/nova.js"]}}}))
+    codex.parent.mkdir(parents=True)
+    codex.write_text('model = "o4"\n\n[mcp_servers.other]\ncommand = "other"\n')
+    from dataclasses import replace
+    return replace(machine, mcp_server=SERVER, mcp_configs=(
+        ("claude", claude), ("opencode", opencode), ("cursor", cursor), ("codex", codex)))
+
+
+def test_mcp_install_adds_nova_and_keeps_everything_else(agents):
+    before_cursor = dict(agents.mcp_configs)["cursor"].read_text()
+    folder = agentsetup.apply(agents, ["mcp"])
+    files = dict(agents.mcp_configs)
+    claude = json.loads(files["claude"].read_text())
+    assert claude["numStartups"] == 3 and claude["mcpServers"]["github"] == {"command": "gh-mcp"}
+    assert claude["mcpServers"]["nova"] == {"type": "stdio", "command": "python3", "args": [str(SERVER)], "env": {}}
+    opencode = json.loads(files["opencode"].read_text())
+    assert opencode["model"] == "x/y" and opencode["mcp"]["nova"]["command"] == ["python3", str(SERVER)]
+    assert files["cursor"].read_text() == before_cursor  # someone else's `nova`: left alone
+    codex = files["codex"].read_text()
+    assert codex.startswith('model = "o4"\n\n[mcp_servers.other]\ncommand = "other"\n')
+    assert f'[mcp_servers.nova]\ncommand = "python3"\nargs = ["{SERVER}"]\n' in codex
+    assert (folder / ".claude.json").is_file() and (folder / ".codex" / "config.toml").is_file()
+    assert not (folder / ".cursor").exists()  # nothing changed there, nothing backed up
+    assert {a: agentsetup.mcp_state(agents, a, p) for a, p in agents.mcp_configs} == {
+        "claude": "nova", "opencode": "nova", "cursor": "other", "codex": "nova"}
+    assert agentsetup.status(agents)["mcp"]["state"] == "other"
+
+
+def test_mcp_install_twice_changes_nothing_and_uninstall_removes_only_nova(agents):
+    agentsetup.apply(agents, ["mcp"])
+    files = dict(agents.mcp_configs)
+    after = {a: p.read_text() for a, p in files.items()}
+    assert any("already there" in line for line in agentsetup.plan(agents, ["mcp"]))
+    agentsetup.apply(agents, ["mcp"])
+    assert {a: p.read_text() for a, p in files.items()} == after
+    agentsetup.apply(agents, ["mcp"], remove=True)
+    assert json.loads(files["claude"].read_text())["mcpServers"] == {"github": {"command": "gh-mcp"}}
+    assert json.loads(files["opencode"].read_text())["mcp"] == {}
+    assert json.loads(files["cursor"].read_text())["mcpServers"]["nova"]["command"] == "node"  # not ours: kept
+    assert files["codex"].read_text().rstrip("\n") == 'model = "o4"\n\n[mcp_servers.other]\ncommand = "other"'
+
+
+def test_mcp_leaves_a_file_it_cannot_read_alone(agents):
+    opencode = dict(agents.mcp_configs)["opencode"]
+    opencode.write_text('{\n  // my comment\n  "model": "x/y"\n}\n')
+    before = opencode.read_text()
+    assert any("could not read it" in line for line in agentsetup.plan(agents, ["mcp"]))
+    agentsetup.apply(agents, ["mcp"])
+    assert opencode.read_text() == before
+
+
+def test_mcp_creates_the_config_of_an_installed_agent_that_has_none(agents, tmp_path):
+    from dataclasses import replace
+    fresh = tmp_path / "home" / ".config" / "opencode" / "new" / "opencode.json"
+    paths = replace(agents, mcp_configs=(("opencode", fresh),))
+    agentsetup.apply(paths, ["mcp"])
+    assert json.loads(fresh.read_text()) == {"mcp": {"nova": agentsetup.mcp_entry(paths, "opencode")}}
+
+
+def test_mcp_with_no_agent_installed_does_nothing(machine):
+    assert agentsetup.plan(machine, ["mcp"]) == [
+        "MCP server nova: no agent found (Claude Code, opencode, Cursor, Codex); nothing to do"]
+    assert agentsetup.status(machine)["mcp"] == {"state": "none", "detail": []}
+
+
+def test_preflight_mcp_check():
+    from nova.preflight import agents_mcp_check
+    assert agents_mcp_check({}).status == "off"
+    assert agents_mcp_check({"claude": "nova", "opencode": "nova"}).status == "pass"
+    warn = agents_mcp_check({"claude": "nova", "opencode": "none", "cursor": "other"})
+    assert warn.status == "warn" and "opencode" in warn.detail and "cursor" in warn.detail
+    assert "uv run nova agents install mcp" in warn.detail
+
+
+def test_default_paths_list_only_installed_agents(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    (home / ".cursor").mkdir(parents=True)
+    (home / ".cursor" / "mcp.json").write_text("{}")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(agentsetup.shutil, "which", lambda name: None)
+    from nova.config import Config
+    cfg = Config(vault_dir=tmp_path / "v", data_dir=tmp_path / "d")
+    assert agentsetup.Paths.default(cfg).mcp_configs == (("cursor", home / ".cursor" / "mcp.json"),)
+
+
+@pytest.mark.parametrize("table", [
+    '[mcp_servers.nova] # mine\ncommand = "node"\n',
+    '[ mcp_servers.nova ]\ncommand = "node"\n',
+    '[mcp_servers."nova"]\ncommand = "node"\n',
+    '[mcp_servers]\nnova = { command = "node" }\n',
+    'mcp_servers.nova.command = "node"\n',
+    '[mcp_servers.nova]\ncommand = "node"',
+])
+def test_codex_sees_every_spelling_of_someone_elses_nova(agents, table):
+    codex = dict(agents.mcp_configs)["codex"]
+    codex.write_text(table)
+    assert agentsetup.mcp_state(agents, "codex", codex) == "other"
+    agentsetup.apply(agents, ["mcp"])
+    assert codex.read_text() == table
+
+
+def test_codex_uninstall_takes_nova_subtables_and_keeps_the_rest(agents):
+    codex = dict(agents.mcp_configs)["codex"]
+    agentsetup.apply(agents, ["mcp"])
+    codex.write_text(codex.read_text() + '\n[mcp_servers.nova.env]\nX = "1"\n\n[profiles.fast]\nmodel = "m"\n')
+    agentsetup.apply(agents, ["mcp"], remove=True)
+    import tomllib
+    data = tomllib.loads(codex.read_text())
+    assert data == {"model": "o4", "mcp_servers": {"other": {"command": "other"}}, "profiles": {"fast": {"model": "m"}}}
+
+
+def test_codex_inline_servers_table_is_left_alone(agents):
+    codex = dict(agents.mcp_configs)["codex"]
+    codex.write_text('mcp_servers = { other = { command = "x" } }\n')
+    before = codex.read_text()
+    agentsetup.apply(agents, ["mcp"])
+    assert codex.read_text() == before  # appending a table would break the file
+
+
+@pytest.mark.parametrize("text", ['{"mcpServers": null}', '[1, 2]', '{"mcpServers": []}'])
+def test_json_of_an_unexpected_shape_is_unreadable_and_untouched(agents, text):
+    claude = dict(agents.mcp_configs)["claude"]
+    claude.write_text(text)
+    assert agentsetup.mcp_state(agents, "claude", claude) == "unreadable"
+    agentsetup.apply(agents, ["mcp"])
+    assert claude.read_text() == text
+
+
+def test_an_entry_with_null_args_does_not_crash_status(agents):
+    claude = dict(agents.mcp_configs)["claude"]
+    claude.write_text(json.dumps({"mcpServers": {"nova": {"command": "python3", "args": None}}}))
+    assert agentsetup.mcp_state(agents, "claude", claude) == "other"
+
+
+def test_a_linked_config_keeps_its_link_and_non_ascii_text(agents, tmp_path):
+    from dataclasses import replace
+    real = tmp_path / "dotfiles" / "mcp.json"
+    real.parent.mkdir()
+    real.write_text('{"name": "Zażółć"}')
+    link = tmp_path / "home" / ".cursor" / "linked.json"
+    link.symlink_to(real)
+    paths = replace(agents, mcp_configs=(("cursor", link),))
+    agentsetup.apply(paths, ["mcp"])
+    assert link.is_symlink() and "Zażółć" in real.read_text()
+    assert json.loads(real.read_text())["mcpServers"]["nova"]["args"] == [str(SERVER)]
+
+
+def test_default_paths_follow_claude_config_dir_and_codex_home(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    (tmp_path / "cc").mkdir()
+    (tmp_path / "cc" / ".claude.json").write_text("{}")
+    (tmp_path / "cx").mkdir()
+    (tmp_path / "cx" / "config.toml").write_text("")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(agentsetup.shutil, "which", lambda name: None)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "cx"))
+    from nova.config import Config
+    cfg = Config(vault_dir=tmp_path / "v", data_dir=tmp_path / "d")
+    assert agentsetup.Paths.default(cfg).mcp_configs == (
+        ("claude", tmp_path / "cc" / ".claude.json"), ("codex", tmp_path / "cx" / "config.toml"))

@@ -5,7 +5,7 @@
 NOVA's REST routes with NOVA's token ($NOVA_TOKEN, else NOVA's token file <data_dir>/secret). `initialize` and `tools/list` are answered here, so
 the server starts even while NOVA restarts; a tool call while NOVA is down is a tool error.
 
-Registered as MCP server `nova` in ~/.claude.json and opencode.json:
+Registered as MCP server `nova` with every installed agent by `uv run nova agents install mcp` (agentsetup.py):
   {"command": "python3", "args": ["/home/<user>/projects/nova/bin/nova-mcp.py"]}
 """
 import json

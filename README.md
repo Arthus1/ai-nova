@@ -183,7 +183,7 @@ runs always do).
 
 NOVA itself is two background services: `nova` (the page, the API, voice and the player) and `nova-runner`
 (agent runs and scheduled chores). Coding agents reach the same memory, devices and skills through NOVA's MCP
-server. The details are in [docs/architecture.md](docs/architecture.md).
+server (`uv run nova agents install mcp` registers it with each agent you have). The details are in [docs/architecture.md](docs/architecture.md).
 
 ### Optional: Jev, a faster decision layer
 
@@ -266,7 +266,9 @@ It explains every choice and suggests a default; press Enter to take it. It asks
 - **A local model.** NOVA can install [Ollama](https://ollama.com) and download a model that fits your memory.
   This is what lets NOVA answer without the cloud.
 - **Coding agents.** Which of Claude Code, opencode, Cursor and Codex to install. Logging in to them is yours to
-  do; the installer prints how. opencode has free models that need no account.
+  do; the installer prints how. opencode has free models that need no account. It then offers to connect them to
+  NOVA (`uv run nova agents install`): NOVA's MCP server, which gives every agent your memory, skills, devices,
+  Kitchen and player, plus NOVA's hooks. Only `uv run nova agents install mcp` adds just the server.
 - **Starting with your computer.** NOVA runs as two small background services, so it is there whenever you open it.
 - **Modules.** Whether to add Home Assistant and Kitchen (both off unless you say yes). You can change your mind later.
 - **NOVA's own skills.** The memory pass, health check, skill lifecycle, dream, self-improvement review and more are
@@ -301,6 +303,7 @@ npm --prefix ui install && npm --prefix ui run build
 mkdir -p ~/.config/nova && cp config/nova.example.toml ~/.config/nova/nova.toml   # then set [vault] dir
 uv run nova serve      # NOVA at http://127.0.0.1:4700
 uv run nova runner     # in a second terminal: runs agent jobs
+uv run nova agents install mcp   # gives your coding agents NOVA's tools (MCP server `nova`)
 ```
 
 `scripts/install-service.sh` writes the systemd user services for both.

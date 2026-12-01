@@ -182,7 +182,8 @@ is under `~/.local/share/nova/`. Your notes are read only.
 Runs execute through NOVA's own runner (`uv run nova runner`) on Claude Code, opencode (any provider it is set up
 for), Cursor or Codex, or on a local model. Pick a backend and model per run, or pin one for the whole machine
 with `[runs] pin = "<backend>"` in `nova.toml`: every run and chore then goes to it, with no fallback. Agents
-reach NOVA's memory, skills, Home, Kitchen and player through the MCP server `bin/nova-mcp.py`.
+reach NOVA's memory, skills, Home, Kitchen and player through the MCP server `bin/nova-mcp.py`, registered with
+every installed agent by `uv run nova agents install mcp` (`uv run nova agents status` shows where it is set up).
 
 ## Security notes
 

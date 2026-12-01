@@ -35,6 +35,9 @@ your notes vault ──► read by nova (never changed)
   fires due schedules every 30 seconds (`schedules.py`).
 - **The MCP server** (`bin/nova-mcp.py`) gives every coding agent the same memory, devices, player, skills and
   kitchen tools, all through NOVA's API, so the same rules and logs apply to an agent as to you.
+  `uv run nova agents install mcp` registers it as `nova` with each installed agent (`~/.claude.json`, opencode's
+  `opencode.json`, `~/.cursor/mcp.json`, `~/.codex/config.toml`), backing each file up first and leaving a `nova`
+  entry that points elsewhere alone; preflight's `agents mcp` line says which agent still lacks it.
 - **Voice** runs only while it is switched on: a listen worker records the microphone and cuts it into
   utterances, and one voice worker holds the Whisper and Piper models.
 

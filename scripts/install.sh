@@ -291,7 +291,7 @@ if [ ${#installed_here[@]} -gt 0 ]; then
   say "Installed here. Log in yourself:"
   for line in "${installed_here[@]}"; do say "  $line"; done
 fi
-say "After installing one, run: uv run nova agents install   (connects it to NOVA: memory tools, hooks)"
+say "After installing one, run: uv run nova agents install   (connects it to NOVA: its MCP server with memory, skill and device tools, and the hooks)"
 if [ -n "$found_agent" ]; then
   connect=""
   say "An agent is installed. Connecting edits that agent's own config."
