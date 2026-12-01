@@ -1,0 +1,120 @@
+# How NOVA is built
+
+The short tour is in the [README](../README.md#how-it-works); every feature is in [features.md](features.md).
+This page is for anyone who wants to know what runs where, what talks to what, and where to change things.
+
+## The pieces
+
+```text
+browser (127.0.0.1:4700) ─┐
+phone (HTTPS, opt-in) ────┼─► nova  (uv run nova serve)
+"hey NOVA" (microphone) ──┘     ├─ page + API (FastAPI, React UI)
+                                ├─ chat turn + command sorter ──► Ollama (local models), Jev (optional)
+                                ├─ memory, skills, backlog, schedules
+                                ├─ player ──► mpv + yt-dlp
+                                ├─ Home module ──► your Home Assistant
+                                ├─ Kitchen module ──► Lidl Monsieur Cuisine
+                                └─ voice: listen worker + voice worker (Whisper, Piper), only while on
+
+                              nova-runner
+                                ├─ agent runs (Claude Code, opencode, Cursor, Codex)
+                                ├─ scheduled chores
+                                └─ run supervisor (Jev, optional)
+
+coding agents ──► MCP server `nova` (bin/nova-mcp.py) ──► nova's API (memory_*, home_*, media_*, skill_*, …)
+your notes vault ──► read by nova (never changed)
+```
+
+- **`nova`** (`src/nova/serve.py`, `api.py`) is one process: the web page, the API, the chat turn, voice and
+  the player. It listens on 127.0.0.1 only; `[remote]` adds an HTTPS listener with a password for the home
+  network.
+- **`nova-runner`** (`runner.py`) does the slow work: the core only queues a run (`runs.py`), the runner starts
+  the agent CLI, streams its steps into `runs.db`, retries on another agent when one fails or hits a limit, and
+  fires due schedules every 30 seconds (`schedules.py`).
+- **The MCP server** (`bin/nova-mcp.py`) gives every coding agent the same memory, devices, player, skills and
+  kitchen tools, all through NOVA's API, so the same rules and logs apply to an agent as to you.
+- **Voice** runs only while it is switched on: a listen worker records the microphone and cuts it into
+  utterances, and one voice worker holds the Whisper and Piper models.
+
+## A sentence, from your mouth to an action
+
+1. **Hearing.** The listen worker hands an utterance to Whisper (in memory, never written to disk). Text without
+   "hey NOVA" is dropped at once: not stored, logged or sent. Typed chat skips this step.
+2. **Sorting** (`commands.py`), cheapest first:
+   - **Fixed phrases**, in code: "stop", "next", "play it again", "remember that …", "play some music". No model,
+     instant, and final.
+   - **Jev**, when you added a key: one typed request with the sentence alone; Jev picks the kind (home, play,
+     run, schedule, todo, read, …) and which of your words are the device, the title or the time. It picks; it
+     never writes the command. No answer in 2 seconds: the next step.
+   - **The local model**, through Ollama, sorts what is left.
+   - Not sure: NOVA asks you, it does not guess.
+3. **Resolving, in code.** A device name is matched against Home Assistant's own list; "this song" becomes the
+   player's title and link; "my saved playlist" becomes the fact in memory that holds a YouTube link; time words
+   become a date or a cron line (`timewords.py`).
+4. **Asking first.** A device change, a new run, a schedule or a message to an agent is read back ("Turn off TV
+   Lights (light.tv_lights). Go ahead?") and waits for a clear yes. Locks and alarms are refused by voice unless
+   you allow it. Playing music acts at once (it is easy to undo).
+5. **Acting and answering.** The answer is spoken (Piper) or shown, and recorded with the conversation.
+
+A question that is not a command is answered from your notes: the index (`index.py`) finds the few passages
+that cover it, and the brain (the local model, or Claude if you switched) writes one to three sentences with
+the sources listed.
+
+## Models: what runs where
+
+| Job | Default | Leaves the machine? |
+|---|---|---|
+| Answer from notes, small talk | Ollama, `qwen3.5:9b` (`[brain] boot`) | No. Only if you switch the brain to Claude |
+| Sort a sentence into a command | Jev if set up, else the local model | The sentence only, to Jev, when you added a key |
+| Hear and speak | Whisper `small`, Piper `en_US-lessac-medium` | No (models download once) |
+| Summarise a terminal pane | the local model only | Never |
+| Agent runs | the agent you pick (opencode, Claude Code, …) | Yes, to that agent's provider |
+| Memory pass every 6 hours | the local model proposes facts | Jev may judge them, if set up |
+
+Every outside connection goes through one gate (`net.Outbound`) with a stated reason; `uv run nova drill` shows
+what a question touched.
+
+## Jev (optional)
+
+Jev ([TypeSafe](https://typesafe.ai)) answers typed questions, a choice from options NOVA gives or a yes/no, in
+about 0.3 seconds. NOVA uses it where a decision is closed and speed matters:
+
+| Use | Switch in `[jev]` | What it changes |
+|---|---|---|
+| Sort a chat or voice sentence | `commands` | faster, steadier commands than a small local model; fewer "which one?" questions |
+| Where an Automatic run starts | `lanes` | easy work on a free opencode model, hard work on Claude |
+| Watch running agents | `supervise` | flags a run that waits for you, is stuck, or is out of its depth |
+| Your coding agents' hooks (`nova agents install`) | `turn`, `gate`, `memory`, `review` | the memory facts that matter per message, a second opinion on risky shell commands, a gate on which facts get stored |
+| `jevq` on the command line | — | `find` / `check` / `pick` over big output, so an agent reads 5 lines instead of 500 |
+
+Each switch is `on`, `shadow` (decide and log only, to compare before trusting it) or `off`, and each has a daily
+cap. Every use fails open: no key, no network, an error or a slow answer means NOVA does what it would do without
+Jev. Text is redacted before it leaves (keys, emails, long tokens, phone numbers), logs in
+`~/.local/share/nova/jev/` hold decisions, never the text, and Jev only picks: NOVA's code decides what happens.
+
+Set it up with a key in `~/.config/nova/nova.env` (`TYPESAFE_API_KEY=…`, mode 0600) and
+`env_file = "~/.config/nova/nova.env"` under `[jev]`. `uv run nova preflight` and the Overview show whether it
+answers.
+
+## Modules
+
+Home and Kitchen are optional (`[home] enabled`, `[kitchen] enabled`; `uv run nova module add|remove`,
+`modules.py`). A module that is off has no API routes, no menu item, no MCP tools and no commands; removing one
+moves its data files (settings, logins) into `~/.local/share/nova/backups/` and adding it back restores them.
+
+## Where things live
+
+| What | Where |
+|---|---|
+| Settings | `~/.config/nova/nova.toml` (every option in [config/nova.example.toml](../config/nova.example.toml)); secrets in an env file you name |
+| Conversations, runs | `~/.local/share/nova/runs.db` |
+| Memory facts | `~/.local/share/nova/memory.db` (`memstore.py`, `/api/memory/*`) |
+| Player's last item | `~/.local/share/nova/player/last.json` |
+| Your notes | your vault, read only (the Backlog file is the one exception, written with a version check) |
+| Skills | `~/.claude/skills/`, written only through NOVA so the security scan runs first |
+
+## Changing NOVA
+
+Python 3.13 with uv in `src/nova/`, React + TypeScript in `ui/`. Tests: `uv run pytest -q` and
+`npm --prefix ui test`; they use fakes for Home Assistant, mpv, yt-dlp, the agents, the microphone and Jev, and
+never touch the real ones. "Done" means `uv run nova preflight` passes. See [CONTRIBUTING.md](../CONTRIBUTING.md).

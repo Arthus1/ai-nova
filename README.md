@@ -49,6 +49,97 @@ notes, and twelve colour themes.
 ![Conversations, each answer with its sources](docs/images/conversations.png)
 ![Themes](docs/images/themes.png)
 
+## Talking to NOVA: three examples
+
+Type in the chat box, or switch Voice on and start with "hey NOVA". The same sentence does the same thing both
+ways.
+
+**Switch a light.** NOVA names the device it found and waits for your yes, so a misheard word never switches the
+wrong thing:
+
+```text
+You:  Hey NOVA, turn off the TV lights.
+NOVA: Turn off TV Lights (light.tv_lights). Go ahead?
+You:  Yes.
+NOVA: Done: TV Lights is off.
+```
+
+**Keep a playlist and play it again.** NOVA searches YouTube, plays the top result on this computer, and can keep
+what is playing in its memory, with its link:
+
+```text
+You:  Hey NOVA, play some indie rock.
+NOVA: Playing: Indie Rock Mix 2025.
+You:  Hey NOVA, remember this playlist for Sunday mornings.
+NOVA: Saved: "Indie Rock Mix 2025" (playing on 2026-12-01): for Sunday mornings. https://www.youtube.com/watch?v=…
+        … a few days later …
+You:  Hey NOVA, play my saved playlist.
+NOVA: Playing from memory: Indie Rock Mix 2025.
+You:  Stop.
+You:  Hey NOVA, play it again.
+NOVA: Playing: Indie Rock Mix 2025.          (the same item, no new search)
+```
+
+With several saved playlists, "play my saved indie playlist" picks the one that matches; if more than one does,
+NOVA reads you the names instead of guessing.
+
+**Ask your notes.** The answer comes from your own files and says which ones:
+
+```text
+You:  When does the backup run?
+NOVA: Every night at 2 am, to the USB drive.
+      Sources: Tools/backup.md, Daily Notes/2026-11-20.md   · 2.1 s on qwen3.5:9b
+```
+
+## How it works
+
+```text
+ voice ("hey NOVA …") ─┐   Whisper, on this computer
+ chat box ─────────────┼─► 1. fixed phrases      "stop", "play it again", "remember that …"   (no model)
+ phone (opt-in, HTTPS) ┘   2. Jev, if you add it  one typed question, ~0.3 s (optional, see below)
+                           3. the local model     sorts what is left, through Ollama
+                                   │
+        ┌───────────┬──────────────┼──────────────┬─────────────┬──────────────┐
+     your notes   memory        player          Home         Kitchen       agent runs
+     (answers)    (facts)    (mpv + yt-dlp)  (Home Assist.)  (Lidl MC)    (nova-runner)
+```
+
+- **The local model does the thinking.** A question is answered by a model in [Ollama](https://ollama.com) on your
+  machine (`qwen3.5:9b` by default; any installed model can be picked in the page) from the few note passages
+  that cover it. The same model sorts a sentence into a command when no fixed phrase matched. Speech is heard by
+  Whisper and spoken by Piper, both local too.
+- **The cloud is your choice.** You can switch the answering brain to Claude (through your Claude Code login);
+  the page then marks it "in the cloud". Agent runs use the agent you pick.
+- **Anything that changes something asks first** (a device, a run, a schedule), and every outside connection
+  goes through one gate with a stated reason.
+
+NOVA itself is two background services: `nova` (the page, the API, voice and the player) and `nova-runner`
+(agent runs and scheduled chores). Coding agents reach the same memory, devices and skills through NOVA's MCP
+server. The details are in [docs/architecture.md](docs/architecture.md).
+
+### Optional: Jev, a faster decision layer
+
+[Jev](https://typesafe.ai) (TypeSafe) answers small typed questions, such as "which of these commands is this
+sentence?", in about 0.3 seconds. It is not a chat model and never writes text; it picks from the options NOVA
+gives it, and NOVA's code decides what happens. NOVA works fully without it. With a key, it makes things quicker
+and steadier:
+
+- **Commands are understood faster and more reliably.** Jev sorts the chat or voice sentence (the sentence only,
+  with keys, emails and phone numbers masked, never your notes or history). If it does not answer within 2 seconds, the local
+  model sorts as before.
+- **Agent runs start in the right place.** On Automatic, Jev judges how hard a task is: easy work goes to a free
+  opencode model, hard work to Claude.
+- **Runs are watched.** Every few minutes Jev checks each running agent: is it waiting for you, stuck, or out of
+  its depth? The answer shows on the run page and the Runs badge.
+- **Your coding agents get it too** (`uv run nova agents install`): the memory facts that matter for each message,
+  a second opinion before a risky shell command, a gate on which facts the memory pass keeps, and `jevq`, a
+  command line for quick decisions ("find the Sign in button in this page snapshot").
+
+To add it, put `TYPESAFE_API_KEY=…` in `~/.config/nova/nova.env` (mode 0600) and set
+`env_file = "~/.config/nova/nova.env"` under `[jev]` in `nova.toml`. Each use (`commands`, `lanes`, `supervise` in `[jev]`; the agent hooks are set up with `nova agents`) can be `on`, `shadow` (decide and log,
+but change nothing, to compare first) or `off`, with a daily cap. Jev fails open: no key, no network or a slow
+answer simply means NOVA carries on as it would without it. `uv run nova preflight` shows whether it answers.
+
 ## Modules: add what you use
 
 The core (notes, chat, memory, agents, voice, player) is always there. Two modules are optional: the installer asks
