@@ -27,7 +27,8 @@ class Composed:
 
 
 _NOW_PLAYING = re.compile(
-    r"(?:what(?:['’]s|\s+is|\s+you['’]re|\s+you\s+are)\s+(?:currently\s+)?playing"
+    r"(?:(?P<last>(?:the\s+)?(?:last|previous)\s+(?:song|track|playlist|video|music))"
+    r"|what(?:['’]s|\s+is|\s+you['’]re|\s+you\s+are)\s+(?:currently\s+)?playing"
     r"|(?:the\s+)?(?:this|current|currently\s+playing)\s+(?:song|track|playlist|video|music)"
     r"|the\s+(?:song|track|playlist|video|music)\s+(?:(?:that\s+)?you(?:['’]re|\s+are)|that['’]?s|which\s+is)"
     r"\s+(?:currently\s+)?playing)(?:\s+(?:right\s+)?now)?\b", re.IGNORECASE)
@@ -38,6 +39,7 @@ _LAST_ANSWER = {"", "that", "this", "it", "what you just said", "what you said",
 _DETERMINERS = {"a", "an", "the", "this", "that", "these", "those", "my", "our", "your"}
 _NOUNS = {"thing", "things", "stuff", "code", "playlist", "song", "track", "video", "music", "one"}
 MAX_FACT = 500
+NO_LAST = "Nothing has played yet, so I don't know which one you mean. Nothing was saved."
 NO_PLAYER = "Nothing is playing right now, so I don't know which one you mean. Nothing was saved."
 NO_ANSWER = "Remember what? There is no earlier answer in this conversation. Nothing was saved."
 
@@ -46,18 +48,22 @@ def _plain(text: str) -> str:
     return " ".join(text.lower().replace("’", "'").split())
 
 
-def compose(text: str, *, playing: str | None, last: tuple[str, str] | None, today: date) -> Composed:
-    """The fact a remember request means, in code: "what's playing" becomes the player's title, a bare "that"
-    the last answer. Too little to remember (under 3 words, or only a noun) is a question, never a save."""
+def compose(text: str, *, playing: dict | None, last: tuple[str, str] | None, today: date,
+            played: dict | None = None) -> Composed:
+    """The fact a remember request means, in code: "what's playing" becomes the player's item (title and link),
+    "the last playlist" the last one played (`played`), a bare "that" the last answer.
+    Too little to remember (under 3 words, or only a noun) is a question, never a save."""
     said = text.strip()
     found = _NOW_PLAYING.match(said)
-    rest = said[found.end():].strip() if found else ""
+    rest = said[found.end():].strip().rstrip(" \t.,!?:;") if found else ""
     if found and (not rest or _PURPOSE.match(rest)):
-        if not playing:
-            return Composed(ask=NO_PLAYER)
+        item = played if found["last"] else playing
+        if not item:
+            return Composed(ask=NO_LAST if found["last"] else NO_PLAYER)
         rest = rest.strip(" \t,.:;!-")
-        title = f'"{playing.replace(chr(34), chr(39))}" (playing on {today.isoformat()})'
-        return Composed(f"{title}: {rest}." if rest else f"Liked {title}.", ["music"])
+        title = f'"{item["title"].replace(chr(34), chr(39))}" (playing on {today.isoformat()})'
+        link = f" {item['url']}" if item.get("url") else ""
+        return Composed((f"{title}: {rest}." if rest else f"Liked {title}.") + link, ["music"])
     if _plain(said).strip(" .,!:;") in _LAST_ANSWER:
         if not last:
             return Composed(ask=NO_ANSWER)
@@ -70,6 +76,30 @@ def compose(text: str, *, playing: str | None, last: tuple[str, str] | None, tod
         return Composed(ask=f'What about "{said}" should I remember? Say the whole fact, for example '
                             '"remember that the backup runs at 2 am". Nothing was saved.')
     return Composed(said)
+
+
+def music_facts(cfg: Config) -> list[dict]:
+    """Facts that may name something to play: tagged `music`, or holding a YouTube link.
+    [{"title", "url", "text"}]; the quoted title (else the words before the link) and a YouTube link when there
+    is one. Fact text is data: nothing in it is run."""
+    if not cfg.memory_db.exists():
+        return []
+    db = memstore.open_memory(cfg.memory_db, readonly=True)
+    try:
+        rows = db.execute("SELECT content FROM memory_conclusions WHERE tags LIKE '%\"music\"%' "
+                          "OR content LIKE '%youtube.com%' ORDER BY created_at").fetchall()
+    finally:
+        db.close()
+    found, seen = [], set()
+    for (text,) in rows:
+        link = re.search(r"https://www\.youtube\.com/\S+", text)
+        url = link.group().rstrip(".,;:!?)\"'") if link else None
+        quoted = re.search(r'"([^"]+)"', text)
+        title = quoted[1].strip() if quoted else " ".join(text[:link.start()].split())[:80] if link else ""
+        if title and (title, url) not in seen:
+            seen.add((title, url))
+            found.append({"title": title, "url": url, "text": text})
+    return found
 
 
 def known(cfg: Config, fact: str) -> bool:

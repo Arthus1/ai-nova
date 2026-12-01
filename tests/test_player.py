@@ -186,7 +186,7 @@ async def test_a_bare_control_is_the_players_only_while_something_plays(sentence
     "what is playing at the cinema", "next week I am away", "volume of a sphere", "louder than bombs is a film",
     "zatrzymaj się", "co gra w kinie", "continue", "kontynuuj",  # what people type to make an answer go on
     # "play" without a media cue is everyday English or a title only a sorter can tell: never fixed
-    "play it safe", "play it again", "play that back to me", "play this by ear", "play it by ear", "play again",
+    "play it safe", "play that back to me", "play this by ear", "play it by ear", "play again",
     "play along with me", "play with the settings a bit", "play out the scenario", "play around with the config",
     "play devil's advocate on this plan", "play devil’s advocate", "play games with me", "play role of a lawyer",
     "play dead", "play fair", "play nice with the others", "play the guitar for me",
@@ -1170,3 +1170,194 @@ def test_config_player_section(tmp_path):
     path.write_text("[player]\nvolume = 140\n")
     with pytest.raises(ValueError):
         load_config(path)
+
+
+# -- E. the last item, and playing a remembered or the last one instead of searching ---------
+
+def remembered(cfg, *facts):
+    from nova import memstore
+    db = memstore.open_memory(cfg.memory_db)
+    for text in facts:
+        memstore.store(db, text, ["nova", "music"], None, budget_chars=100000)
+    db.close()
+
+
+def again_deps(corpus_cfg, pcfg, seen, jev=None):
+    p = make(pcfg, ytdlp=ytdlp(seen=str(seen)))
+    return replace(make_deps(corpus_cfg, FakeBrain()), jev=jev or FakeJev(None), player=p, cfg=pcfg), p
+
+
+async def test_the_last_item_is_kept_stored_and_survives_a_new_player(pcfg, player):
+    await player.play("jazz")
+    assert player.last == {"title": "jazz (first)", "url": A1}
+    assert stat.S_IMODE((pcfg.player_dir / "last.json").stat().st_mode) == 0o600
+    await player.control("stop")
+    assert player.last == {"title": "jazz (first)", "url": A1}
+    assert make(pcfg).last == {"title": "jazz (first)", "url": A1}
+
+
+async def test_play_item_plays_a_youtube_video_without_a_search_and_refuses_other_links(pcfg, tmp_path):
+    seen = tmp_path / "seen.json"
+    p = make(pcfg, ytdlp=ytdlp(seen=str(seen)))
+    try:
+        did = await p.play_item("Known", B2)
+        assert (did.answer, did.changed) == ("Playing: Known.", True)
+        assert await fake(p, "fake-loaded") == [B2] and not seen.exists()
+        for url in ("https://example.com/watch?v=xxxxxxxxxxx", "https://www.youtube.com/playlist?list=PL1234567890"):
+            did = await p.play_item("Bad", url)
+            assert (did.answer, did.status) == ("Could not play: that link is not a YouTube link.", "error")
+        assert await fake(p, "fake-loaded") == [B2]
+    finally:
+        await p.close()
+
+
+@pytest.mark.parametrize("sentence", ["play last playlist again", "play that again", "play it again",
+                                      "play the previous song"])
+async def test_again_plays_the_last_item_with_no_search(corpus_cfg, pcfg, tmp_path, sentence):
+    seen = tmp_path / "seen.json"
+    deps, p = again_deps(corpus_cfg, pcfg, seen, FakeJev(jev_says(sentence, "play", text=sentence.replace("play ", "", 1), media="play")))
+    try:
+        await p.play_item("Old one", A1)
+        await p.control("stop")
+        evts = await turn(deps, sentence)
+        assert said(evts) == "Playing: Old one." and await fake(p, "fake-loaded") == [A1] and not seen.exists()
+    finally:
+        await p.close()
+
+
+async def test_again_with_nothing_played_says_so(corpus_cfg, pcfg, tmp_path):
+    deps, p = again_deps(corpus_cfg, pcfg, tmp_path / "seen.json")
+    assert said(await turn(deps, "play last playlist again")) == "Nothing has played yet, so there is nothing to play again."
+    assert p._proc is None
+
+
+async def test_a_title_with_again_in_it_is_still_a_search(corpus_cfg, pcfg, tmp_path):
+    deps, p = again_deps(corpus_cfg, pcfg, tmp_path / "seen.json")
+    try:
+        await p.play_item("Old one", A1)
+        assert said(await turn(deps, "play the song Born Again")) == "Playing: the song Born Again (first)."
+    finally:
+        await p.close()
+
+
+async def test_a_stored_playlist_with_its_link_is_played_from_memory(corpus_cfg, pcfg, tmp_path):
+    remembered(pcfg, f'Liked "Indie Mix" (playing on 2026-12-01). {B2}')
+    seen = tmp_path / "seen.json"
+    deps, p = again_deps(corpus_cfg, pcfg, seen)
+    try:
+        assert said(await turn(deps, "Play music playlist stored in your memory")) == "Playing from memory: Indie Mix."
+        assert await fake(p, "fake-loaded") == [B2] and not seen.exists()
+    finally:
+        await p.close()
+
+
+async def test_an_old_fact_with_only_a_title_searches_exactly_that_title(corpus_cfg, pcfg, tmp_path):
+    remembered(pcfg, 'Saved YouTube Music playlist: "Sunday Morning Mix"')
+    deps, p = again_deps(corpus_cfg, pcfg, tmp_path / "seen.json")
+    try:
+        assert said(await turn(deps, "Play music playlist stored in your memory")) \
+            == "Playing from memory: Sunday Morning Mix."
+        assert await fake(p, "fake-loaded") == [A1]
+        assert p.last["title"] == "Sunday Morning Mix (first)"
+    finally:
+        await p.close()
+
+
+async def test_two_stored_playlists_the_name_picks_one_else_it_asks(corpus_cfg, pcfg, tmp_path):
+    remembered(pcfg, f'Liked "Indie Mix" (playing on 2026-12-01). {B2}', f'Liked "Jazz Mix" (playing on 2026-12-01). {C3}')
+    deps, p = again_deps(corpus_cfg, pcfg, tmp_path / "seen.json")
+    try:
+        assert said(await turn(deps, "play my saved playlist")) \
+            == 'Which one? Indie Mix; Jazz Mix. Say "play" and the name.'
+        assert p._proc is None
+        assert said(await turn(deps, "play my saved indie playlist")) == "Playing from memory: Indie Mix."
+        assert await fake(p, "fake-loaded") == [B2]
+    finally:
+        await p.close()
+
+
+async def test_no_stored_playlist_says_so(corpus_cfg, pcfg, tmp_path):
+    deps, p = again_deps(corpus_cfg, pcfg, tmp_path / "seen.json")
+    assert said(await turn(deps, "play my saved playlist")).startswith("There is no playlist in memory yet.")
+    assert p._proc is None
+
+
+async def test_a_fact_with_another_sites_link_is_never_played_from_that_link(corpus_cfg, pcfg, tmp_path):
+    remembered(pcfg, 'Liked "Odd Mix" (playing on 2026-12-01). https://example.com/watch?v=xxxxxxxxxxx')
+    deps, p = again_deps(corpus_cfg, pcfg, tmp_path / "seen.json")
+    try:
+        await turn(deps, "play my saved playlist")
+        assert await fake(p, "fake-loaded") == [A1] and p.last["title"] == "Odd Mix (first)"
+    finally:
+        await p.close()
+
+
+async def test_plain_music_is_still_a_search(corpus_cfg, pcfg, tmp_path):
+    deps, p = again_deps(corpus_cfg, pcfg, tmp_path / "seen.json")
+    try:
+        assert said(await turn(deps, "play some indie music")) == "Playing: some indie music (first)."
+    finally:
+        await p.close()
+
+
+@pytest.mark.parametrize("sentence", ["play it again", "Nova, play that again.", "play this again please",
+                                      "please play it again!"])
+async def test_play_it_again_is_a_fixed_phrase(sentence):
+    command = await psort(sentence, FakeJev(None), FakeBrain())
+    assert (command.kind, command.sorted_by, command.fields["action"]) == ("play", "fixed", "play")
+
+
+async def test_a_local_play_read_back_keeps_the_sentence_for_the_yes(corpus_cfg, pcfg, tmp_path):
+    remembered(pcfg, f'Liked "Indie Mix" (playing on 2026-12-01). {B2}')
+    deps, p = again_deps(corpus_cfg, pcfg, tmp_path / "seen.json")
+    brain = local_says(kind="play", when="", change="", text="music", media="play", video=False)
+    deps = replace(deps, shelf=FakeShelf(brain))
+    try:
+        evts = await turn(deps, "put on the music from my memory please")
+        assert payload(evts, "confirm")["kind"] == "play" and p._proc is None
+        assert said(await turn(deps, "yes", conversation_of(evts))) \
+            == f"Playing from memory: Indie Mix. {commands.JEV_SILENT}"
+        assert await fake(p, "fake-loaded") == [B2]
+    finally:
+        await p.close()
+
+
+async def test_words_that_match_no_stored_playlist_are_an_ordinary_search(corpus_cfg, pcfg, tmp_path):
+    remembered(pcfg, f'Liked "Indie Mix" (playing on 2026-12-01). {B2}')
+    deps, p = again_deps(corpus_cfg, pcfg, tmp_path / "seen.json")
+    try:
+        assert said(await turn(deps, "play my saved polka playlist")) == "Playing: my saved polka playlist (first)."
+        assert await fake(p, "fake-loaded") == [A1]
+    finally:
+        await p.close()
+
+
+async def test_the_owners_wording_plays_the_one_stored_fact(corpus_cfg, pcfg, tmp_path):
+    remembered(pcfg, f'Liked "Indie Mix" (playing on 2026-12-01). {B2}')
+    deps, p = again_deps(corpus_cfg, pcfg, tmp_path / "seen.json")
+    try:
+        said_ = said(await turn(deps, "Play that music playlist that we have stored in your memory."))
+        assert said_ == "Playing from memory: Indie Mix." and await fake(p, "fake-loaded") == [B2]
+    finally:
+        await p.close()
+
+
+async def test_a_playlist_word_alone_does_not_make_a_fact_a_candidate(corpus_cfg, pcfg, tmp_path):
+    from nova import memstore
+    db = memstore.open_memory(pcfg.memory_db)
+    memstore.store(db, "The backup playlist of chores is long", ["nova"], None, budget_chars=100000)
+    db.close()
+    deps, p = again_deps(corpus_cfg, pcfg, tmp_path / "seen.json")
+    assert said(await turn(deps, "play my saved playlist")).startswith("There is no playlist in memory yet.")
+
+
+async def test_titles_from_memory_are_one_clean_line_and_last_json_is_capped(corpus_cfg, pcfg, tmp_path):
+    remembered(pcfg, f'Liked "Indie\x07 Mix" (playing on 2026-12-01). {B2}')
+    deps, p = again_deps(corpus_cfg, pcfg, tmp_path / "seen.json")
+    try:
+        assert said(await turn(deps, "play my saved playlist")) == "Playing from memory: Indie Mix."
+    finally:
+        await p.close()
+    (pcfg.player_dir / "last.json").write_text('{"title": "x", "url": "' + "a" * 100000 + '"}')
+    assert make(pcfg).last is None
+    assert not list(pcfg.player_dir.glob("*.tmp"))

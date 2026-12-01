@@ -13,15 +13,19 @@ TITLE = "Lofi Girl - beats to relax"
 TODAY = date(2026, 12, 1)
 
 
+URL = "https://www.youtube.com/watch?v=aaaaaaaaaa1"
+
+
 class FakePlayer:
-    def __init__(self, title):
+    def __init__(self, title, played=None):
         self.title = title
+        self.last = played or ({"title": title, "url": URL} if title else None)
 
     async def status(self):
         return {"state": "playing" if self.title else "idle"}
 
 
-def setup(corpus_cfg, title=None, brain=None):
+def setup(corpus_cfg, title=None, brain=None, played=None):
     kept = []
 
     async def remember(text, tags=()):
@@ -29,7 +33,7 @@ def setup(corpus_cfg, title=None, brain=None):
         return {"id": f"id{len(kept)}", "node": {"id": f"fact:id{len(kept)}"}}
 
     deps = make_deps(corpus_cfg, brain or FakeBrain(), remember)
-    deps = replace(deps, player=FakePlayer(title), now=lambda: datetime(2026, 12, 1, 9, 0).astimezone())
+    deps = replace(deps, player=FakePlayer(title, played), now=lambda: datetime(2026, 12, 1, 9, 0).astimezone())
     return deps, kept
 
 
@@ -46,7 +50,7 @@ def said(evts):
 async def test_now_playing_is_resolved(corpus_cfg, sentence):
     deps, kept = setup(corpus_cfg, TITLE)
     evts = await events(deps, sentence)
-    fact = f'Liked "{TITLE}" (playing on 2026-12-01).'
+    fact = f'Liked "{TITLE}" (playing on 2026-12-01). {URL}'
     assert kept == [(fact, ["music"])] and said(evts) == f"Saved: {fact}"
 
 
@@ -57,8 +61,8 @@ async def test_now_playing_with_nothing_playing_asks(corpus_cfg):
 
 
 def test_words_after_the_song_are_kept():
-    made = compose("this song for the party", playing=TITLE, last=None, today=TODAY)
-    assert made.fact == f'"{TITLE}" (playing on 2026-12-01): for the party.' and made.tags == ["music"]
+    made = compose("this song for the party", playing={"title": TITLE, "url": URL}, last=None, today=TODAY)
+    assert made.fact == f'"{TITLE}" (playing on 2026-12-01): for the party. {URL}' and made.tags == ["music"]
 
 
 async def test_that_stores_the_last_answer(corpus_cfg):
@@ -139,7 +143,7 @@ async def test_review_not_captures(corpus_cfg, sentence):
 async def test_review_save_this_song_is_a_reference(corpus_cfg):
     deps, kept = setup(corpus_cfg, TITLE)
     await events(deps, "save this song")
-    assert kept == [(f'Liked "{TITLE}" (playing on 2026-12-01).', ["music"])]
+    assert kept == [(f'Liked "{TITLE}" (playing on 2026-12-01). {URL}', ["music"])]
 
 
 async def test_review_that_needs_the_immediately_previous_answer(corpus_cfg):
@@ -154,7 +158,7 @@ async def test_review_that_needs_the_immediately_previous_answer(corpus_cfg):
 async def test_review_title_quotes_and_voice_cap(corpus_cfg):
     deps, kept = setup(corpus_cfg, 'He said "hi"')
     await events(deps, "remember this song")
-    assert kept[0][0] == "Liked \"He said 'hi'\" (playing on 2026-12-01)."
+    assert kept[0][0] == f"Liked \"He said 'hi'\" (playing on 2026-12-01). {URL}"
     deps, kept = setup(corpus_cfg)
     long = "the backup runs at 2 am " * 10
     spoken = said([e async for e in chat.run_turn(deps, None, f"remember that {long}", voice=True)])
@@ -169,3 +173,27 @@ async def test_review_local_read_back_is_capped_by_voice(corpus_cfg):
     deps, kept = setup(corpus_cfg, brain=local_says(kind="remember", text=long.strip(), when="", change=""))
     evts = [e async for e in chat.run_turn(replace(deps, jev=FakeJev(None)), None, sentence, voice=True)]
     assert said(evts).startswith("Remember: the plumber") and "…" in said(evts) and len(said(evts)) < 200 and kept == []
+
+
+async def test_the_last_playlist_is_remembered_after_stop(corpus_cfg):
+    deps, kept = setup(corpus_cfg, None, played={"title": TITLE, "url": URL})
+    await events(deps, "remember last playlist")
+    assert kept == [(f'Liked "{TITLE}" (playing on 2026-12-01). {URL}', ["music"])]
+
+
+async def test_the_last_playlist_with_nothing_ever_played_asks(corpus_cfg):
+    deps, kept = setup(corpus_cfg, None)
+    assert said(await events(deps, "remember the last playlist")).startswith("Nothing has played yet")
+    assert kept == []
+
+
+@pytest.mark.parametrize("sentence", ["remember that last playlist.", "remember the last playlist!"])
+async def test_trailing_punctuation_after_the_last_reference_still_resolves(corpus_cfg, sentence):
+    deps, kept = setup(corpus_cfg, None, played={"title": TITLE, "url": URL})
+    await events(deps, sentence)
+    assert kept == [(f'Liked "{TITLE}" (playing on 2026-12-01). {URL}', ["music"])]
+
+
+def test_trailing_punctuation_after_whats_playing_resolves():
+    made = compose("what's playing.", playing={"title": TITLE, "url": URL}, last=None, today=TODAY)
+    assert made.fact == f'Liked "{TITLE}" (playing on 2026-12-01). {URL}'

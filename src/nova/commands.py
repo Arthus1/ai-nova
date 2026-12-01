@@ -15,7 +15,7 @@ import json
 import math
 import re
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -26,6 +26,7 @@ from .chat import MEAL_SKILL, _plain_lower, previous_answer, route, run_request,
 from .jev import D, redact
 from . import memory
 from .memory import MemoryFailed
+from .player import Did, _title as player_title, video_url
 
 KINDS = ("todo", "remember", "run", "schedule", "home", "play", "read", "agent", "meal", "question")
 MIN_CONFIDENCE = 0.6
@@ -127,6 +128,9 @@ _VOLUME = re.compile(rf"{_NOVA}(?:(?:set )?(?:the )?volume(?: to| at)?|(?:ustaw 
                      rf"\s+(?P<value>\d{{1,3}})(?:\s?%| percent| procent)?{_END}", _FLAGS)
 
 
+_AGAIN_PHRASE = re.compile(rf"{_NOVA}(?:please\s+)?play\s+(?:it|that|this)\s+again(?:\s+please)?[\s.!,]*$", _FLAGS)
+
+
 def _fixed_play(text: str, playing: bool) -> dict | None:
     """The player's fields for wording that names it: a control, a volume, or something to play."""
     match = _VOLUME.match(text)
@@ -137,6 +141,8 @@ def _fixed_play(text: str, playing: bool) -> dict | None:
             return {"action": action}
     if text.rstrip().endswith("?"):
         return None  # "play piano like a pro?" asks; it does not tell
+    if _AGAIN_PHRASE.match(text):
+        return {"action": "play", "words": "it again", "video": False}
     for video, pattern in _PLAY:
         match = pattern.match(text)
         words = match["words"].strip().rstrip(".!").strip() if match else ""
@@ -819,7 +825,57 @@ _ABOUT_MEDIA = re.compile(r"\b(?:music|songs?|tracks?|album|playlist|video|playe
                           r"|muzyk\w*|piosenk\w*|utwor\w*|film\w*|wideo|glosnosc\w*|odtwarza\w*)\b")
 
 
-async def play_media(deps, command: Command) -> Outcome:
+_REF_FILLER = {
+    "play", "the", "a", "an", "that", "this", "it", "one", "my", "your", "me", "i", "please", "nova", "hey", "ok",
+    "okay", "can", "could", "you", "again", "some", "playlist", "playlists", "song", "songs", "track", "music",
+    "video", "of", "in", "from", "memory", "stored", "saved", "remembered", "was", "playing", "what", "to", "on",
+    "youtube", "we", "have", "has", "there", "is"}
+_AGAIN = re.compile(r"\bagain\b|\b(?:the\s+)?(?:last|previous)\s+(?:playlist|song|track|music|video)\b"
+                    r"|\bwhat\s+was\s+playing\b")
+_FROM_MEMORY = re.compile(r"\b(?:in|from)\s+(?:my|your|the)\s+memory\b|\b(?:stored|saved|remembered)\s+"
+                          r"(?:\w+\s+)?(?:playlist|song|music|track)s?\b|\bmy\s+(?:\w+\s+){0,2}playlist\b"
+                          r"|\bplaylist\s+i\s+(?:saved|stored|remembered)\b")
+WHICH_ONE = 'Which one? {}. Say "play" and the name.'
+NO_PLAYLIST = 'There is no playlist in memory yet. Say "remember this playlist" while it plays.'
+
+
+def _left_over(text: str, *patterns) -> list[str]:
+    """The words of `text` that are neither the reference nor filler: what is really asked for."""
+    for pattern in patterns:
+        text = pattern.sub(" ", text)
+    return [w for w in re.findall(r"\w+", text) if w not in _REF_FILLER]
+
+
+async def play_reference(deps, words: str, sentence: str, video: bool) -> Did | None:
+    """"Play it again", "the last playlist", "the playlist from memory": the known item, not a new search.
+    None for any other words. What memory holds is data: only its YouTube link and quoted title are used."""
+    player = deps.player
+    plain = [_plain_lower(t) for t in (words, sentence) if t]
+    if any(_FROM_MEMORY.search(t) for t in plain):
+        left = _left_over(_plain_lower(words))
+        facts = memory.music_facts(deps.cfg)
+        chosen = [f for f in facts if all(w in _plain_lower(f["text"]) for w in left)] if left else facts
+        if left and not chosen:
+            return None  # words that name nothing remembered: an ordinary search
+        if not facts:
+            return Did(NO_PLAYLIST)
+        if len(chosen) != 1:
+            return Did(WHICH_ONE.format("; ".join(player_title(f["title"]) for f in chosen[:5])))
+        fact = chosen[0]
+        if fact["url"] and video_url(fact["url"]):
+            did = await player.play_item(fact["title"], fact["url"], video)
+        else:  # an older fact holds only a title (or a link that is not one video): search for exactly that
+            did = await player.play(fact["title"], video)
+        return Did(f"Playing from memory: {player_title(fact['title'])}.", did.status, True) if did.changed else did
+    if any(_AGAIN.search(t) and not _left_over(t, _AGAIN) for t in plain):
+        last = getattr(player, "last", None)
+        if not last:
+            return Did("Nothing has played yet, so there is nothing to play again.")
+        return await player.play_item(last["title"], last["url"], video)
+    return None
+
+
+async def play_media(deps, command: Command, sentence: str = "") -> Outcome:
     """What Jev or a fixed phrase sorted acts at once: playing is cheap and easy to undo."""
     f = command.fields
     if deps.player is None:
@@ -827,7 +883,8 @@ async def play_media(deps, command: Command) -> Outcome:
     acting()
     try:
         if f["action"] == "play":
-            did = await deps.player.play(f["words"], f["video"])
+            did = (await play_reference(deps, f["words"], sentence or f.get("sentence", ""), f["video"])
+                   or await deps.player.play(f["words"], f["video"]))
         else:
             did = await deps.player.control(f["action"], f.get("value"))
     except Exception as exc:  # noqa: BLE001  (it may have happened in part: never say it did not)
@@ -1117,10 +1174,16 @@ def _spoken(fact: str, voice: bool) -> str:
     return fact if not voice or len(fact) <= VOICE_FACT_CHARS else fact[:VOICE_FACT_CHARS].rstrip() + "…"
 
 
+def _playing_items(deps) -> dict:
+    """The player's item for "this playlist" (only while it plays) and for "the last playlist" (also after)."""
+    last = getattr(deps.player, "last", None)
+    return {"playing": last if getattr(deps.player, "title", None) else None, "played": last}
+
+
 async def remember_text(deps, conversation_id: str | None, text: str, voice: bool = False) -> Outcome:
     """The one way a fact is saved: `memory.compose` makes the fact (or a question), a duplicate is not stored."""
-    made = memory.compose(text, playing=getattr(deps.player, "title", None),
-                          last=previous_answer(deps.db, conversation_id), today=deps.now().date())
+    made = memory.compose(text, **_playing_items(deps), last=previous_answer(deps.db, conversation_id),
+                          today=deps.now().date())
     if made.ask:
         return Outcome("remember", made.ask)
     if memory.known(deps.cfg, made.fact):
@@ -1195,9 +1258,10 @@ async def decide(deps, conversation_id: str | None, text: str, waiting: Pending 
     if command.kind == "play" and command.sorted_by == "local" and command.fields["action"] == "play":
         # the local model is wrong more often: what it wants to play is read back first
         words = command.fields["words"]
-        return _ask_first(command, f"Play {'the video ' if command.fields['video'] else ''}{words}.", words)
+        kept = replace(command, fields={**command.fields, "sentence": text})  # the yes still sees the sentence
+        return _ask_first(kept, f"Play {'the video ' if command.fields['video'] else ''}{words}.", words)
     if command.kind == "play":
-        return await play_media(deps, command)
+        return await play_media(deps, command, text)
     try:
         return await _read_back(deps, command, text, voice, conversation_id)
     except Exception as exc:  # noqa: BLE001  (nothing has happened yet, and the turn must get an answer)
@@ -1220,7 +1284,7 @@ async def _read_back(deps, command: Command, text: str, voice: bool = False,
         # the local model is wrong more often: what it sorted is read back before anything is written
         said = shown = command.fields["text"]
         if command.kind == "remember":  # what is read back is the composed fact, or the question
-            made = memory.compose(said, playing=getattr(deps.player, "title", None), today=deps.now().date(),
+            made = memory.compose(said, **_playing_items(deps), today=deps.now().date(),
                                   last=previous_answer(deps.db, conversation_id))
             if made.ask:
                 return Outcome("remember", made.ask)

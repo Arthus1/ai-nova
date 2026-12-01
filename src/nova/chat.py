@@ -31,6 +31,7 @@ _NOW_REF = r"what(?:['’]s|\s+is|\s+you['’]re|\s+you\s+are)\s+(?:currently\s+
 _REMEMBER = re.compile(
     r"^\s*(?:(?:(?:(?:hey|ok|okay)\s+)?nova|hey\s+noah)\b[\s,:]*)?"
     r"(?:remember(?:\s*:|\s+that\b|\s+(?=(?:the\b(?!\s+(?:time|day|moment|night|week|year)\b)|this\b|my\b|our\b"
+    r"|(?:last|previous)\s+(?:song|track|playlist|video|music)\b"
     rf"|{_NOW_REF})))|note to self\b|note that\b|keep in mind(?:\s+that)?\b"
     r"|save\s+(?=(?:this|that)(?:\s+(?:song|track|playlist|video|music))?\s*[.!]?\s*$)"
     r"|don['’]?t let me forget\b)[\s,:]*(.*)$",

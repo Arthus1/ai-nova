@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import signal
+import tempfile
 import time
 import unicodedata
 from dataclasses import dataclass
@@ -31,6 +32,7 @@ MAX_SOCKET = 104      # bytes of socket path the real mpv was seen to take (it f
 STEP = 10
 MAX_WORDS = 200       # characters of search words that reach yt-dlp
 MAX_TITLE = 200
+MAX_LAST = 65536      # bytes read of the saved last item
 YOUTUBE = "https://www.youtube.com/"  # only one video there is ever handed to mpv
 INSTALL = {"mpv": "sudo dnf install mpv", "yt-dlp": "uv tool install yt-dlp"}
 UPGRADE = "uv tool upgrade yt-dlp"
@@ -160,10 +162,34 @@ class Player:
         self.index = 0
         self.words = ""
         self.title: str | None = None        # what mpv confirmed it loaded; None = nothing is playing
+        self.last = self._read_last()        # {title, url} of the last item mpv loaded: kept after stop and restarts
         self.video = False                   # a window is showing it
         self._paused = False                 # as last heard from mpv
         self._wants_video = False
         self.volume = cfg.player_volume
+
+    def _read_last(self) -> dict | None:
+        try:
+            with open(self.cfg.player_dir / "last.json") as src:
+                data = json.loads(src.read(MAX_LAST))
+            title, url = _title(data["title"]), video_url(data["url"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        return {"title": title, "url": url} if title and url else None
+
+    def _save_last(self) -> None:
+        """Atomic and the owner's alone; a disk that refuses only means the next start forgets it."""
+        folder = self.cfg.player_dir
+        tmp = None
+        try:
+            folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+            fd, tmp = tempfile.mkstemp(dir=folder, prefix="last-", suffix=".tmp")  # 0600
+            with os.fdopen(fd, "w") as out:
+                json.dump(self.last, out)
+            os.replace(tmp, folder / "last.json")
+        except OSError:
+            if tmp:
+                Path(tmp).unlink(missing_ok=True)
 
     @property
     def _socket(self) -> Path:
@@ -325,6 +351,8 @@ class Player:
             await self._quit()
             raise
         self.title, self.video, self._paused = item["title"], shown, False
+        self.last = {"title": item["title"], "url": item["url"]}
+        self._save_last()
         answer = f"Playing: {self.title}."
         if self._wants_video and not shown:
             answer += " No display is reachable from here, so it is sound only."
@@ -371,6 +399,27 @@ class Player:
             self._replaced.add(task)
             task.cancel()
         return await self._run(doing, shown)
+
+    async def play_item(self, title: str, url: str, video: bool = False) -> Did:
+        """Play a known item (no search) in place of whatever was playing or about to; only a YouTube video."""
+        clean = video_url(url)
+        if not clean:
+            return Did("Could not play: that link is not a YouTube link.", "error")
+        item = {"title": _title(title) or clean, "url": clean, "duration": None}
+
+        async def doing(token: int) -> Did:
+            try:
+                self._note()
+                async with self._lock:
+                    self.results, self.index, self.words, self._wants_video = [item], 0, item["title"], video
+                    self._pending[token] = item["title"]
+                    return await self._load()
+            except PlayerError as exc:
+                return Did(f"Could not play: {exc}.", "error")
+        for task in self._starting:
+            self._replaced.add(task)
+            task.cancel()
+        return await self._run(doing, item["title"])
 
     async def _step(self, action: str) -> Did:
         """Next or previous among the kept results, also after the one playing has ended."""
