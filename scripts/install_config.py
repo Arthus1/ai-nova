@@ -1,10 +1,10 @@
 """Read and set keys in nova.toml for scripts/install.sh. Standard library only.
 
     install_config.py get FILE SECTION KEY DEFAULT
-    install_config.py set FILE SECTION KEY [--replace-if RAW] [--list] VALUE...
+    install_config.py set FILE SECTION KEY [--replace-if RAW] [--list | --bool] VALUE...
 
 Values are raw strings (paths, folder names); this file encodes them as TOML strings, or with --list as a list
-of strings. A control character (a newline too) is refused. `set` fills a key only when it is unset (absent, or
+of strings, or with --bool as true or false. A control character (a newline too) is refused. `set` fills a key only when it is unset (absent, or
 only a commented `# key = ...` line); the user's own values are never touched. `--replace-if RAW` also replaces
 a value that still equals RAW (the example's default). The new text is parsed before anything is written, and
 the file is replaced in one step, keeping its mode.
@@ -28,8 +28,11 @@ def encode(value: str) -> str:
 
 
 def set_key(path: Path, section: str, key: str, values: list[str], as_list: bool = False,
-            replace_if: str | None = None) -> bool:
-    encoded = "[" + ", ".join(encode(v) for v in values) + "]" if as_list else encode(values[0])
+            replace_if: str | bool | None = None, as_bool: bool = False) -> bool:
+    if as_bool and values[0] not in ("true", "false"):
+        sys.exit(f"--bool takes true or false, not {values[0]!r}")
+    encoded = values[0] if as_bool else (
+        "[" + ", ".join(encode(v) for v in values) + "]" if as_list else encode(values[0]))
     new = tomllib.loads(f"v = {encoded}")["v"]
     old = current(path, section, key)
     if old is not None and old != replace_if:
@@ -82,10 +85,13 @@ def main(argv: list[str]) -> int:
         if rest[0] == "--replace-if" and len(rest) >= 2:
             replace_if, rest = rest[1], rest[2:]
         as_list = bool(rest) and rest[0] == "--list"
-        values = rest[1:] if as_list else rest
+        as_bool = bool(rest) and rest[0] == "--bool"
+        values = rest[1:] if as_list or as_bool else rest
         if not values and not as_list:
             sys.exit(__doc__)
-        print("set" if set_key(Path(argv[1]), argv[2], argv[3], values, as_list, replace_if) else "kept")
+        if as_bool and replace_if is not None:
+            replace_if = replace_if == "true"
+        print("set" if set_key(Path(argv[1]), argv[2], argv[3], values, as_list, replace_if, as_bool) else "kept")
         return 0
     sys.exit(__doc__)
 

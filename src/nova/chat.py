@@ -27,9 +27,13 @@ REMEMBER_PREFIXES = ("remember that", "note to self", "don't let me forget", "do
 RETRY_NUM_PREDICT = 900
 TITLE_CHARS = 60
 
+_NOW_REF = r"what(?:['’]s|\s+is|\s+you['’]re|\s+you\s+are)\s+(?:currently\s+)?playing\b"
 _REMEMBER = re.compile(
-    r"^\s*(?:(?:hey\s+)?nova\b[\s,:]*)?"
-    r"(?:remember that|note to self|don['’]?t let me forget)\b[\s,:]*(.*)$",
+    r"^\s*(?:(?:(?:(?:hey|ok|okay)\s+)?nova|hey\s+noah)\b[\s,:]*)?"
+    r"(?:remember(?:\s*:|\s+that\b|\s+(?=(?:the\b(?!\s+(?:time|day|moment|night|week|year)\b)|this\b|my\b|our\b"
+    rf"|{_NOW_REF})))|note to self\b|note that\b|keep in mind(?:\s+that)?\b"
+    r"|save\s+(?=(?:this|that)(?:\s+(?:song|track|playlist|video|music))?\s*[.!]?\s*$)"
+    r"|don['’]?t let me forget\b)[\s,:]*(.*)$",
     re.IGNORECASE | re.DOTALL,
 )
 
@@ -118,7 +122,7 @@ class Deps:
     index: Index
     shelf: object  # brain.Shelf, or anything with .get() returning a Brain
     outbound: Outbound
-    remember: Callable[[str], Awaitable[dict]]  # -> {"id", "node"}; raises MemoryFailed
+    remember: Callable[..., Awaitable[dict]]  # (text[, extra tags]) -> {"id", "node"}; raises MemoryFailed
     jev: object | None = None  # jev.Jev: sorts sentences into commands; None = fixed phrases only
     pending: dict = field(default_factory=dict)  # conversation id -> commands.Pending (waits for a yes)
     player: object | None = None  # player.Player; None = switched off ([player] enabled = false)
@@ -139,7 +143,7 @@ def route(text: str) -> tuple[str, str]:
     if rest is not None:
         return "chat", rest
     match = _REMEMBER.match(text)
-    if match:
+    if match and not text.rstrip().endswith("?"):
         return "remember", match.group(1).strip()
     if meal_intent(text):
         return "meal", text
@@ -252,6 +256,15 @@ def _history(db: sqlite3.Connection, conversation_id: str, limit: int) -> list[t
     return [(row["question"], row["answer"]) for row in reversed(rows)]
 
 
+def previous_answer(db: sqlite3.Connection, conversation_id: str | None) -> tuple[str, str] | None:
+    """(question, answer) of the turn right before this one, only when it was an ok chat answer."""
+    row = db.execute("SELECT route, status, question, answer FROM turns WHERE conversation_id = ? "
+                     "ORDER BY id DESC LIMIT 1", (conversation_id,)).fetchone() if conversation_id else None
+    if row and row["status"] == "ok" and row["route"] in ("chat", "smalltalk"):
+        return row["question"], row["answer"]
+    return None
+
+
 def _record(db: sqlite3.Connection, conversation_id: str, route_name: str, question: str,
             answer: str, sources: list[str], timings: dict, model: str | None, status: str) -> None:
     now = _now()
@@ -335,7 +348,7 @@ async def run_turn(deps: Deps, conversation_id: str | None, text: str,
             async for event in _command_turn(deps, conversation_id, text, command):
                 yield event
             return
-    if command and command.kind == "meal":
+    if command and command.kind == "meal" and deps.cfg.kitchen_enabled:  # Kitchen off: the sentence is chat
         # the local model has no recipe tools and would invent meals: propose a run with the Lidl tools
         yield "route", {"route": "confirm-run"}
         yield "confirm", {"prompt": text, "skill": MEAL_SKILL, "note": MEAL_NOTE, "bypass": MEAL_BYPASS}
@@ -370,17 +383,11 @@ async def run_turn(deps: Deps, conversation_id: str | None, text: str,
             yield "route", {"route": "remember"}
             status = "ok"
             receipt = None
-            if not payload:
-                answer = "What should I remember?"
-            else:
-                try:
-                    commands.acting()
-                    receipt = await deps.remember(payload)
-                    answer = "Saved."
-                    sources = [receipt["node"]["id"]]
-                except MemoryFailed as exc:
-                    answer = f"Not saved: {exc}"
-                    status = "error"
+            commands.acting()
+            outcome = await commands.remember_text(deps, conversation_id, payload, voice)
+            answer, status, receipt = outcome.answer, outcome.status, outcome.receipt
+            if receipt:
+                sources = [receipt["node"]["id"]]
             timings["first_token_ms"] = _ms(started)
             yield "token", {"text": answer}
             if receipt:

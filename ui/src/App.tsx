@@ -30,6 +30,7 @@ import { skillsApi } from './lib/skills'
 import { sentences, voiceApi } from './lib/voice'
 import { handsFreeApi, type HandsFreeStatus } from './lib/handsfree'
 import { parseKitchenHash } from './lib/kitchen'
+import { ALL_MODULES, visibleRoom } from './lib/modules'
 import { playerApi, type PlayerAction, type PlayerState } from './lib/player'
 import { applyTheme, loadPrefs, savePrefs, themeById, type Prefs } from './lib/themes'
 
@@ -47,7 +48,7 @@ function examplesFrom(nodes: GraphNode[]): string[] {
 }
 
 export function App() {
-  const [room, setRoom] = useState<Room>('overview')
+  const [wantedRoom, setRoom] = useState<Room>('overview')
   const [graph, setGraph] = useState<Graph | null>(null)
   const [nodes, setNodes] = useState<GraphNode[]>([])
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -74,6 +75,12 @@ export function App() {
   const [runDraft, setRunDraft] = useState<string | null>(null)
   // Kitchen's open recipe; `#kitchen/recipe/<id>` links to it
   const [kitchenRecipe, setKitchenRecipe] = useState<number | null>(null)
+
+  // a room of a module that is off opens the Overview
+  const modules = brain?.modules ?? ALL_MODULES
+  const modulesRef = useRef(modules)
+  modulesRef.current = modules
+  const room = visibleRoom(wantedRoom, modules)
 
   const graphRef = useRef<BrainGraphHandle>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -123,7 +130,7 @@ export function App() {
   useEffect(() => {
     const fromHash = () => {
       const link = parseKitchenHash(window.location.hash)
-      if (!link) return
+      if (!link || !modulesRef.current.kitchen) return
       setRoom('kitchen')
       setKitchenRecipe(link.recipeId)
     }
@@ -413,6 +420,7 @@ export function App() {
         recent={recent}
         openConversation={shownConversation}
         online={online}
+        modules={modules}
         brainLine={brain ? `${brain.model}, ${PLACE[brain.where] ?? brain.where}` : 'No brain is answering'}
         onRoom={setRoom}
         onNewConversation={newConversation}

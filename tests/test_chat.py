@@ -329,7 +329,7 @@ async def test_remember_success(corpus_cfg):
         "node": {"id": "fact:abc12345-0000", "links": []}}
     assert seen == ["the finish window is 900 ms"] and brain.calls == []
     row = deps.db.execute("SELECT * FROM turns").fetchone()
-    assert row["status"] == "ok" and row["answer"] == "Saved."
+    assert row["status"] == "ok" and row["answer"] == "Saved: the finish window is 900 ms"
     assert json.loads(row["sources"]) == ["fact:abc12345-0000"]
 
 
@@ -347,7 +347,7 @@ async def test_remember_failure_says_not_saved(corpus_cfg):
 async def test_remember_empty_payload_asks(corpus_cfg):
     deps = make_deps(corpus_cfg, FakeBrain())
     evts = await events(deps, "remember that")
-    assert payload(evts, "token")["text"] == "What should I remember?"
+    assert payload(evts, "token")["text"].startswith("Remember what? There is no earlier answer")
     assert "receipt" not in names(evts)
 
 

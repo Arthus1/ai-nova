@@ -254,16 +254,27 @@ class NovaDown(Exception):
     pass
 
 
-def _token_file() -> Path:
-    """NOVA's token file: <[server] data_dir, else ~/.local/share/nova>/secret."""
+def _config() -> dict:
+    """nova.toml ($NOVA_CONFIG, else ~/.config/nova/nova.toml); empty when it is missing or unreadable."""
     config = Path(os.environ.get("NOVA_CONFIG") or Path.home() / ".config" / "nova" / "nova.toml")
     try:
         with config.open("rb") as handle:
-            raw = tomllib.load(handle)
+            return tomllib.load(handle)
     except (OSError, tomllib.TOMLDecodeError):
-        raw = {}
-    data_dir = raw.get("server", {}).get("data_dir") or Path.home() / ".local" / "share" / "nova"
+        return {}
+
+
+def _token_file() -> Path:
+    """NOVA's token file: <[server] data_dir, else ~/.local/share/nova>/secret."""
+    data_dir = _config().get("server", {}).get("data_dir") or Path.home() / ".local" / "share" / "nova"
     return Path(data_dir).expanduser() / "secret"
+
+
+def _tools() -> list[dict]:
+    """TOOLS without the home_* / kitchen_* tools of a module that is off ([home] / [kitchen] enabled = false)."""
+    raw = _config()
+    off = tuple(f"{m}_" for m in ("home", "kitchen") if raw.get(m, {}).get("enabled", True) is False)
+    return [t for t in TOOLS if not t["name"].startswith(off)]
 
 
 def _token() -> str:
@@ -549,6 +560,8 @@ def _memory(name: str, args: dict) -> dict:
 
 
 def call_tool(name: str, args: dict) -> dict:
+    if name not in {t["name"] for t in _tools()}:
+        raise KeyError(name)
     if name.startswith("memory_"):
         return _memory(name, args)
     if name in ("media_play", "media_control"):
@@ -616,7 +629,7 @@ def main() -> None:
         if method == "initialize":
             _send({"jsonrpc": "2.0", "id": msg_id, "result": SERVER_INFO})
         elif method == "tools/list":
-            _send({"jsonrpc": "2.0", "id": msg_id, "result": {"tools": TOOLS}})
+            _send({"jsonrpc": "2.0", "id": msg_id, "result": {"tools": _tools()}})
         elif method == "ping":
             _send({"jsonrpc": "2.0", "id": msg_id, "result": {}})
         elif method == "tools/call":

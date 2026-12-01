@@ -152,10 +152,10 @@ def test_kitchen_checks_pass():
     assert [c.status for c in checks] == ["pass", "pass", "pass"]
 
 
-def test_kitchen_checks_off_is_warn():
+def test_kitchen_checks_off_is_off():
     checks = kitchen_checks(False, None, None, "never")
-    assert [c.status for c in checks] == ["warn", "off"]  # the Lidl session is off when Kitchen is not used
-    assert "off" in checks[0].detail
+    assert [c.status for c in checks] == ["off", "off"]
+    assert "module not installed (uv run nova module add kitchen)" in checks[0].detail
 
 
 def test_kitchen_session_never_is_warn_not_fail():

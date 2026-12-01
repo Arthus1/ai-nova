@@ -1,4 +1,4 @@
-"""`nova serve | runner | index | agents | kitchen | password | tls | preflight | drill | voice-diag`: the command line."""
+"""`nova serve | runner | index | agents | module | kitchen | password | tls | preflight | drill | voice-diag`: the command line."""
 
 from __future__ import annotations
 
@@ -158,6 +158,10 @@ def main(argv: list[str] | None = None) -> int:
     agt.add_argument("targets", nargs="*", help="claude-code, opencode, jevq, local-agent (default: all)")
     agt.add_argument("--dry-run", action="store_true", help="only show what would change")
     agt.add_argument("--yes", action="store_true", help="do not ask for confirmation")
+    mod = sub.add_parser("module", help="the optional Home and Kitchen modules: list, add, remove")
+    mod.add_argument("action", nargs="?", choices=["list", "add", "remove"], default="list")
+    mod.add_argument("name", nargs="?", choices=["home", "kitchen"])
+    mod.add_argument("--yes", action="store_true", help="do not ask for confirmation")
     kit = sub.add_parser("kitchen", help="the Lidl session for Monsieur Cuisine: login, status, discover, capture")
     kit.add_argument("action", choices=["login", "status", "discover", "capture"])
     sub.add_parser("password", help="set the password for signing in to NOVA from the LAN")
@@ -274,6 +278,11 @@ def main(argv: list[str] | None = None) -> int:
         folder = agentsetup.apply(paths, targets, remove)
         print(f"Done. The old files are in {folder}.")
         return 0
+
+    if args.command == "module":
+        from . import modules
+
+        return modules.run(cfg, args.action, args.name, args.yes)
 
     if args.command == "kitchen":
         import asyncio

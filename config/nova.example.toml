@@ -78,9 +78,13 @@
 # names = []            # extra names for the certificate; the host name, <host>.local and LAN addresses are added
 # session_days = 30
 
+[home]
+# Home Assistant: the Home room, the home_* agent tools and device commands. Add or remove it later with: uv run nova module add|remove home
+# enabled = true
+
 [kitchen]
 # NOVA Kitchen: Monsieur Cuisine recipes (public search needs no login; favorites and your recipes use your Lidl login).
-# enabled = true
+# enabled = true   # add or remove it later with: uv run nova module add|remove kitchen
 # language = "pl-PL"
 # device = "MC3.0"
 

@@ -320,8 +320,9 @@ class Connections:
             ("runner", "Services", "NOVA runner", QUICK_S, self.runner, LIMIT_S),
             *([("headroom", "Services", "Headroom proxy", QUICK_S, self.headroom, LIMIT_S)]
               if self.cfg.connections_headroom_url else []),
-            ("home-assistant", "Integrations", "Home Assistant", QUICK_S, self.home_assistant, LIMIT_S),
-            ("tuya", "Integrations", "Tuya cloud", TUYA_S, self.tuya, LIMIT_S),
+            *([("home-assistant", "Integrations", "Home Assistant", QUICK_S, self.home_assistant, LIMIT_S),
+               ("tuya", "Integrations", "Tuya cloud", TUYA_S, self.tuya, LIMIT_S)]
+              if self.cfg.home_enabled else []),
             ("vault", "Integrations", "Obsidian vault", QUICK_S, self.vault, LIMIT_S),
             ("jev", "Integrations", "Jev", QUICK_S, self.jev, LIMIT_S),
         ]

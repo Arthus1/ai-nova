@@ -159,7 +159,7 @@ def test_busy_is_429(cfg, fake):
 def test_switched_off(cfg, fake):
     with make(replace(cfg, kitchen_enabled=False), fake) as c:
         r = c.get("/api/kitchen/v1/filters")
-        assert r.status_code == 404 and r.json() == {"error": "Kitchen is switched off."}
+        assert r.status_code == 404  # the router is not mounted
 
 
 @pytest.mark.parametrize("ctype", ["image/jpeg", "image/png", "image/webp", "image/gif"])

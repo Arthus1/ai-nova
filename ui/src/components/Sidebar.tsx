@@ -1,4 +1,5 @@
 import type { ConversationSummary } from '../lib/api'
+import { roomOn, type Modules } from '../lib/modules'
 import { clampMenuWidth, MENU_WIDTH, type Menu } from '../lib/themes'
 
 export type Room = 'overview' | 'brain' | 'conversation' | 'runs' | 'backlog' | 'skills' | 'home' | 'kitchen' | 'settings'
@@ -15,6 +16,7 @@ type Props = {
   recent: ConversationSummary[]
   openConversation: string | null
   online: boolean
+  modules: Modules
   brainLine: string
   onRoom(room: Room): void
   onNewConversation(): void
@@ -135,7 +137,7 @@ export function Sidebar(props: Props) {
 
       <h2 className="side-heading">Workspace</h2>
       <ul className="side-rooms">
-        {ROOMS.map(({ id, label, icon }) => (
+        {ROOMS.filter(({ id }) => roomOn(id, props.modules)).map(({ id, label, icon }) => (
           <li key={id}>
             <button
               type="button"

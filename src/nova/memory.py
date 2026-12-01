@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import re
+from dataclasses import dataclass, field
+from datetime import date
+
 from . import memstore
 from .config import Config
 from .index import Index
@@ -14,17 +18,84 @@ class MemoryFailed(Exception):
     """A fact could not be stored or deleted. The message is the plain reason."""
 
 
-async def remember(cfg: Config, outbound: Outbound, index: Index, text: str) -> dict:
-    """Store `text` as a memory fact. Returns {"id", "node"}; raises MemoryFailed."""
+@dataclass
+class Composed:
+    """What a remember request turns into: the fact to store (with extra tags), or `ask`, a question to answer instead."""
+    fact: str | None = None
+    tags: list[str] = field(default_factory=list)
+    ask: str | None = None
+
+
+_NOW_PLAYING = re.compile(
+    r"(?:what(?:['’]s|\s+is|\s+you['’]re|\s+you\s+are)\s+(?:currently\s+)?playing"
+    r"|(?:the\s+)?(?:this|current|currently\s+playing)\s+(?:song|track|playlist|video|music)"
+    r"|the\s+(?:song|track|playlist|video|music)\s+(?:(?:that\s+)?you(?:['’]re|\s+are)|that['’]?s|which\s+is)"
+    r"\s+(?:currently\s+)?playing)(?:\s+(?:right\s+)?now)?\b", re.IGNORECASE)
+# after the reference only the owner's own purpose counts ("this song for the party"); "this song is by X" is a fact
+_PURPOSE = re.compile(r"^(?:for|as|because|since|to|so)\b|^[,:;-]", re.IGNORECASE)
+_LAST_ANSWER = {"", "that", "this", "it", "what you just said", "what you said", "your answer", "the answer"}
+# words that name a thing without saying anything about it
+_DETERMINERS = {"a", "an", "the", "this", "that", "these", "those", "my", "our", "your"}
+_NOUNS = {"thing", "things", "stuff", "code", "playlist", "song", "track", "video", "music", "one"}
+MAX_FACT = 500
+NO_PLAYER = "Nothing is playing right now, so I don't know which one you mean. Nothing was saved."
+NO_ANSWER = "Remember what? There is no earlier answer in this conversation. Nothing was saved."
+
+
+def _plain(text: str) -> str:
+    return " ".join(text.lower().replace("’", "'").split())
+
+
+def compose(text: str, *, playing: str | None, last: tuple[str, str] | None, today: date) -> Composed:
+    """The fact a remember request means, in code: "what's playing" becomes the player's title, a bare "that"
+    the last answer. Too little to remember (under 3 words, or only a noun) is a question, never a save."""
+    said = text.strip()
+    found = _NOW_PLAYING.match(said)
+    rest = said[found.end():].strip() if found else ""
+    if found and (not rest or _PURPOSE.match(rest)):
+        if not playing:
+            return Composed(ask=NO_PLAYER)
+        rest = rest.strip(" \t,.:;!-")
+        title = f'"{playing.replace(chr(34), chr(39))}" (playing on {today.isoformat()})'
+        return Composed(f"{title}: {rest}." if rest else f"Liked {title}.", ["music"])
+    if _plain(said).strip(" .,!:;") in _LAST_ANSWER:
+        if not last:
+            return Composed(ask=NO_ANSWER)
+        question, answer = last
+        fact = answer.strip() if len(answer.split()) >= 8 else f"Q: {question.strip()} A: {answer.strip()}"
+        return Composed(fact if len(fact) <= MAX_FACT else fact[:MAX_FACT - 1] + "…")
+    words = [w.strip(".,!?:;'\"").lower() for w in said.split()]
+    if len(words) < 2 or (len(words) <= 3 and words[0] in _DETERMINERS and all(w in _NOUNS for w in words[1:])) \
+            or (len(words) == 2 and words[0] in _DETERMINERS):
+        return Composed(ask=f'What about "{said}" should I remember? Say the whole fact, for example '
+                            '"remember that the backup runs at 2 am". Nothing was saved.')
+    return Composed(said)
+
+
+def known(cfg: Config, fact: str) -> bool:
+    """Whether memory holds exactly this fact already (case and spacing aside)."""
+    if not cfg.memory_db.exists():
+        return False
+    db = memstore.open_memory(cfg.memory_db, readonly=True)
+    try:
+        want = _plain(fact)
+        return any(_plain(row["content"]) == want for row in db.execute("SELECT content FROM memory_conclusions"))
+    finally:
+        db.close()
+
+
+async def remember(cfg: Config, outbound: Outbound, index: Index, text: str, extra_tags: list[str] | None = None) -> dict:
+    """Store `text` as a memory fact (tags: TAGS plus `extra_tags`). Returns {"id", "node"}; raises MemoryFailed."""
+    tags = TAGS + (extra_tags or [])
     try:
         db = memstore.open_memory(cfg.memory_db)
         try:
-            fact_id = memstore.store(db, text, TAGS, None, budget_chars=cfg.memory_budget_chars)
+            fact_id = memstore.store(db, text, tags, None, budget_chars=cfg.memory_budget_chars)
         finally:
             db.close()
     except memstore.BudgetExceeded as exc:
         raise MemoryFailed(str(exc)) from None
-    return {"id": fact_id, "node": index.add_fact(fact_id, text, TAGS)}
+    return {"id": fact_id, "node": index.add_fact(fact_id, text, tags)}
 
 
 async def forget(cfg: Config, outbound: Outbound, index: Index, fact_id: str) -> None:

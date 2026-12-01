@@ -1,0 +1,171 @@
+"""A smart "remember": the fact is composed in code (now playing, the last answer), too little is a question."""
+from dataclasses import replace
+from datetime import date, datetime
+
+import pytest
+
+from nova import chat, memstore
+from nova.memory import compose
+from test_chat import FakeBrain, events, make_deps, names, payload
+from test_commands import FakeJev, local_says
+
+TITLE = "Lofi Girl - beats to relax"
+TODAY = date(2026, 12, 1)
+
+
+class FakePlayer:
+    def __init__(self, title):
+        self.title = title
+
+    async def status(self):
+        return {"state": "playing" if self.title else "idle"}
+
+
+def setup(corpus_cfg, title=None, brain=None):
+    kept = []
+
+    async def remember(text, tags=()):
+        kept.append((text, list(tags)))
+        return {"id": f"id{len(kept)}", "node": {"id": f"fact:id{len(kept)}"}}
+
+    deps = make_deps(corpus_cfg, brain or FakeBrain(), remember)
+    deps = replace(deps, player=FakePlayer(title), now=lambda: datetime(2026, 12, 1, 9, 0).astimezone())
+    return deps, kept
+
+
+def said(evts):
+    return "".join(data["text"] for name, data in evts if name == "token")
+
+
+@pytest.mark.parametrize("sentence", [
+    "Remember the playlist you're playing right now",
+    "Hey Noah, remember this song",
+    "hey nova remember what's playing",
+    "ok nova, remember the current song",
+])
+async def test_now_playing_is_resolved(corpus_cfg, sentence):
+    deps, kept = setup(corpus_cfg, TITLE)
+    evts = await events(deps, sentence)
+    fact = f'Liked "{TITLE}" (playing on 2026-12-01).'
+    assert kept == [(fact, ["music"])] and said(evts) == f"Saved: {fact}"
+
+
+async def test_now_playing_with_nothing_playing_asks(corpus_cfg):
+    deps, kept = setup(corpus_cfg, None)
+    evts = await events(deps, "Remember the playlist you're playing right now")
+    assert kept == [] and said(evts).startswith("Nothing is playing right now") and "receipt" not in names(evts)
+
+
+def test_words_after_the_song_are_kept():
+    made = compose("this song for the party", playing=TITLE, last=None, today=TODAY)
+    assert made.fact == f'"{TITLE}" (playing on 2026-12-01): for the party.' and made.tags == ["music"]
+
+
+async def test_that_stores_the_last_answer(corpus_cfg):
+    deps, kept = setup(corpus_cfg, None)
+    evts = await events(deps, "what is the sky")
+    await events(deps, "remember that", payload(evts, "conversation")["id"])
+    assert kept == [("Q: what is the sky A: An answer.", [])]
+
+
+async def test_that_without_an_earlier_answer_asks(corpus_cfg):
+    deps, kept = setup(corpus_cfg)
+    assert said(await events(deps, "remember that")).startswith("Remember what? There is no earlier answer")
+    assert kept == []
+
+
+@pytest.mark.parametrize("sentence", ["remember the code", "remember the playlist", "remember this thing"])
+async def test_too_little_is_a_question(corpus_cfg, sentence):
+    deps, kept = setup(corpus_cfg)
+    assert said(await events(deps, sentence)).startswith('What about "')
+    assert kept == []
+
+
+@pytest.mark.parametrize("sentence,fact", [
+    ("remember that the backup runs at 2 am", "the backup runs at 2 am"),
+    ("note to self buy milk tomorrow", "buy milk tomorrow"),
+    ("keep in mind I park on level 3", "I park on level 3"),
+    ("note that the door sticks", "the door sticks"),
+])
+async def test_plain_facts_are_stored_as_said(corpus_cfg, sentence, fact):
+    deps, kept = setup(corpus_cfg)
+    assert said(await events(deps, sentence)) == f"Saved: {fact}" and kept == [(fact, [])]
+
+
+@pytest.mark.parametrize("sentence", ["do you remember the playlist?", "remember when we fixed the voice?",
+                                      "remember the playlist you played?"])
+async def test_questions_are_not_captured(corpus_cfg, sentence):
+    deps, kept = setup(corpus_cfg)
+    evts = await events(deps, sentence)
+    assert kept == [] and payload(evts, "route")["route"] in ("chat", "smalltalk")
+
+
+async def test_a_duplicate_is_not_stored_again(corpus_cfg):
+    db = memstore.open_memory(corpus_cfg.memory_db)
+    memstore.store(db, "The backup runs at  2 AM", ["nova"], None, budget_chars=10_000)
+    db.close()
+    deps, kept = setup(corpus_cfg)
+    assert said(await events(deps, "remember that the backup runs at 2 am")) == "Already saved: the backup runs at 2 am"
+    assert kept == []
+
+
+async def test_a_sorted_remember_goes_through_compose(corpus_cfg):
+    deps, kept = setup(corpus_cfg, brain=local_says(kind="remember", text="playlist", when="", change=""))
+    evts = await events(replace(deps, jev=FakeJev(None)), "make a note playlist")
+    assert kept == [] and (said(evts).startswith('What about "playlist"'))
+
+
+# -- review round 1
+
+@pytest.mark.parametrize("sentence,fact", [
+    ("remember: the backup runs at 2", "the backup runs at 2"),
+    ("note to self buy milk", "buy milk"),
+    ("note to self call mom", "call mom"),
+    ("remember that this song is by Daft Punk", "this song is by Daft Punk"),
+])
+async def test_review_plain_captures(corpus_cfg, sentence, fact):
+    deps, kept = setup(corpus_cfg, TITLE)
+    assert said(await events(deps, sentence)) == f"Saved: {fact}" and kept == [(fact, [])]
+
+
+@pytest.mark.parametrize("sentence", ["save that for later", "save this page for later",
+                                      "remember what we decided about the voice", "remember the time we fixed it"])
+async def test_review_not_captures(corpus_cfg, sentence):
+    deps, kept = setup(corpus_cfg)
+    evts = await events(deps, sentence)
+    assert kept == [] and payload(evts, "route")["route"] in ("chat", "smalltalk")
+
+
+async def test_review_save_this_song_is_a_reference(corpus_cfg):
+    deps, kept = setup(corpus_cfg, TITLE)
+    await events(deps, "save this song")
+    assert kept == [(f'Liked "{TITLE}" (playing on 2026-12-01).', ["music"])]
+
+
+async def test_review_that_needs_the_immediately_previous_answer(corpus_cfg):
+    deps, kept = setup(corpus_cfg, None)
+    first = await events(deps, "what is the sky")
+    cid = payload(first, "conversation")["id"]
+    await events(deps, "remember that the backup runs at 2 am", cid)
+    assert said(await events(deps, "remember that", cid)).startswith("Remember what? There is no earlier answer")
+    assert len(kept) == 1
+
+
+async def test_review_title_quotes_and_voice_cap(corpus_cfg):
+    deps, kept = setup(corpus_cfg, 'He said "hi"')
+    await events(deps, "remember this song")
+    assert kept[0][0] == "Liked \"He said 'hi'\" (playing on 2026-12-01)."
+    deps, kept = setup(corpus_cfg)
+    long = "the backup runs at 2 am " * 10
+    spoken = said([e async for e in chat.run_turn(deps, None, f"remember that {long}", voice=True)])
+    assert spoken.startswith("Saved: the backup") and spoken.endswith("…") and len(spoken) < 120
+    assert kept[0][0] == long.strip()
+    assert said(await events(deps, f"remember that {long}")) == f"Saved: {long.strip()}"
+
+
+async def test_review_local_read_back_is_capped_by_voice(corpus_cfg):
+    long = "the plumber comes on Friday " * 8
+    sentence = f"make a note {long.strip()}"
+    deps, kept = setup(corpus_cfg, brain=local_says(kind="remember", text=long.strip(), when="", change=""))
+    evts = [e async for e in chat.run_turn(replace(deps, jev=FakeJev(None)), None, sentence, voice=True)]
+    assert said(evts).startswith("Remember: the plumber") and "…" in said(evts) and len(said(evts)) < 200 and kept == []

@@ -86,7 +86,8 @@ class Config:
     remote_port: int = 4743
     remote_names: tuple[str, ...] = ()
     remote_session_days: int = 30
-    # NOVA Kitchen: Monsieur Cuisine recipes (kitchen.py)
+    # optional modules: Home Assistant (home.py) and NOVA Kitchen, Monsieur Cuisine recipes (kitchen.py)
+    home_enabled: bool = True
     kitchen_enabled: bool = True
     kitchen_language: str = "pl-PL"
     kitchen_device: str = "MC3.0"
@@ -298,6 +299,9 @@ def load_config(path: Path | None = None) -> Config:
         values["remote_names"] = tuple(str(n) for n in remote["names"])
     if "session_days" in remote:
         values["remote_session_days"] = int(remote["session_days"])
+    home_cfg = raw.get("home", {})
+    if "enabled" in home_cfg:
+        values["home_enabled"] = bool(home_cfg["enabled"])
     kitchen = raw.get("kitchen", {})
     if "enabled" in kitchen:
         values["kitchen_enabled"] = bool(kitchen["enabled"])

@@ -3,8 +3,9 @@
 **A private AI assistant that lives on your own computer.** NOVA turns your notes into a 3D brain you can fly
 through, answers questions from them in a few seconds on a local model, and tells you exactly which note every
 answer came from. It remembers what you tell it, runs coding agents for you (Claude Code, opencode, Cursor,
-Codex), keeps their skills and scheduled chores in one place, and can switch on the lights through Home
-Assistant. Nothing leaves your machine unless you choose a cloud model.
+Codex), and keeps their skills and scheduled chores in one place. Talk to it hands-free ("hey NOVA, turn off the
+living room lamp"), and add only the modules you want: a Home Assistant smart home, Monsieur Cuisine recipes.
+Nothing leaves your machine unless you choose a cloud model.
 
 ![Ask NOVA a question: the answer, its sources and how long it took](docs/images/brain-answer.png)
 
@@ -17,7 +18,15 @@ to them. It says so when your notes don't cover something, instead of guessing.
 ![Your notes as a 3D graph: repos, tools, decisions and errors, linked the way your notes link them](docs/images/brain-graph.png)
 
 **A memory that every agent shares.** Say "remember that the backup runs at night" and it is stored, searchable,
-and available to every agent NOVA runs.
+and available to every agent NOVA runs. It understands what you mean: "remember this song" keeps the title that is
+playing, "remember that" keeps its last answer, and it reads back exactly what it saved. Too little to keep ("remember
+playlist") gets a question, not a junk fact.
+
+**Hands-free voice.** Switch Voice on and say "hey NOVA" from across the room: ask about your notes, "turn on the
+kitchen lights", "play some lofi music", "remember this song", "what's on my backlog". Speech is recognised by Whisper
+and answered by a Piper voice, both running on your own computer; anything said without "hey NOVA" is thrown away at
+once, the audio never leaves memory, and nothing is recorded while Voice is off. Locks and alarms are not switched by
+voice unless you allow it. Voice is built in (English); turn it on in Settings.
 
 **Coding agents, run and watched for you.** Start a run on Claude Code, opencode (free models included), Cursor
 or Codex, on one repo or a project of several. Watch each step, its tokens and cost, stop it, reply to it, or
@@ -34,12 +43,36 @@ answer, what your runs cost, and how the machine is doing.
 
 ![The Overview: connections, runs and the machine](docs/images/overview.png)
 
-**And more:** every conversation kept with its sources and timings, a smart-home room for Home Assistant (with
-safety rules for locks and alarms), hands-free voice ("hey NOVA"), a music and video player, a Backlog in your
-notes, Monsieur Cuisine meal plans, and twelve colour themes.
+**And more:** every conversation kept with its sources and timings, a music and video player, a Backlog in your
+notes, and twelve colour themes.
 
 ![Conversations, each answer with its sources](docs/images/conversations.png)
 ![Themes](docs/images/themes.png)
+
+## Modules: add what you use
+
+The core (notes, chat, memory, agents, voice, player) is always there. Two modules are optional: the installer asks
+about each one, and you can add or remove them at any time. A module that is off leaves no menu item, no agent
+tools and no commands behind.
+
+**Home Assistant.** Connect NOVA to your [Home Assistant](https://www.home-assistant.io) with an address and a
+token, and your lights, plugs, radiators, blinds and scenes appear as one-click tiles, with power use where a plug
+measures it. Say or type "turn off the TV lights" or "set the bathroom radiator to 21": NOVA names the device it found and
+switches it after your yes. Your agents get the same devices through NOVA's tools. Safety rules come first: locks,
+alarms and garage doors are flagged as security-sensitive and refused by voice unless you allow it, some services
+are blocked outright, one device changes per request, and every action is in the activity log. Cameras show a still picture or a live view, with privacy mode and pan/tilt.
+
+![The Home room: your Home Assistant devices as tiles, and every action NOVA took](docs/images/home.png)
+
+**Kitchen.** Monsieur Cuisine (Lidl) recipes inside NOVA: search the catalogue, keep favourites, edit your own
+recipes, plan the week and get a shopping list. Ask "what should I cook tonight?" and an agent suggests real recipes
+from the catalogue, never made-up ones. Favourites and your own recipes need your Lidl login.
+
+```bash
+uv run nova module                    # what is on, and what data each module has
+uv run nova module add home           # switch it on (and bring back its saved settings)
+uv run nova module remove kitchen     # switch it off; its settings and login move to a backup folder
+```
 
 The full list of features is in [docs/features.md](docs/features.md).
 
@@ -76,6 +109,7 @@ It explains every choice and suggests a default; press Enter to take it. It asks
 - **Coding agents.** Which of Claude Code, opencode, Cursor and Codex to install. Logging in to them is yours to
   do; the installer prints how. opencode has free models that need no account.
 - **Starting with your computer.** NOVA runs as two small background services, so it is there whenever you open it.
+- **Modules.** Whether to add Home Assistant and Kitchen (both off unless you say yes). You can change your mind later.
 
 The whole installation takes about 5 to 15 minutes, most of it downloading the model.
 
@@ -93,6 +127,8 @@ have not set up (no smart home, say), with one line on how to add it. You're don
 **Later:** run `scripts/install.sh` again any time to add a model, notes or an agent; it skips what is already
 done and never overwrites your settings. Settings live in `~/.config/nova/nova.toml` (every option is explained
 in [config/nova.example.toml](config/nova.example.toml)); NOVA's own data is in `~/.local/share/nova/`.
+Add or remove the Home and Kitchen modules later with `uv run nova module add|remove home|kitchen` (`uv run nova module`
+lists them); removing moves their data into a backup folder and adding restores it.
 
 <details>
 <summary>Installing without the installer</summary>

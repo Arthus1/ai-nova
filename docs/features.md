@@ -51,7 +51,7 @@ and listen for "hey NOVA". Everything runs on your machine unless you pick a clo
   runs before anything is written: filters, a skill's text and findings, Activate / Make inactive /
   Archive / Restore / Delete / Trust, drafts to approve or reject, plugins on/off, "scan all". Agents
   write skills through NOVA's `skill_*` tools, so the scan always runs.
-- **Home**. Home Assistant through NOVA with safety rules (what can be
+- **Home** (an optional module: `[home] enabled`, `uv run nova module add|remove home`). Home Assistant through NOVA with safety rules (what can be
   controlled, locks/alarms/garage doors need `confirm`, blocked services, one device per call) and
   an action log: Tuya switches, cameras (still picture, live view, privacy, pan/tilt), and the
   `/api/home/*` API the agents' `home_*` tools call. NOVA talks to HA at the address you set with a
@@ -61,7 +61,7 @@ and listen for "hey NOVA". Everything runs on your machine unless you pick a clo
   and screen-reader twin of the scene. The live state of everything NOVA depends on:
   Ollama, Claude Code (login, usage limit), opencode, NOVA's runner, headroom, Home Assistant, Tuya's cloud, the vault and index, Jev (from its logs), and the
   MCP servers agents use (started as Claude Code starts them). `GET /api/connections` (`?fresh=1`).
-- **Kitchen.** Monsieur Cuisine recipes inside NOVA: search the public Lidl/Tecpal catalogue, open a
+- **Kitchen** (an optional module: `[kitchen] enabled`, `uv run nova module add|remove kitchen`). Monsieur Cuisine recipes inside NOVA: search the public Lidl/Tecpal catalogue, open a
   recipe, read reviews, keep favorites, edit your own recipes, plan the week and build a shopping
   list. The Runs page suggests meals too.
 - **Preflight and drill.** Live checks with a latency budget, and proof that a turn stayed on

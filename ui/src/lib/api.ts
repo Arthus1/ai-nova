@@ -1,5 +1,7 @@
 // Types and calls for the core's JSON API.
 
+import type { Modules } from './modules'
+
 export type NodeKind = 'note' | 'fact' | 'skill' | 'hub'
 export type GraphNode = { id: string; kind: NodeKind; group: string; title: string; degree: number }
 export type GraphLink = { source: string; target: string }
@@ -29,6 +31,8 @@ export type BrainInfo = {
   present: boolean
   loaded: boolean
   options: BrainOption[]
+  /** which optional modules are on (older cores leave it out: all on) */
+  modules?: Modules
 }
 
 export type Timings = {

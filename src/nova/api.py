@@ -171,8 +171,8 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
     outbound = outbound or Outbound()
     shelf = shelf or Shelf(cfg, outbound)
 
-    async def do_remember(text: str) -> dict:
-        return await remember(cfg, outbound, index, text)
+    async def do_remember(text: str, extra_tags: list[str] | None = None) -> dict:
+        return await remember(cfg, outbound, index, text, extra_tags)
 
     if jev is True:
         from .jev import Jev
@@ -220,8 +220,10 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
         lambda scope: bool(remote_port and scope.get("server") and scope["server"][1] == remote_port)))
     app.include_router(memapi.router(cfg))
     app.include_router(skillapi.router(cfg, db, outbound))
-    app.include_router(homeapi.router(cfg, db, outbound, live=home_live))
-    app.include_router(kitchenapi.router(cfg, db, kitchen_outbound, kitchen=kitchen))
+    if cfg.home_enabled:  # a module that is off has no routes at all
+        app.include_router(homeapi.router(cfg, db, outbound, live=home_live))
+    if cfg.kitchen_enabled:
+        app.include_router(kitchenapi.router(cfg, db, kitchen_outbound, kitchen=kitchen))
     app.include_router(backlogapi.router(cfg))
     app.include_router(voiceapi.router(voice, handsfree))
     app.include_router(playerapi.router(player, cfg.player_enabled))
@@ -316,9 +318,13 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
         playing = await commands.is_playing(deps.player)
         return (await commands.understand(text, skill_names(db), deps.jev, shelf, playing)).as_dict()
 
+    async def describe_brain() -> dict:
+        # the brain answer is what the UI loads first: it also says which optional modules are on
+        return {**await shelf.describe(), "modules": {"home": cfg.home_enabled, "kitchen": cfg.kitchen_enabled}}
+
     @app.get("/api/brain")
     async def brain():
-        return await shelf.describe()
+        return await describe_brain()
 
     @app.post("/api/brain")
     async def switch_brain(request: Request):
@@ -327,7 +333,7 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
             await shelf.switch(str(body.get("id")))
         except KeyError:
             return _error(404, "that brain is not on offer right now")
-        return await shelf.describe()
+        return await describe_brain()
 
     @app.post("/api/brain/load")
     async def load_brain():
@@ -335,7 +341,7 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
             await shelf.get().load()
         except BrainError as exc:
             return _error(502, str(exc))
-        return await shelf.describe()
+        return await describe_brain()
 
     @app.get("/api/conversations")
     async def conversations():

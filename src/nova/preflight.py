@@ -181,8 +181,14 @@ def skill_checks(info: dict) -> list[Check]:
     ]
 
 
+def module_off(name: str) -> str:
+    return f"module not installed (uv run nova module add {name})"
+
+
 def home_checks(info: dict) -> list[Check]:
     """Home Assistant answers, and once it is connected the agents' home tools reach it through NOVA."""
+    if info.get("off"):
+        return [Check("Home Assistant answers", "off", module_off("home"))]
     status = info.get("status") or {}
     off = info.get("unavailable") or []
     note = f"; {len(off)} devices Home Assistant reports unavailable" if off else ""
@@ -201,8 +207,8 @@ def home_checks(info: dict) -> list[Check]:
 def kitchen_checks(enabled: bool, filters_status: int | None, foreign_img_status: int | None,
                    session_state: str) -> list[Check]:
     if not enabled:
-        return [Check("the kitchen answers", "warn", "Kitchen is switched off ([kitchen] enabled = false)"),
-                Check("Lidl session", "off", "Kitchen is not used: set [kitchen] enabled = true, then run nova kitchen login")]
+        return [Check("the kitchen answers", "off", module_off("kitchen")),
+                Check("Lidl session", "off", module_off("kitchen"))]
     checks = [
         Check("the kitchen answers", "pass" if filters_status == 200 else "fail",
               "" if filters_status == 200 else f"/api/kitchen/v1/filters gave {filters_status}"),
@@ -783,14 +789,14 @@ async def run_preflight(cfg: Config, base_url: str) -> tuple[list[Check], dict |
         }))
 
         # home: HA answers, and the agents' tools reach it through NOVA
-        hstatus = (await client.get(f"{base_url}/api/home/status")).json()
+        hstatus = (await client.get(f"{base_url}/api/home/status")).json() if cfg.home_enabled else {}
         unavailable = []
         if hstatus.get("connected"):
             entities = (await client.get(f"{base_url}/api/home/entities", params={"compact": "1"})).json()
             unavailable = [e["entity_id"] for e in entities.get("entities", [])
                            if e.get("state") == "unavailable" and e.get("controllable")]
         checks.extend(home_checks({
-            "status": hstatus, "unavailable": unavailable,
+            "off": not cfg.home_enabled, "status": hstatus, "unavailable": unavailable,
             "probe": (await asyncio.to_thread(mcp_call, "home_get_state", {"entity_id": HOME_PROBE_ENTITY})
                       if hstatus.get("connected") else None),
         }))

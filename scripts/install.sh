@@ -2,6 +2,7 @@
 # Interactive, idempotent installer for a fresh Linux machine (Fedora first). Run it from the repo:
 #   scripts/install.sh [--yes] [--notes existing:PATH|starter:PATH|none] [--ollama yes|no]
 #                      [--services yes|no] [--linger yes|no] [--agents opencode,claude,codex,cursor|none]
+#                      [--home yes|no] [--kitchen yes|no]
 # Every question shows what it is for and a default. A flag answers its question without asking;
 # --yes takes the default for every question left. A re-run skips what is done and only fills
 # nova.toml keys that are unset. git, uv and node are the user's to install, never installed here. Coding
@@ -13,7 +14,7 @@ conf_dir="$HOME/.config/nova"
 conf="$conf_dir/nova.toml"
 helper="$repo/scripts/install_config.py"
 
-yes=0 notes="" ollama_answer="" services="" linger="" agents_answer=""
+yes=0 notes="" ollama_answer="" services="" linger="" agents_answer="" home_answer="" kitchen_answer=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --yes) yes=1 ;;
@@ -21,6 +22,8 @@ while [ $# -gt 0 ]; do
     --ollama) ollama_answer="${2:?--ollama needs yes or no}"; shift ;;
     --services) services="${2:?--services needs yes or no}"; shift ;;
     --linger) linger="${2:?--linger needs yes or no}"; shift ;;
+    --home) home_answer="${2:?--home needs yes or no}"; shift ;;
+    --kitchen) kitchen_answer="${2:?--kitchen needs yes or no}"; shift ;;
     --agents) agents_answer="${2:?--agents needs a list (opencode,claude,codex,cursor) or none}"; shift ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
@@ -88,7 +91,28 @@ npm --prefix ui run build
 # 4. config ------------------------------------------------------------------------------------------
 step "Config"
 mkdir -p "$conf_dir"
-if [ -f "$conf" ]; then conf_before="$(cksum < "$conf")"; say "$conf exists; only unset keys will be filled."; else cp config/nova.example.toml "$conf"; conf_before="$(cksum < "$conf")"; say "Created $conf"; fi
+conf_existed=""
+if [ -f "$conf" ]; then conf_existed=1; conf_before="$(cksum < "$conf")"; say "$conf exists; only unset keys will be filled."; else cp config/nova.example.toml "$conf"; conf_before="$(cksum < "$conf")"; say "Created $conf"; fi
+
+# 4b. optional modules -------------------------------------------------------------------------------
+# Off unless answered yes. An nova.toml that already existed keeps today's behaviour (both on when the key is
+# absent), so a re-run asks nothing there unless a flag answers; a value the user already set is never flipped.
+step "Optional modules"
+# An existing nova.toml: a module is asked about and written only when its own flag answers it.
+for module in home kitchen; do
+  var="${module}_answer"
+  if [ -n "$conf_existed" ] && [ -z "${!var}" ]; then continue; fi
+  if [ "$module" = home ]; then
+    ask "$var" "Home Assistant: control lights and devices through your Home Assistant. Needs a running Home Assistant and a token." \
+      "Add the Home module?" no
+  else
+    ask "$var" "Kitchen: Monsieur Cuisine recipes and meal plans from Lidl. Needs a Lidl account for favourites." \
+      "Add the Kitchen module?" no
+  fi
+  if yesno "${!var}"; then flag=true; else flag=false; fi
+  set_conf "$module" enabled --bool "$flag"
+done
+[ -z "$conf_existed" ] || say "Existing $conf: a module without its own flag stays as it is (uv run nova module list)."
 
 # 5. notes -------------------------------------------------------------------------------------------
 step "Notes (the AI brain)"

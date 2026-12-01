@@ -22,8 +22,9 @@ from pathlib import Path
 from . import backlog, home, readout, runs, schedules, terminals, timewords
 from .backends import pick_backend
 from .brain import BrainError
-from .chat import MEAL_SKILL, _plain_lower, route, run_request, without_chat_prefix
+from .chat import MEAL_SKILL, _plain_lower, previous_answer, route, run_request, without_chat_prefix
 from .jev import D, redact
+from . import memory
 from .memory import MemoryFailed
 
 KINDS = ("todo", "remember", "run", "schedule", "home", "play", "read", "agent", "meal", "question")
@@ -664,6 +665,7 @@ def add_schedule(deps, command: Command) -> Outcome:
 
 
 # -- home -----------------------------------------------------------------------------
+HOME_MODULE_OFF = "The Home module is not installed. Add it with: uv run nova module add home"
 
 _SWITCHED = ("light", "switch", "fan", "input_boolean", "humidifier", "climate", "media_player", "siren",
              "water_heater")
@@ -774,6 +776,8 @@ def _shows(f: dict, state: str) -> bool:
 
 
 async def change_home(deps, command: Command) -> Outcome:
+    if not deps.cfg.home_enabled:  # the read-back already said so; nothing waiting may act either
+        return Outcome("home", HOME_MODULE_OFF)
     f = command.fields
     hc = home.read_config(deps.cfg)
     if hc is None:
@@ -1105,15 +1109,35 @@ def keep_pending(pending: dict, conversation_id: str, item: Pending) -> None:
     pending[conversation_id] = item
 
 
-async def save_fact(deps, command: Command) -> Outcome:
+VOICE_FACT_CHARS = 100
+
+
+def _spoken(fact: str, voice: bool) -> str:
+    """The fact as it is said aloud: capped (the stored fact stays whole)."""
+    return fact if not voice or len(fact) <= VOICE_FACT_CHARS else fact[:VOICE_FACT_CHARS].rstrip() + "…"
+
+
+async def remember_text(deps, conversation_id: str | None, text: str, voice: bool = False) -> Outcome:
+    """The one way a fact is saved: `memory.compose` makes the fact (or a question), a duplicate is not stored."""
+    made = memory.compose(text, playing=getattr(deps.player, "title", None),
+                          last=previous_answer(deps.db, conversation_id), today=deps.now().date())
+    if made.ask:
+        return Outcome("remember", made.ask)
+    if memory.known(deps.cfg, made.fact):
+        return Outcome("remember", f"Already saved: {_spoken(made.fact, voice)}")
     try:
-        receipt = await deps.remember(command.fields["text"])
+        receipt = await (deps.remember(made.fact, made.tags) if made.tags else deps.remember(made.fact))
     except MemoryFailed as exc:
         return Outcome("remember", f"Not saved: {exc}", "error")
-    return Outcome("remember", "Saved.", receipt={"kind": "memory", "id": receipt["id"], "node": receipt["node"]})
+    return Outcome("remember", f"Saved: {_spoken(made.fact, voice)}",
+                   receipt={"kind": "memory", "id": receipt["id"], "node": receipt["node"]})
 
 
-async def carry_out(deps, conversation_id: str, command: Command) -> Outcome:
+async def save_fact(deps, conversation_id: str | None, command: Command, voice: bool = False) -> Outcome:
+    return await remember_text(deps, conversation_id, command.fields["text"], voice)
+
+
+async def carry_out(deps, conversation_id: str, command: Command, voice: bool = False) -> Outcome:
     if command.kind == "agent":
         return await prompt_agent(deps, command)  # it says it is acting itself, right before herdr types
     acting()
@@ -1124,7 +1148,7 @@ async def carry_out(deps, conversation_id: str, command: Command) -> Outcome:
     if command.kind == "todo":
         return add_todo(deps.cfg, command, command.fields["sentence"])
     if command.kind == "remember":
-        return await save_fact(deps, command)
+        return await save_fact(deps, conversation_id, command, voice)
     if command.kind == "play":
         return await play_media(deps, command)
     return await change_home(deps, command)
@@ -1148,7 +1172,7 @@ async def decide(deps, conversation_id: str | None, text: str, waiting: Pending 
         if reply == "yes" and waiting.command.fields.get("sensitive") and _reply_words(text) not in CLEAR_YES:
             return _waits(waiting, "That one needs a clear yes or no.", waiting.says)
         if reply == "yes":
-            return await _acted(carry_out(deps, conversation_id, waiting.command))  # type: ignore[arg-type]
+            return await _acted(carry_out(deps, conversation_id, waiting.command, voice))  # type: ignore[arg-type]
         if reply == "no":
             return Outcome("cancelled", "Cancelled. Nothing was done.")
     elif _reply_words(text) in REPLY_ONLY:
@@ -1175,7 +1199,7 @@ async def decide(deps, conversation_id: str | None, text: str, waiting: Pending 
     if command.kind == "play":
         return await play_media(deps, command)
     try:
-        return await _read_back(deps, command, text, voice)
+        return await _read_back(deps, command, text, voice, conversation_id)
     except Exception as exc:  # noqa: BLE001  (nothing has happened yet, and the turn must get an answer)
         return Outcome("error", f"Not done: {type(exc).__name__}", "error")
 
@@ -1190,12 +1214,19 @@ async def _acted(doing) -> Outcome:
                                 "Memory before repeating.", "error")
 
 
-async def _read_back(deps, command: Command, text: str, voice: bool = False) -> Outcome | Command:
+async def _read_back(deps, command: Command, text: str, voice: bool = False,
+                     conversation_id: str | None = None) -> Outcome | Command:
     if command.sorted_by == "local" and command.kind in ("todo", "remember"):
         # the local model is wrong more often: what it sorted is read back before anything is written
-        said = command.fields["text"]
+        said = shown = command.fields["text"]
+        if command.kind == "remember":  # what is read back is the composed fact, or the question
+            made = memory.compose(said, playing=getattr(deps.player, "title", None), today=deps.now().date(),
+                                  last=previous_answer(deps.db, conversation_id))
+            if made.ask:
+                return Outcome("remember", made.ask)
+            shown = _spoken(made.fact, voice)
         kept = Command(command.kind, {"text": said, "sentence": text}, "local", command.confidence, command.note)
-        return _ask_first(kept, f"{'Add to your todo list' if command.kind == 'todo' else 'Remember'}: {said}.", said)
+        return _ask_first(kept, f"{'Add to your todo list' if command.kind == 'todo' else 'Remember'}: {shown}.", said)
     if command.kind == "run":
         f = command.fields
         skill = f" with the {f['skill']} skill" if f.get("skill") else ""
@@ -1203,10 +1234,12 @@ async def _read_back(deps, command: Command, text: str, voice: bool = False) -> 
     if command.kind == "schedule":
         return read_back_schedule(command)
     if command.kind == "home":
+        if not deps.cfg.home_enabled:
+            return Outcome("home", HOME_MODULE_OFF)
         return await read_back_home(deps, command, voice)
     if command.kind == "agent":
         return await read_back_agent(deps, command)
-    if command.kind == "meal" and voice:
+    if command.kind == "meal" and voice and deps.cfg.kitchen_enabled:
         # no Start button by voice: the run that button would start is read back and waits for a yes
         prompt = without_chat_prefix(text) or text
         run = Command("run", {"prompt": prompt, "skill": MEAL_SKILL}, command.sorted_by, command.confidence,

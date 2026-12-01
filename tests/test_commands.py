@@ -120,7 +120,7 @@ async def test_a_chat_prefix_skips_sorting(sentence):
 
 @pytest.mark.parametrize("sentence,says,kind,fields", [
     ("I need to buy filters at some point", dict(kind="todo", text="buy filters"), "todo", {"text": "buy filters"}),
-    ("keep in mind the plumber comes Friday", dict(kind="remember", text="the plumber comes Friday"),
+    ("make a note the plumber comes Friday", dict(kind="remember", text="the plumber comes Friday"),
      "remember", {"text": "the plumber comes Friday"}),
     ("have an agent refactor the kitchen planner", dict(kind="run", text="refactor the kitchen planner"),
      "run", {"prompt": "refactor the kitchen planner", "skill": None}),
@@ -499,7 +499,7 @@ async def test_a_run_jev_sorted_is_read_back_too(corpus_cfg):
 
 
 async def test_remember_and_questions_through_jev_behave_as_today(corpus_cfg):
-    sentence = "keep in mind the plumber comes Friday"
+    sentence = "make a note the plumber comes Friday"
     kept = []
 
     async def remember(text):
@@ -512,7 +512,7 @@ async def test_remember_and_questions_through_jev_behave_as_today(corpus_cfg):
                    jev=FakeJev(jev_says(sentence, "remember", text="the plumber comes Friday")))
     evts = await turn(deps, sentence)
     assert names(evts) == ["conversation", "route", "token", "receipt", "done"]
-    assert kept == ["the plumber comes Friday"] and said(evts) == "Saved."
+    assert kept == ["the plumber comes Friday"] and said(evts) == "Saved: the plumber comes Friday"
     deps = replace(deps, jev=FakeJev(jev_says("why is the sky blue", "question")))
     evts = await turn(deps, "why is the sky blue")
     assert payload(evts, "route")["route"] in ("chat", "smalltalk") and said(evts) == "An answer."
@@ -539,10 +539,10 @@ async def test_a_fact_the_local_model_sorted_is_read_back_before_it_is_saved(cor
 
     brain = local_says(kind="remember", text="the plumber comes Friday", when="", change="")
     deps = replace(make_deps(corpus_cfg, brain, remember=remember), jev=FakeJev(None))
-    evts = await turn(deps, "keep in mind the plumber comes Friday")
+    evts = await turn(deps, "make a note the plumber comes Friday")
     assert said(evts) == f"Remember: the plumber comes Friday. {commands.JEV_SILENT} Go ahead?" and kept == []
     evts = await turn(deps, "tak", conversation_of(evts))
-    assert kept == ["the plumber comes Friday"] and said(evts) == "Saved."
+    assert kept == ["the plumber comes Friday"] and said(evts) == "Saved: the plumber comes Friday"
     assert payload(evts, "receipt") == {"kind": "memory", "id": "abc12345-1", "node": {"id": "fact:abc12345-1"}}
 
 

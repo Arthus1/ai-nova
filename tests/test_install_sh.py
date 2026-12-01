@@ -1,6 +1,7 @@
 """scripts/install.sh, run with stub programs on PATH and a throwaway HOME: never the real sudo, systemctl,
 ollama, dnf or uv."""
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -413,3 +414,45 @@ def test_a_failing_config_write_does_not_stop_the_login_lines(box):
     assert "Could not write bin to" in done.stdout and '[codex] bin = ' in done.stdout
     assert "codex login" in done.stdout and "opencode auth login" in done.stdout
     assert "opencode_bin" in box.toml()["runs"]
+
+
+def test_the_modules_default_to_no_and_a_flag_answers(box):
+    box.run(*QUIET)
+    assert box.toml()["home"]["enabled"] is False and box.toml()["kitchen"]["enabled"] is False
+    box.conf.unlink()
+    box.run(*QUIET, "--home", "yes", "--kitchen", "no")
+    assert box.toml()["home"]["enabled"] is True and box.toml()["kitchen"]["enabled"] is False
+
+
+def test_a_rerun_never_flips_a_module_the_user_set(box):
+    box.run(*QUIET, "--home", "no")
+    box.conf.write_text(re.sub(r"(?m)^enabled = false", "enabled = true", box.conf.read_text(), count=1))  # [home] first
+    box.run(*QUIET, "--home", "no", "--kitchen", "yes")  # both keys are set now: neither flips
+    assert box.toml()["home"]["enabled"] is True and box.toml()["kitchen"]["enabled"] is False
+
+
+def test_an_existing_config_without_the_keys_keeps_both_modules_on(box):
+    box.conf.parent.mkdir(parents=True)
+    box.conf.write_text("[brain]\nboot = \"claude:haiku\"\n")
+    box.run(*QUIET)
+    assert "home" not in box.toml() and "kitchen" not in box.toml()
+
+
+def test_the_helper_writes_a_bool_and_only_flips_with_replace_if(tmp_path):
+    sys.path.insert(0, str(REPO / "scripts"))
+    import install_config
+
+    conf = tmp_path / "nova.toml"
+    conf.write_text("[kitchen]\n# enabled = true\nlanguage = \"pl-PL\"\n")
+    assert install_config.set_key(conf, "kitchen", "enabled", ["false"], as_bool=True)
+    assert conf.read_text() == '[kitchen]\nenabled = false\nlanguage = "pl-PL"\n'
+    assert not install_config.set_key(conf, "kitchen", "enabled", ["true"], as_bool=True)  # the set value stays
+    assert install_config.set_key(conf, "kitchen", "enabled", ["true"], as_bool=True, replace_if=False)
+    assert tomllib.loads(conf.read_text())["kitchen"] == {"enabled": True, "language": "pl-PL"}
+
+
+def test_an_existing_config_gets_only_the_module_with_its_own_flag(box):
+    box.conf.parent.mkdir(parents=True)
+    box.conf.write_text("[brain]\nboot = \"claude:haiku\"\n")
+    box.run(*QUIET, "--home", "yes")
+    assert box.toml()["home"] == {"enabled": True} and "kitchen" not in box.toml()
