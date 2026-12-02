@@ -508,7 +508,7 @@ async def test_a_search_that_hangs_is_ended():
 async def test_a_missing_mpv_is_said_with_the_install_command(pcfg):
     p = make(pcfg, mpv=[str(pcfg.data_dir / "no-such-mpv")])
     did = await p.play("jazz")
-    assert (did.answer, did.status) == ("Could not play: mpv is not installed (sudo dnf install mpv).", "error")
+    assert (did.answer, did.status) == (f"Could not play: mpv is not installed ({playing.INSTALL['mpv']}).", "error")
     assert (await p.status())["state"] == "idle" and (await p.control("pause")).answer == NOTHING
 
 
@@ -1142,11 +1142,18 @@ def test_youtube_is_a_registered_reason_on_the_honest_list():
     assert any(line.startswith("player.youtube:") and line.endswith("→ www.youtube.com") for line in honest_list(Config()))
 
 
+@pytest.mark.parametrize(("found", "line"), [
+    ({"dnf", "apt-get"}, "sudo dnf install mpv"), ({"apt-get"}, "sudo apt install mpv"),
+    ({"pacman"}, "sudo pacman -S mpv"), (set(), "install mpv with your package manager")])
+def test_the_mpv_line_names_this_machines_package_manager(found, line):
+    assert playing.package_line("mpv", which=lambda tool: f"/usr/bin/{tool}" if tool in found else None) == line
+
+
 def test_the_preflight_warns_with_the_install_commands_when_tools_are_missing():
     check = player_check({"mpv": None, "yt-dlp": None}, None)
-    assert check.status == "warn" and "sudo dnf install mpv" in check.detail and "uv tool install yt-dlp" in check.detail
+    assert check.status == "warn" and playing.INSTALL["mpv"] in check.detail and "uv tool install yt-dlp" in check.detail
     check = player_check({"mpv": "/usr/bin/mpv", "yt-dlp": None}, None)
-    assert check.status == "warn" and "uv tool install yt-dlp" in check.detail and "dnf" not in check.detail
+    assert check.status == "warn" and "uv tool install yt-dlp" in check.detail and playing.INSTALL["mpv"] not in check.detail
     both = {"mpv": "/usr/bin/mpv", "yt-dlp": "/home/user/.local/bin/yt-dlp"}
     assert player_check(both, 5).status == "pass" and "5 results" in player_check(both, 5).detail
     for found, problem in ((0, None), (0, "the search failed (yt-dlp exited with 1)"), (None, None)):

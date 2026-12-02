@@ -147,7 +147,7 @@ need no login; favorites and your own recipes use your Lidl session.
 
 ## Requirements
 
-- Linux (tested on Fedora 45; macOS is not supported yet).
+- Linux (tested on Fedora 45, Ubuntu 26.04, Debian 13 and Arch Linux; macOS is not supported yet).
 - `git`, `uv` and Node.js with `npm` (Fedora: `sudo dnf install git uv nodejs-npm curl`).
 - Optional: Ollama (a local model), Home Assistant, an agent CLI (Claude Code, opencode 2, Cursor, Codex).
   opencode must be version 2 (npm `@opencode/cli`); opencode 1 (`opencode-ai`) cannot run NOVA's runs or load its plugin.

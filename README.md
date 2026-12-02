@@ -273,7 +273,8 @@ The full list of features is in [docs/features.md](docs/features.md).
 
 ## Install, step by step
 
-NOVA runs on Linux. It is tested on Fedora 45; other distributions work if they have the same tools.
+NOVA runs on Linux. It is tested on Fedora 45, Ubuntu 26.04, Debian 13 and Arch Linux; other distributions work if they
+have the same tools.
 
 **1. Install the basics.** Open a terminal and run:
 
@@ -281,7 +282,8 @@ NOVA runs on Linux. It is tested on Fedora 45; other distributions work if they 
 sudo dnf install git uv nodejs-npm curl
 ```
 
-(On Debian or Ubuntu: `sudo apt install git curl npm`, then install uv from https://docs.astral.sh/uv/.)
+(On Debian or Ubuntu: `sudo apt install git curl npm`, then install uv from https://docs.astral.sh/uv/. On Arch:
+`sudo pacman -S git uv nodejs npm curl`.)
 
 **2. Download NOVA.**
 

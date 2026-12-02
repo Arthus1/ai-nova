@@ -71,6 +71,11 @@ if [ ${#missing[@]} -gt 0 ]; then
   say "Missing: ${missing[*]}"
   if command -v dnf >/dev/null 2>&1; then
     say "Install them with: sudo dnf install git uv nodejs-npm curl"
+  elif command -v apt-get >/dev/null 2>&1; then
+    say "Install them with: sudo apt install git curl npm"
+    say "uv is not packaged there: see https://docs.astral.sh/uv/ (its installer: curl -LsSf https://astral.sh/uv/install.sh | sh)"
+  elif command -v pacman >/dev/null 2>&1; then
+    say "Install them with: sudo pacman -S git uv nodejs npm curl"
   else
     say "Install them with your package manager (git, uv, Node.js with npm, curl), then run this again."
   fi
@@ -176,6 +181,8 @@ if yesno "$ollama_answer"; then
   if ! command -v ollama >/dev/null 2>&1; then
     if command -v dnf >/dev/null 2>&1 && dnf info ollama >/dev/null 2>&1; then
       sudo dnf install -y ollama
+    elif command -v pacman >/dev/null 2>&1 && pacman -Si ollama >/dev/null 2>&1; then
+      sudo pacman -S --noconfirm ollama
     else
       # a script from the internet: never run by a flag or --yes, only after "yes" is typed at a terminal
       say "Ollama's official installer: curl -fsSL https://ollama.com/install.sh | sh"
@@ -257,6 +264,19 @@ want_agent() {
   read -r -p "Install $2 now? [no] " reply || true
   yesno "${reply:-no}"
 }
+# npm 12 runs no package's install script unless it is named: opencode 2 and Claude Code fetch their program in
+# one, so the package being installed (only it, not its dependencies) is named with --allow-scripts.
+npm_major="$(npm --version 2>/dev/null || true)"; npm_major="${npm_major%%.*}"
+case "$npm_major" in ''|*[!0-9]*) npm_major=0 ;; esac
+# npm_line PACKAGE  -- the install command, as text; npm_global PACKAGE runs it
+npm_line() {
+  if [ "$npm_major" -ge 12 ]; then printf 'npm install -g --prefix "$HOME/.local" --allow-scripts=%s %s' "$1" "$1"
+  else printf 'npm install -g --prefix "$HOME/.local" %s' "$1"; fi
+}
+npm_global() {
+  if [ "$npm_major" -ge 12 ]; then npm install -g --prefix "$HOME/.local" --allow-scripts="$1" "$1"
+  else npm install -g --prefix "$HOME/.local" "$1"; fi
+}
 # npm_agent NAME LABEL BIN PACKAGE LOGIN  -- into ~/.local (no sudo), then the service finds it by its path in nova.toml
 # conf_path SECTION KEY PATH  -- a failed write must not stop the run: the login lines still have to print
 conf_path() {
@@ -265,8 +285,8 @@ conf_path() {
 npm_agent() {
   command -v "$3" >/dev/null 2>&1 && return
   want_agent "$1" "$2" || return 0
-  if ! npm install -g --prefix "$HOME/.local" "$4"; then
-    say "Installing $2 did not work. Try it yourself: npm install -g --prefix \"\$HOME/.local\" $4"
+  if ! npm_global "$4"; then
+    say "Installing $2 did not work. Try it yourself: $(npm_line "$4")"
   elif [ ! -x "$HOME/.local/bin/$3" ]; then
     say "npm finished but $3 is not in ~/.local/bin: look for it with: npm prefix -g, then run scripts/install.sh again."
   else
@@ -294,7 +314,7 @@ upgrade_opencode() {
   old_bin="$(command -v opencode)"
   say "opencode $opencode_old is installed, but NOVA needs opencode 2 (npm @opencode/cli): opencode 1 cannot run NOVA's runs or load its plugin."
   if ! want_agent opencode "opencode 2 in place of opencode $opencode_old"; then
-    say "Not upgraded. Upgrade later: npm uninstall -g opencode-ai && npm install -g --prefix \"\$HOME/.local\" @opencode/cli"
+    say "Not upgraded. Upgrade later: npm uninstall -g opencode-ai && $(npm_line @opencode/cli)"
     return 0
   fi
   opencode_tried=1
@@ -302,8 +322,8 @@ upgrade_opencode() {
     say "Removing opencode 1 from ~/.local (npm opencode-ai): opencode 2 takes its place there."
     npm uninstall -g --prefix "$HOME/.local" opencode-ai || say "Could not remove opencode 1 from ~/.local; installing opencode 2 anyway."
   fi
-  if ! npm install -g --prefix "$HOME/.local" @opencode/cli || [ ! -x "$new_bin" ]; then
-    say "Installing opencode 2 did not work. Try it yourself: npm install -g --prefix \"\$HOME/.local\" @opencode/cli"
+  if ! npm_global @opencode/cli || [ ! -x "$new_bin" ]; then
+    say "Installing opencode 2 did not work. Try it yourself: $(npm_line @opencode/cli)"
     return 0
   fi
   installed_here+=("opencode 2: free models work without a login; for others run: opencode auth login")

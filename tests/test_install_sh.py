@@ -94,6 +94,17 @@ def test_without_dnf_the_line_is_generic(box):
     assert done.returncode == 1 and "package manager" in done.stdout and "dnf" not in done.stdout
 
 
+@pytest.mark.parametrize(("manager", "line"), [
+    ("apt-get", "sudo apt install git curl npm"), ("pacman", "sudo pacman -S git uv nodejs npm curl")])
+def test_debian_ubuntu_and_arch_get_their_own_install_line(box, manager, line):
+    (box.bin / "git").unlink()
+    (box.bin / "dnf").unlink()
+    stub(box.bin / manager, "exit 0\n")
+    done = box.run(*QUIET)
+    assert done.returncode == 1 and line in done.stdout and "dnf" not in done.stdout
+    assert ("docs.astral.sh/uv" in done.stdout) == (manager == "apt-get")  # uv is not an apt package
+
+
 def test_nothing_optional_touches_a_service(box):
     done = box.run(*QUIET)
     assert done.returncode == 0, done.stdout + done.stderr
@@ -159,6 +170,16 @@ def test_ollama_is_installed_from_dnf_when_missing(box):
     done = box.run("--notes", "none", "--ollama", "yes", "--services", "no")
     assert done.returncode == 0, done.stdout + done.stderr
     assert "sudo dnf install -y ollama" in box.calls()
+
+
+def test_ollama_is_installed_from_pacman_when_missing(box):
+    (box.bin / "ollama").unlink()
+    (box.bin / "dnf").unlink()
+    stub(box.bin / "pacman", f'echo "pacman $*" >> {box.log}\nexit 0\n')
+    stub(box.bin / "sudo", f'echo "sudo $*" >> {box.log}\n[ "$2" = pacman ] && printf \'#!/bin/bash\\nexit 0\\n\' > {box.bin}/ollama && chmod +x {box.bin}/ollama\nexit 0\n')
+    done = box.run("--notes", "none", "--ollama", "yes", "--services", "no")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "sudo pacman -S --noconfirm ollama" in box.calls() and "curl -fsSL" not in done.stdout
 
 
 def test_a_rerun_keeps_what_the_user_edited(box):
@@ -339,6 +360,34 @@ def test_agents_flag_installs_the_npm_ones_into_local_without_sudo(box):
     assert not any(c.startswith(("sudo", "curl")) for c in box.calls())
     for line in ("opencode auth login", "run claude once to log in", "codex login"):
         assert line in done.stdout
+
+
+def npm_12(box):
+    """npm_makes_binaries, reporting version 12 (it runs no install script unless the package is named)."""
+    npm_makes_binaries(box)
+    text = (box.bin / "npm").read_text()
+    (box.bin / "npm").write_text(text.replace("\nif [", '\n[ "$1" = --version ] && echo 12.2.3\nif [', 1))
+
+
+def test_npm_12_is_told_to_run_the_install_script_of_the_package_only(box):
+    npm_12(box)
+    done = box.run(*QUIET, "--agents", "opencode,claude,codex")
+    assert done.returncode == 0, done.stdout + done.stderr
+    prefix = f"--prefix {box.home}/.local"
+    assert installs(box) == [f"npm install -g {prefix} --allow-scripts={p} {p}"
+                             for p in ("@opencode/cli", "@anthropic-ai/claude-code", "@openai/codex")]
+    assert box.toml()["runs"]["opencode_bin"] == f"{box.home}/.local/bin/opencode"
+
+
+def test_npm_12_upgrade_and_its_hints_name_the_package_too(box):
+    npm_12(box)
+    local = box.home / ".local" / "bin"
+    done = box.run(*QUIET, "--agents", "opencode", PATH=old_opencode(box, local))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"npm install -g --prefix {box.home}/.local --allow-scripts=@opencode/cli @opencode/cli" in box.calls()
+    stub(box.bin / "npm", '[ "$1" = --version ] && echo 12.0.0\n[ "$1" = install ] && exit 1\nexit 0\n')
+    done = box.run(*QUIET, "--agents", "codex")
+    assert 'Try it yourself: npm install -g --prefix "$HOME/.local" --allow-scripts=@openai/codex @openai/codex' in done.stdout
 
 
 def test_the_services_are_told_where_the_programs_are(box):

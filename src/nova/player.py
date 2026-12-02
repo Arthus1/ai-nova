@@ -34,7 +34,18 @@ MAX_WORDS = 200       # characters of search words that reach yt-dlp
 MAX_TITLE = 200
 MAX_LAST = 65536      # bytes read of the saved last item
 YOUTUBE = "https://www.youtube.com/"  # only one video there is ever handed to mpv
-INSTALL = {"mpv": "sudo dnf install mpv", "yt-dlp": "uv tool install yt-dlp"}
+PACKAGE_MANAGERS = (("dnf", "sudo dnf install"), ("apt-get", "sudo apt install"), ("pacman", "sudo pacman -S"))
+
+
+def package_line(package: str, which=shutil.which) -> str:
+    """The command that installs a system package with this machine's package manager."""
+    for tool, command in PACKAGE_MANAGERS:
+        if which(tool):
+            return f"{command} {package}"
+    return f"install {package} with your package manager"
+
+
+INSTALL = {"mpv": package_line("mpv"), "yt-dlp": "uv tool install yt-dlp"}
 UPGRADE = "uv tool upgrade yt-dlp"
 CONTROLS = ("pause", "resume", "stop", "next", "previous", "louder", "quieter", "volume", "status")
 NOTHING = "Nothing is playing."
