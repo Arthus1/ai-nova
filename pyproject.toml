@@ -1,9 +1,12 @@
 [project]
 name = "nova"
 version = "0.1.0"
-description = "N.O.V.A.: a local assistant OS built around a brain graph and a fast chat turn"
+description = "A private AI assistant that lives on your own computer: answers from your notes on a local LLM, a 3D brain graph, coding agents, voice, memory and Home Assistant"
+keywords = ["ai-assistant", "local-first", "self-hosted", "local-llm", "ollama", "obsidian", "knowledge-graph",
+            "second-brain", "ai-agents", "claude-code", "opencode", "voice-assistant", "home-assistant", "mcp"]
 requires-python = ">=3.13,<3.14"
 license = "GPL-3.0-or-later"
+readme = "README.md"
 dependencies = [
     "fastapi>=0.115",
     "uvicorn>=0.32",
