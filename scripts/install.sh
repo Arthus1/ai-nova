@@ -232,6 +232,7 @@ say "Each one needs its own account or login, which is yours to do. opencode als
 found_agent=""
 installed_here=()
 opencode_old=""
+opencode_tried=""
 for entry in "claude:Claude Code" "opencode:opencode" "cursor-agent:Cursor agent" "agent:Cursor agent (agent)" "codex:Codex CLI"; do
   bin="${entry%%:*}"
   if command -v "$bin" >/dev/null 2>&1; then
@@ -283,8 +284,10 @@ npm_agent() {
   fi
 }
 # upgrade_opencode  -- an opencode 1 that is found is replaced by opencode 2 only after a yes (--agents opencode
-# answers it; --yes alone never does). npm's opencode 1 in ~/.local is removed first (both packages own
-# bin/opencode); one installed anywhere else is left alone, and NOVA is pointed at the new one in ~/.local.
+# answers it; --yes alone never does). opencode 2 goes into ~/.local; npm's opencode 1 there is removed first,
+# whichever opencode was found, because both packages own bin/opencode and npm would refuse the install. An
+# opencode 1 installed anywhere else is left alone, and NOVA is pointed at the new one in ~/.local. After a
+# yes, the plain opencode install below is skipped even when this one failed: one attempt, one message.
 upgrade_opencode() {
   [ -n "$opencode_old" ] || return 0
   local old_bin new_bin="$HOME/.local/bin/opencode"
@@ -294,7 +297,9 @@ upgrade_opencode() {
     say "Not upgraded. Upgrade later: npm uninstall -g opencode-ai && npm install -g --prefix \"\$HOME/.local\" @opencode/cli"
     return 0
   fi
+  opencode_tried=1
   if [ -d "$HOME/.local/lib/node_modules/opencode-ai" ]; then
+    say "Removing opencode 1 from ~/.local (npm opencode-ai): opencode 2 takes its place there."
     npm uninstall -g --prefix "$HOME/.local" opencode-ai || say "Could not remove opencode 1 from ~/.local; installing opencode 2 anyway."
   fi
   if ! npm install -g --prefix "$HOME/.local" @opencode/cli || [ ! -x "$new_bin" ]; then
@@ -311,7 +316,7 @@ upgrade_opencode() {
   fi
 }
 upgrade_opencode
-npm_agent opencode "opencode" opencode @opencode/cli "free models work without a login; for others run: opencode auth login"
+[ -n "$opencode_tried" ] || npm_agent opencode "opencode" opencode @opencode/cli "free models work without a login; for others run: opencode auth login"
 npm_agent claude "Claude Code" claude @anthropic-ai/claude-code "run claude once to log in"
 npm_agent codex "Codex" codex @openai/codex "run: codex login (or set OPENAI_API_KEY)"
 if ! command -v cursor-agent >/dev/null 2>&1 && ! command -v agent >/dev/null 2>&1 \

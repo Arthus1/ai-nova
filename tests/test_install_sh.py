@@ -412,12 +412,18 @@ def test_opencode_2_is_left_alone(box):
     assert not agent_npm(box) and "needs opencode 2" not in done.stdout
 
 
-def test_a_failed_upgrade_says_so_and_keeps_going(box):
-    stub(box.bin / "npm", f'echo "npm $*" >> {box.log}\n[ "$1" = install ] && exit 1\nexit 0\n')
-    path = old_opencode(box, box.home / ".local" / "bin")
+def test_a_failed_upgrade_says_so_once_and_keeps_going(box):
+    # the uninstall works (opencode 1 is gone), the install fails: no second attempt by the plain install step
+    local = box.home / ".local" / "bin"
+    stub(box.bin / "npm", f'echo "npm $*" >> {box.log}\n[ "$1" = uninstall ] && rm -f {local}/opencode\n'
+                          '[ "$1" = install ] && exit 1\nexit 0\n')
+    path = old_opencode(box, local)
     done = box.run(*QUIET, "--agents", "opencode", PATH=path)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert "Installing opencode 2 did not work" in done.stdout
+    assert [c for c in agent_npm(box) if c.startswith("npm install")] == [
+        f"npm install -g --prefix {box.home}/.local @opencode/cli"]
+    assert done.stdout.count("did not work") == 1 and "Installing opencode 2 did not work" in done.stdout
+    assert "Removing opencode 1 from" in done.stdout
 
 
 def test_cursor_by_flag_only_prints_its_command(box):

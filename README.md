@@ -280,7 +280,8 @@ It explains every choice and suggests a default; press Enter to take it. It asks
 - **A local model.** NOVA can install [Ollama](https://ollama.com) and download a model that fits your memory.
   This is what lets NOVA answer without the cloud.
 - **Coding agents.** Which of Claude Code, opencode, Cursor and Codex to install. Logging in to them is yours to
-  do; the installer prints how. opencode has free models that need no account. It then offers to connect them to
+  do; the installer prints how. opencode has free models that need no account. NOVA needs opencode 2: an
+  opencode 1 it finds is offered a replacement (`--agents opencode` says yes). It then offers to connect them to
   NOVA (`uv run nova agents install`): NOVA's MCP server, which gives every agent your memory, skills, devices,
   Kitchen and player, plus NOVA's hooks. Only `uv run nova agents install mcp` adds just the server.
 - **Starting with your computer.** NOVA runs as two small background services, so it is there whenever you open it.
