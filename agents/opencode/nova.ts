@@ -2,9 +2,12 @@
  * NOVA's plugin for opencode 2: runs the same Python hooks Claude Code uses (NOVA's agents/nova_hooks.py),
  * so opencode gets
  *   - the skills-folder write gate and the Jev command check before shell / edit tools (deny = blocked),
+ *     and before an automation that would later run a shell command or a code-mode script unattended,
  *   - the per-message Jev memory + skill hint (prompt-submit) and the brain context (session-start),
  *     added to the system prompt.
  * Hooks never break a session: any failure or timeout means "no opinion".
+ * Code mode (`execute`) cannot reach the shell or file tools; the MCP and automation calls it makes come
+ * through execute.before one by one (codemode: true), so they are checked like direct calls.
  * Installed by `nova agents install opencode` as ~/.config/opencode/plugins/nova/index.ts (opencode 2 loads
  * local plugins from folders), which writes the hooks' path below. No imports: opencode 2 only needs the
  * default export's shape ({ id, setup }).
@@ -14,6 +17,7 @@ const HOOKS = process.env.NOVA_HOOKS || "__NOVA_HOOKS__"
 const TIMEOUT_MS = 15_000
 const SHELL_TOOLS = new Set(["shell", "bash"])
 const EDIT_TOOLS = new Set(["edit", "write", "patch", "apply_patch", "multiedit"])
+const AUTOMATION_CREATE = /^automation[._-]create$/
 // files named inside a patch: "*** Update File: x", "*** Add File: x", "+++ b/x"
 const PATCH_FILE = /^(?:\*\*\* (?:Add|Update|Delete|Move to) File: |\+\+\+ (?:b\/)?)(.+)$/gm
 
@@ -94,6 +98,21 @@ export default {
           }),
         )
         if (reason) throw new Error(reason)
+      } else if (AUTOMATION_CREATE.test(event.tool)) {
+        // a shell command or code-mode script that runs later with no model and no hook: check it now
+        const action = input.action ?? {}
+        const text = action.type === "shell" ? action.command : action.type === "code" ? action.code : null
+        if (typeof text === "string" && text) {
+          const reason = denied(
+            await runHook("pre-bash", {
+              tool_name: "Bash",
+              tool_input: { command: text },
+              session_id: event.sessionID,
+              cwd: directory,
+            }),
+          )
+          if (reason) throw new Error(reason)
+        }
       } else if (EDIT_TOOLS.has(event.tool)) {
         for (const file of editedFiles(input)) {
           const reason = denied(

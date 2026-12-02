@@ -144,7 +144,8 @@ need no login; favorites and your own recipes use your Lidl session.
 
 - Linux (tested on Fedora 45; macOS is not supported yet).
 - `git`, `uv` and Node.js with `npm` (Fedora: `sudo dnf install git uv nodejs-npm curl`).
-- Optional: Ollama (a local model), Home Assistant, an agent CLI (Claude Code, opencode, Cursor, Codex).
+- Optional: Ollama (a local model), Home Assistant, an agent CLI (Claude Code, opencode 2, Cursor, Codex).
+  opencode must be version 2 (npm `@opencode/cli`); opencode 1 (`opencode-ai`) cannot run NOVA's runs or load its plugin.
   Whatever is not set up shows as `off` in preflight, with how to add it.
 
 ## Install
@@ -187,8 +188,11 @@ is under `~/.local/share/nova/`. Your notes are read only.
 
 ## Agents
 
-Runs execute through NOVA's own runner (`uv run nova runner`) on Claude Code, opencode (any provider it is set up
-for), Cursor or Codex, or on a local model. Pick a backend and model per run, or pin one for the whole machine
+Runs execute through NOVA's own runner (`uv run nova runner`) on Claude Code, opencode 2 (any provider it is set up
+for), Cursor or Codex, or on a local model. An opencode run is `opencode run --standalone`, so each run gets its own
+opencode server with the run's environment instead of the shared background one; `uv run nova agents install opencode`
+puts NOVA's plugin in `~/.config/opencode/plugins/nova/index.ts` (the brain context, the skills-folder gate and the
+command check, which also covers an automation that would run a shell command or a script later). Pick a backend and model per run, or pin one for the whole machine
 with `[runs] pin = "<backend>"` in `nova.toml`: every run and chore then goes to it, with no fallback. Agents
 reach NOVA's memory, skills, Home, Kitchen and player through the MCP server `bin/nova-mcp.py`, registered with
 every installed agent by `uv run nova agents install mcp` (`uv run nova agents status` shows where it is set up).

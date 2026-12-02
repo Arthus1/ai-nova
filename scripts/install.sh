@@ -236,6 +236,10 @@ for entry in "claude:Claude Code" "opencode:opencode" "cursor-agent:Cursor agent
   if command -v "$bin" >/dev/null 2>&1; then
     say "  found    $bin"
     case "$bin" in claude|opencode) found_agent=1 ;; esac
+    # NOVA's runs and plugin need opencode 2 (npm @opencode/cli); opencode 1 rejects the run flags
+    if [ "$bin" = opencode ] && case "$(opencode --version 2>/dev/null)" in 0.*|1.*) true ;; *) false ;; esac; then
+      say "  opencode $(opencode --version 2>/dev/null) is too old: NOVA needs opencode 2. Upgrade: npm uninstall -g opencode-ai && npm install -g @opencode/cli"
+    fi
   else say "  missing  $bin"; fi
 done
 
@@ -273,7 +277,7 @@ npm_agent() {
     esac
   fi
 }
-npm_agent opencode "opencode" opencode opencode-ai "free models work without a login; for others run: opencode auth login"
+npm_agent opencode "opencode" opencode @opencode/cli "free models work without a login; for others run: opencode auth login"
 npm_agent claude "Claude Code" claude @anthropic-ai/claude-code "run claude once to log in"
 npm_agent codex "Codex" codex @openai/codex "run: codex login (or set OPENAI_API_KEY)"
 if ! command -v cursor-agent >/dev/null 2>&1 && ! command -v agent >/dev/null 2>&1 \

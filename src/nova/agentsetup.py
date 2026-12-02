@@ -105,11 +105,6 @@ def _nova_plugin(paths: Paths) -> Path:
     return paths.opencode_plugins / "nova" / "index.ts"
 
 
-def _old_nova_plugin(paths: Paths) -> Path:
-    """Where the opencode 1 plugin lived; opencode 2 cannot load it."""
-    return paths.opencode_plugins / "nova.ts"
-
-
 def _other_plugins(paths: Paths) -> list[Path]:
     """Other opencode plugins that run a *_hooks.py script (they would run the hooks twice), including
     NOVA's own opencode 1 plugin file."""

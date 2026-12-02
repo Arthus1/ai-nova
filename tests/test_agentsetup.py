@@ -105,6 +105,8 @@ def test_the_plugin_template_and_the_hooks_exist():
     assert "export default {" in template and 'id: "nova"' in template and "async setup(ctx" in template
     for hook in ('ctx.session.hook("prompt"', 'ctx.session.hook("context"', 'ctx.tool.hook("execute.before"'):
         assert hook in template, hook
+    # an automation's shell command or script runs later with no hook, so it is checked when created
+    assert "automation[._-]create" in template and 'action.type === "shell"' in template
     for name in ("nova_hooks.py", "jevq.py", "local_memory_agent.py", "opencode/oc-continue.py"):
         assert (agentsetup.AGENTS / name).is_file(), name
 

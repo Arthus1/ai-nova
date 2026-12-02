@@ -318,7 +318,7 @@ def npm_makes_binaries(box):
 if [ "$1" = install ]; then
   while [ $# -gt 0 ]; do case "$1" in --prefix) prefix="$2"; shift ;; *) pkg="$1" ;; esac; shift; done
   mkdir -p "$prefix/bin"
-  case "$pkg" in opencode-ai) n=opencode ;; @anthropic-ai/claude-code) n=claude ;; @openai/codex) n=codex ;; esac
+  case "$pkg" in @opencode/cli) n=opencode ;; @anthropic-ai/claude-code) n=claude ;; @openai/codex) n=codex ;; esac
   printf '#!/bin/sh\\n' > "$prefix/bin/$n"; chmod +x "$prefix/bin/$n"
 fi
 exit 0
@@ -334,7 +334,7 @@ def test_agents_flag_installs_the_npm_ones_into_local_without_sudo(box):
     done = box.run(*QUIET, "--agents", "opencode,claude,codex")
     assert done.returncode == 0, done.stdout + done.stderr
     prefix = f"--prefix {box.home}/.local"
-    assert installs(box) == [f"npm install -g {prefix} opencode-ai", f"npm install -g {prefix} @anthropic-ai/claude-code",
+    assert installs(box) == [f"npm install -g {prefix} @opencode/cli", f"npm install -g {prefix} @anthropic-ai/claude-code",
                              f"npm install -g {prefix} @openai/codex"]
     assert not any(c.startswith(("sudo", "curl")) for c in box.calls())
     for line in ("opencode auth login", "run claude once to log in", "codex login"):
