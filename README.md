@@ -13,7 +13,7 @@ Codex), and keeps their skills and scheduled chores in one place. Talk to it han
 living room lamp"), and add only the modules you want: a Home Assistant smart home, Monsieur Cuisine recipes.
 Nothing leaves your machine unless you choose a cloud model.
 
-![Ask NOVA a question: the answer, its sources and how long it took](docs/images/brain-answer.png)
+![Asking NOVA a question: it finds the note, answers on a local model in a few seconds and lists the source](docs/images/demo.gif)
 
 ## What it can do
 
