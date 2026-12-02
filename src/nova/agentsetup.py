@@ -2,7 +2,7 @@
 
 Targets:
   claude-code   the seven hook entries in ~/.claude/settings.json (agents/nova_hooks.py <event>)
-  opencode      ~/.config/opencode/plugins/nova.ts (runs the same hooks)
+  opencode      ~/.config/opencode/plugins/nova/index.ts (opencode 2; runs the same hooks)
   jevq          ~/.local/bin/jevq and ~/.local/bin/oc-continue
   local-agent   [runs] local_agent in NOVA's nova.toml (the local memory pass)
   mcp           MCP server `nova` (bin/nova-mcp.py: memory, skill, Home, kitchen and media tools) for every installed
@@ -101,16 +101,24 @@ def _hook_entries(settings: dict) -> list[tuple[str, str]]:
 
 
 def _nova_plugin(paths: Paths) -> Path:
+    """opencode 2 loads a local plugin from a folder: plugins/<name>/index.ts."""
+    return paths.opencode_plugins / "nova" / "index.ts"
+
+
+def _old_nova_plugin(paths: Paths) -> Path:
+    """Where the opencode 1 plugin lived; opencode 2 cannot load it."""
     return paths.opencode_plugins / "nova.ts"
 
 
 def _other_plugins(paths: Paths) -> list[Path]:
-    """Other opencode plugins that run a *_hooks.py script (they would run the hooks twice)."""
+    """Other opencode plugins that run a *_hooks.py script (they would run the hooks twice), including
+    NOVA's own opencode 1 plugin file."""
     if not paths.opencode_plugins.is_dir():
         return []
     found = []
-    for plugin in sorted(paths.opencode_plugins.glob("*.ts")):
-        if plugin.name == "nova.ts":
+    candidates = sorted(paths.opencode_plugins.glob("*.ts")) + sorted(paths.opencode_plugins.glob("*/index.ts"))
+    for plugin in candidates:
+        if plugin == _nova_plugin(paths):
             continue
         try:
             if "_hooks.py" in plugin.read_text(encoding="utf-8"):
@@ -357,6 +365,8 @@ def apply(paths: Paths, targets: list[str], remove: bool = False) -> Path:
         _backup(paths, folder, plugin)
         if remove:
             plugin.unlink(missing_ok=True)
+            if plugin.parent.is_dir() and not any(plugin.parent.iterdir()):
+                plugin.parent.rmdir()
         else:
             for other in _other_plugins(paths):
                 _backup(paths, folder, other)

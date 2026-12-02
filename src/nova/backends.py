@@ -185,8 +185,11 @@ def agent_command(run: Run, backend: str, cfg: Config, run_dir: Path,
 
     if backend == "opencode":
         # without --print-logs opencode keeps its errors to its own log file: on the free usage limit
-        # it then hangs with no output at all, and the runner could not tell (see runner._attempt)
-        argv = [cfg.runs_opencode_bin, "run", "--format", "json", "--print-logs", "--log-level", "ERROR",
+        # it then hangs with no output at all, and the runner could not tell (see runner._attempt).
+        # opencode 2 prints its server's logs only with --standalone, which also gives each run a private
+        # server that reads this run's environment and OPENCODE_CONFIG_CONTENT (not the shared background one)
+        argv = [cfg.runs_opencode_bin, "run", "--standalone", "--format", "json", "--print-logs",
+                "--log-level", "error",
                 "-m", model]
         argv += ["--agent", "plan"] if run.mode == "ask" else ["--auto"]
         if session:

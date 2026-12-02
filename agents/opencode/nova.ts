@@ -1,17 +1,21 @@
 /**
- * NOVA's plugin for opencode: runs the same Python hooks Claude Code uses (NOVA's agents/nova_hooks.py),
+ * NOVA's plugin for opencode 2: runs the same Python hooks Claude Code uses (NOVA's agents/nova_hooks.py),
  * so opencode gets
- *   - the skills-folder write gate and the Jev command check before bash / edit tools (deny = blocked),
+ *   - the skills-folder write gate and the Jev command check before shell / edit tools (deny = blocked),
  *   - the per-message Jev memory + skill hint (prompt-submit) and the brain context (session-start),
  *     added to the system prompt.
  * Hooks never break a session: any failure or timeout means "no opinion".
- * Installed by `nova agents install opencode`, which writes the hooks' path below.
+ * Installed by `nova agents install opencode` as ~/.config/opencode/plugins/nova/index.ts (opencode 2 loads
+ * local plugins from folders), which writes the hooks' path below. No imports: opencode 2 only needs the
+ * default export's shape ({ id, setup }).
  */
-import type { Plugin } from "@opencode-ai/plugin"
 
 const HOOKS = process.env.NOVA_HOOKS || "__NOVA_HOOKS__"
 const TIMEOUT_MS = 15_000
-const EDIT_TOOLS = new Set(["edit", "write", "patch", "multiedit"])
+const SHELL_TOOLS = new Set(["shell", "bash"])
+const EDIT_TOOLS = new Set(["edit", "write", "patch", "apply_patch", "multiedit"])
+// files named inside a patch: "*** Update File: x", "*** Add File: x", "+++ b/x"
+const PATCH_FILE = /^(?:\*\*\* (?:Add|Update|Delete|Move to) File: |\+\+\+ (?:b\/)?)(.+)$/gm
 
 async function runHook(name: string, payload: Record<string, unknown>): Promise<any | null> {
   try {
@@ -30,56 +34,84 @@ async function runHook(name: string, payload: Record<string, unknown>): Promise<
   }
 }
 
-export const Nova: Plugin = async ({ directory }) => {
-  const perSession = new Map<string, string>() // latest Jev pre-check text per session
-  let brain: string | null = null // session-start brain context, loaded once per process
-
-  return {
-    "chat.message": async (input, output) => {
-      const text = output.parts
-        .filter((p: any) => p.type === "text" && !p.synthetic)
-        .map((p: any) => p.text)
-        .join("\n")
-        .trim()
-      if (!text) return
-      const r = await runHook("prompt-submit", { prompt: text, session_id: input.sessionID, cwd: directory })
-      const ctx = r?.hookSpecificOutput?.additionalContext
-      if (ctx) perSession.set(input.sessionID, ctx)
-      else perSession.delete(input.sessionID)
-    },
-
-    "experimental.chat.system.transform": async (input, output) => {
-      if (brain === null) {
-        const r = await runHook("session-start", { session_id: input.sessionID ?? "", cwd: directory })
-        brain = r?.hookSpecificOutput?.additionalContext ?? ""
-      }
-      if (brain) output.system.push(brain)
-      const ctx = input.sessionID ? perSession.get(input.sessionID) : undefined
-      if (ctx) output.system.push(ctx)
-    },
-
-    "tool.execute.before": async (input, output) => {
-      let r: any = null
-      if (input.tool === "bash") {
-        r = await runHook("pre-bash", {
-          tool_name: "Bash",
-          tool_input: { command: String(output.args?.command ?? "") },
-          session_id: input.sessionID,
-          cwd: output.args?.workdir ?? directory,
-        })
-      } else if (EDIT_TOOLS.has(input.tool)) {
-        const file = output.args?.filePath ?? output.args?.file_path ?? output.args?.path ?? ""
-        r = await runHook("pre-edit", {
-          tool_name: "Edit",
-          tool_input: { file_path: String(file) },
-          session_id: input.sessionID,
-          cwd: directory,
-        })
-      }
-      const d = r?.hookSpecificOutput
-      if (d?.permissionDecision === "deny") {
-        throw new Error(d.permissionDecisionReason || "Blocked by a NOVA hook")
-      }
-    },
+function editedFiles(input: any): string[] {
+  const files: string[] = []
+  for (const key of ["path", "filePath", "file_path"]) {
+    if (typeof input?.[key] === "string" && input[key]) files.push(input[key])
   }
+  for (const key of ["patch", "patchText", "input", "diff"]) {
+    if (typeof input?.[key] !== "string") continue
+    for (const m of input[key].matchAll(PATCH_FILE)) {
+      const file = m[1].trim()
+      if (file && file !== "/dev/null") files.push(file)
+    }
+  }
+  return files.length ? [...new Set(files)] : [""]
+}
+
+function denied(r: any): string | null {
+  const d = r?.hookSpecificOutput
+  return d?.permissionDecision === "deny" ? d.permissionDecisionReason || "Blocked by a NOVA hook" : null
+}
+
+export default {
+  id: "nova",
+  async setup(ctx: any) {
+    const directory: string = ctx.location?.directory ?? process.cwd()
+    const perSession = new Map<string, string>() // latest Jev pre-check text per session
+    const brain = new Map<string, string>() // session-start brain context, once per session
+
+    await ctx.session.hook("prompt", async (event: any) => {
+      const text = String(event.prompt?.text ?? "").trim()
+      if (!text) return
+      const r = await runHook("prompt-submit", { prompt: text, session_id: event.sessionID, cwd: directory })
+      const extra = r?.hookSpecificOutput?.additionalContext
+      if (extra) perSession.set(event.sessionID, extra)
+      else perSession.delete(event.sessionID)
+    })
+
+    await ctx.session.hook("context", async (event: any) => {
+      const sid: string = event.sessionID ?? ""
+      if (!brain.has(sid)) {
+        const r = await runHook("session-start", { session_id: sid, cwd: directory })
+        brain.set(sid, r?.hookSpecificOutput?.additionalContext ?? "")
+      }
+      const start = brain.get(sid)
+      if (start) event.system.push({ type: "text", text: start })
+      const extra = perSession.get(sid)
+      if (extra) event.system.push({ type: "text", text: extra })
+    })
+
+    await ctx.tool.hook("execute.before", async (event: any) => {
+      const input = event.input ?? {}
+      if (SHELL_TOOLS.has(event.tool)) {
+        const reason = denied(
+          await runHook("pre-bash", {
+            tool_name: "Bash",
+            tool_input: { command: String(input.command ?? "") },
+            session_id: event.sessionID,
+            cwd: input.workdir ?? input.cwd ?? directory,
+          }),
+        )
+        if (reason) throw new Error(reason)
+      } else if (EDIT_TOOLS.has(event.tool)) {
+        for (const file of editedFiles(input)) {
+          const reason = denied(
+            await runHook("pre-edit", {
+              tool_name: "Edit",
+              tool_input: { file_path: String(file) },
+              session_id: event.sessionID,
+              cwd: directory,
+            }),
+          )
+          if (reason) throw new Error(reason)
+        }
+      }
+    })
+
+    return () => {
+      perSession.clear()
+      brain.clear()
+    }
+  },
 }

@@ -75,11 +75,11 @@ def test_claude_resume_and_no_fallback_for_haiku(cfg, db, tmp_path):
 def test_opencode_argv_and_session(cfg, db, tmp_path):
     argv, _ = agent_command(make(db), "opencode", cfg, tmp_path)
     # its errors (e.g. the free usage limit) reach stderr only with --print-logs
-    assert argv == [cfg.runs_opencode_bin, "run", "--format", "json", "--print-logs", "--log-level", "ERROR",
+    assert argv == [cfg.runs_opencode_bin, "run", "--standalone", "--format", "json", "--print-logs", "--log-level", "error",
                     "-m", "opencode/deepseek-v4.1-flash-free", "--auto"]
     plan, _ = agent_command(make(db, mode="ask", session_id="ses_9", model_choice="opencode/other"),
                             "opencode", cfg, tmp_path)
-    assert plan == [cfg.runs_opencode_bin, "run", "--format", "json", "--print-logs", "--log-level", "ERROR",
+    assert plan == [cfg.runs_opencode_bin, "run", "--standalone", "--format", "json", "--print-logs", "--log-level", "error",
                     "-m", "opencode/other", "--agent", "plan", "--session", "ses_9"]
 
 

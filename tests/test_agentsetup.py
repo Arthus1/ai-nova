@@ -29,6 +29,7 @@ def machine(tmp_path, monkeypatch):
     paths.opencode_plugins.mkdir(parents=True)
     (paths.opencode_plugins / "old.ts").write_text(f'const HOOKS = "{OLD}"\n')
     (paths.opencode_plugins / "unrelated.ts").write_text("export const X = 1\n")
+    (paths.opencode_plugins / "nova.ts").write_text(f'const HOOKS = "{OLD}"  // opencode 1 plugin\n')
     paths.bin_dir.mkdir(parents=True)
     (tmp_path / "old-jevq.py").write_text("old\n")
     (paths.bin_dir / "jevq").symlink_to(tmp_path / "old-jevq.py")
@@ -59,10 +60,12 @@ def test_install_replaces_only_the_hook_entries_and_backs_everything_up(machine)
     assert not any(OLD in c for cs in got.values() for c in cs)
     assert sum(len(cs) for cs in got.values()) == len(agentsetup.HOOKS) + 3   # NOVA's 7 + the 3 other hooks
     assert (folder / ".claude" / "settings.json").read_text() == before
-    # opencode: NOVA's plugin with the hooks' real path; the old one moved into the backup, the unrelated one kept
-    plugin = (machine.opencode_plugins / "nova.ts").read_text()
+    # opencode 2: NOVA's plugin folder with the hooks' real path; the old ones (another tool's and NOVA's
+    # opencode 1 file) moved into the backup, the unrelated one kept
+    plugin = (machine.opencode_plugins / "nova" / "index.ts").read_text()
     assert str(machine.agents / "nova_hooks.py") in plugin and "__NOVA_HOOKS__" not in plugin
     assert not (machine.opencode_plugins / "old.ts").exists() and (folder / ".config/opencode/plugins/old.ts").exists()
+    assert not (machine.opencode_plugins / "nova.ts").exists() and (folder / ".config/opencode/plugins/nova.ts").exists()
     assert (machine.opencode_plugins / "unrelated.ts").exists()
     # links and the local agent
     assert Path((machine.bin_dir / "jevq").resolve()) == (machine.agents / "jevq.py").resolve()
@@ -85,7 +88,7 @@ def test_uninstall_removes_novas_entries_only(machine):
     agentsetup.apply(machine, list(agentsetup.TARGETS), remove=True)
     got = commands(machine)
     assert got == {"SessionStart": ["bash other.sh"], "PreToolUse": ["node graft.cjs pre-bash"], "Stop": ["node graft.cjs stop"]}
-    assert not (machine.opencode_plugins / "nova.ts").exists() and not (machine.bin_dir / "jevq").exists()
+    assert not (machine.opencode_plugins / "nova").exists() and not (machine.bin_dir / "jevq").exists()
     assert "local_agent" not in machine.nova_toml.read_text()
 
 
@@ -96,7 +99,12 @@ def test_one_target_at_a_time(machine):
 
 
 def test_the_plugin_template_and_the_hooks_exist():
-    assert "__NOVA_HOOKS__" in (agentsetup.AGENTS / "opencode" / "nova.ts").read_text()
+    template = (agentsetup.AGENTS / "opencode" / "nova.ts").read_text()
+    assert "__NOVA_HOOKS__" in template
+    # opencode 2 shape: a default export with an id and setup, hooks registered through the context
+    assert "export default {" in template and 'id: "nova"' in template and "async setup(ctx" in template
+    for hook in ('ctx.session.hook("prompt"', 'ctx.session.hook("context"', 'ctx.tool.hook("execute.before"'):
+        assert hook in template, hook
     for name in ("nova_hooks.py", "jevq.py", "local_memory_agent.py", "opencode/oc-continue.py"):
         assert (agentsetup.AGENTS / name).is_file(), name
 

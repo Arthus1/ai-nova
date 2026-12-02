@@ -110,8 +110,7 @@ def router(cfg: Config, db: sqlite3.Connection, outbound: Outbound | None = None
 
     @api.delete("/api/skills/delete")
     async def delete(request: Request):
-        return await write(request, lambda b: skills.delete_skill(folders, str(b.get("skill_path") or "")),
-                           method="DELETE")
+        return await write(request, lambda b: skills.delete_skill(folders, str(b.get("skill_path") or "")))
 
     @api.post("/api/skills/candidates/{name}/approve")
     async def approve(name: str, request: Request):
@@ -120,7 +119,7 @@ def router(cfg: Config, db: sqlite3.Connection, outbound: Outbound | None = None
     @api.delete("/api/skills/candidates")
     async def reject(request: Request):
         return await write(request, lambda b: skills.reject_draft(db, folders, str(b.get("skill_path") or ""),
-                                                                   str(b.get("reason") or "")), method="DELETE")
+                                                                   str(b.get("reason") or "")))
 
     @api.post("/api/skills/trust")
     async def trust(request: Request):
