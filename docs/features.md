@@ -148,7 +148,8 @@ need no login; favorites and your own recipes use your Lidl session.
 ## Requirements
 
 - Linux (tested on Fedora 45, Ubuntu 26.04, Debian 13 and Arch Linux; macOS is not supported yet).
-- `git`, `uv` and Node.js with `npm` (Fedora: `sudo dnf install git uv nodejs-npm curl`).
+- `git`, `uv` and Node.js with `npm` (Fedora: `sudo dnf install git uv nodejs-npm curl`; Debian or Ubuntu:
+  `sudo apt install git curl npm`, plus uv from https://docs.astral.sh/uv/; Arch: `sudo pacman -S git uv nodejs npm curl`).
 - Optional: Ollama (a local model), Home Assistant, an agent CLI (Claude Code, opencode 2, Cursor, Codex).
   opencode must be version 2 (npm `@opencode/cli`); opencode 1 (`opencode-ai`) cannot run NOVA's runs or load its plugin.
   `scripts/install.sh` installs opencode 2, and offers to replace an opencode 1 it finds (`--agents opencode` says yes).
