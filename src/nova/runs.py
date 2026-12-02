@@ -221,3 +221,90 @@ def request_stop(db: sqlite3.Connection, run_id: str) -> Run | None:
         db.execute("ROLLBACK")
         raise
     return get_run(db, run_id)
+
+
+# -- finding a past session -------------------------------------------------------------
+
+SNIPPET = 60  # characters on each side of a match
+
+
+def _like(text: str) -> str:
+    return "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def _fold(text: str | None) -> str | None:
+    return text.casefold() if isinstance(text, str) else text
+
+
+def _event_text(data: str | None) -> str:
+    try:
+        found = json.loads(data or "")
+    except ValueError:
+        return ""
+    return str(found.get("text", "")) if isinstance(found, dict) else ""
+
+
+def _snippet(text: str | None, query: str) -> str | None:
+    if not text:
+        return None
+    at = text.casefold().find(query.casefold())
+    if at < 0:
+        return None
+    start, end = max(0, at - SNIPPET), min(len(text), at + len(query) + SNIPPET)
+    return ("…" if start else "") + " ".join(text[start:end].split()) + ("…" if end < len(text) else "")
+
+
+def search_sessions(db: sqlite3.Connection, query: str = "", limit: int = 50) -> list[dict]:
+    """Past sessions, newest first: every run with its replies and resumes (the parent_run_id chain) is one
+    session. With a query, only sessions where a prompt, an answer, an error or the agent's text contains it.
+    Each: {"session": first run's id, "title", "skill", "runs", "latest": Run, "snippet"}."""
+    query = query.strip()
+    every = [_run(row) for row in db.execute("SELECT * FROM runs ORDER BY queued_at, rowid").fetchall()]
+    by_id = {run.id: run for run in every}
+
+    def root(run: Run) -> str:
+        seen = {run.id}
+        while run.parent_run_id in by_id and run.parent_run_id not in seen:
+            run = by_id[run.parent_run_id]
+            seen.add(run.id)
+        return run.id
+
+    groups: dict[str, list[Run]] = {}
+    for run in every:
+        groups.setdefault(root(run), []).append(run)
+
+    hits: set[str] | None = None
+    if query:
+        # SQLite's LIKE ignores case for ASCII only ("Łódź" vs "łódź"), and event text is JSON with escaped
+        # letters: compare casefolded, decoded text instead
+        db.create_function("nova_fold", 1, _fold, deterministic=True)
+        db.create_function("nova_event_text", 1, _event_text, deterministic=True)
+        fields = ("r.prompt", "r.output", "r.error", "r.skill")
+        where = " OR ".join(f"nova_fold({f}) LIKE ? ESCAPE '\\'" for f in fields)
+        where += (" OR EXISTS (SELECT 1 FROM run_events e WHERE e.run_id = r.id AND e.kind = 'text' "
+                  "AND nova_fold(nova_event_text(e.data)) LIKE ? ESCAPE '\\')")
+        pattern = _like(query.casefold())
+        hits = {row[0] for row in db.execute(f"SELECT r.id FROM runs r WHERE {where}", [pattern] * 5)}
+
+    found = []
+    for key, members in groups.items():
+        matched = [m for m in members if hits is None or m.id in hits]
+        if not matched:
+            continue
+        snippet = None
+        if query:
+            for run in reversed(matched):
+                snippet = next(filter(None, (_snippet(t, query) for t in (run.prompt, run.output, run.error))), None)
+                if snippet is None:
+                    for (data,) in db.execute("SELECT data FROM run_events WHERE run_id = ? AND kind = 'text' "
+                                              "ORDER BY seq", (run.id,)):
+                        snippet = _snippet(_event_text(data), query)
+                        if snippet:
+                            break
+                if snippet:
+                    break
+        first = members[0]
+        found.append({"session": key, "title": first.prompt, "skill": first.skill, "runs": len(members),
+                      "latest": members[-1], "snippet": snippet})
+    found.sort(key=lambda s: (s["latest"].queued_at or "", s["session"]), reverse=True)
+    return found[:limit]

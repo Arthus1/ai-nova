@@ -101,3 +101,59 @@ def test_heartbeat_age(db):
     time.sleep(0.01)
     runs.write_heartbeat(db, 43, 0, {})
     assert runs.read_heartbeat(db)["pid"] == 43
+
+
+# -- finding a past session ---------------------------------------------------------
+
+def _session(db):
+    """A run, its reply and a resume of the reply: one session of three runs."""
+    first = runs.create_run(db, prompt="fix the flaky login test")
+    runs.update_run(db, first.id, status="finished", session_id="ses_a", output="The test waited 2 s.")
+    reply = runs.create_run(db, prompt="now make it 5 s", parent_run_id=first.id, session_id="ses_a")
+    runs.update_run(db, reply.id, status="error", session_id="ses_a", error="usage limit")
+    resume = runs.create_run(db, prompt="continue", parent_run_id=reply.id, session_id="ses_a")
+    runs.update_run(db, resume.id, status="finished", session_id="ses_a")
+    runs.append_event(db, resume.id, "text", {"text": "Zmieniłem timeout w conftest.py na 5 sekund."})
+    return first, resume
+
+
+def test_sessions_group_a_run_with_its_replies_newest_first(db):
+    first, resume = _session(db)
+    other = runs.create_run(db, prompt="write the weekly report")
+    found = runs.search_sessions(db)
+    assert [s["session"] for s in found] == [other.id, first.id]
+    session = found[1]
+    assert (session["title"], session["runs"], session["latest"].id) == ("fix the flaky login test", 3, resume.id)
+    assert session["snippet"] is None
+
+
+def test_search_finds_prompts_answers_errors_and_agent_text(db):
+    first, resume = _session(db)
+    runs.create_run(db, prompt="write the weekly report")
+    for query in ("FLAKY", "waited 2", "usage limit", "conftest", "Zmieniłem", "ZMIENIŁEM"):
+        found = runs.search_sessions(db, query)
+        assert [s["session"] for s in found] == [first.id], query
+        assert found[0]["latest"].id == resume.id and query.lower() in found[0]["snippet"].lower()
+    assert runs.search_sessions(db, "nothing like this") == []
+
+
+def test_search_treats_wildcards_as_text(db):
+    runs.create_run(db, prompt="rename a_b to c")
+    runs.create_run(db, prompt="rename axb to c")
+    assert [s["title"] for s in runs.search_sessions(db, "a_b")] == ["rename a_b to c"]
+    assert runs.search_sessions(db, "100%") == []
+
+
+def test_snippet_is_cut_around_the_match():
+    text = "x" * 200 + " the needle here " + "y" * 200
+    got = runs._snippet(text, "NEEDLE")
+    assert got.startswith("…") and got.endswith("…") and "the needle here" in got and len(got) < 160
+
+
+def test_search_survives_a_parent_loop_and_respects_the_limit(db):
+    a = runs.create_run(db, prompt="a")
+    b = runs.create_run(db, prompt="b", parent_run_id=a.id)
+    runs.update_run(db, a.id, parent_run_id=b.id)  # never happens, must not hang
+    for n in range(5):
+        runs.create_run(db, prompt=f"other {n}")
+    assert len(runs.search_sessions(db, limit=3)) == 3

@@ -33,6 +33,30 @@ export type Run = {
   finished_at: string | null
   attachments: Attachment[]
   change_id: string | null
+  /** The shell line that continues this session in a terminal (null when there is none) */
+  terminal_command?: string | null
+}
+
+/** A past session: a run with its replies and resumes. */
+export type RunSession = {
+  session: string
+  title: string
+  skill: string | null
+  runs: number
+  latest: Run
+  snippet: string | null
+}
+
+/** "3 runs, opencode, 2 Dec": the line under a found session. */
+export function sessionMeta(found: Pick<RunSession, 'runs' | 'latest'>): string {
+  const when = new Date(found.latest.queued_at)
+  return [
+    found.runs === 1 ? '1 run' : `${found.runs} runs`,
+    found.latest.backend ?? found.latest.backend_choice,
+    Number.isNaN(when.getTime()) ? '' : when.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }),
+  ]
+    .filter(Boolean)
+    .join(', ')
 }
 export type Attachment = { id: string; name: string; kind: 'text' | 'image' | 'pdf'; size: number; pages?: number }
 export type RunEvent = { seq: number; at: string; kind: string; data: any }
@@ -195,6 +219,7 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
 
 export const runsApi = {
   list: () => call<Run[]>('/api/runs'),
+  sessions: (q: string) => call<RunSession[]>(`/api/runs/sessions?q=${encodeURIComponent(q)}`),
   get: (id: string) => call<{ run: Run; events: RunEvent[] }>(`/api/runs/${id}`),
   create: (run: NewRun) => call<Run>('/api/runs', run),
   stop: (id: string) => call<Run>(`/api/runs/${id}/stop`, {}),

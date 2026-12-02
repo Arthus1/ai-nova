@@ -35,6 +35,10 @@ and listen for "hey NOVA". Everything runs on your machine unless you pick a clo
   room. Each run shows its steps ticking off, elapsed time, tokens and cost; Stop, Reply (same
   agent session), Resume after a failure, Restart. A run that fails on opencode is retried once
   on Claude; a Claude run that hits its usage limit is retried once on opencode.
+  **Find a past session** (above the list) searches every run's prompt, answer, error and agent text, and
+  groups a run with its replies and resumes (`GET /api/runs/sessions?q=`); a result opens the session's
+  newest run, where Reply continues it. A finished run also shows the shell line that continues it in a
+  terminal (`terminal_command`; none for local or Ollama runs, or when the run's folder is gone).
   Attach text, images or PDFs to a new run (Attach files, drop them on the form, or paste an
   image; 10 MB each, 10 per run). They are kept in `~/.local/share/nova/uploads/`; small text is
   put in the prompt, the rest is named by path, and a PDF also gets its text from `pdftotext`

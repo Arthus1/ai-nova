@@ -536,3 +536,43 @@ def test_a_pinned_machine_refuses_another_backend_and_says_so(cfg):
         assert post(client, "/api/runs", {"prompt": "hi", "backend": "cursor"}).status_code == 201
         schedule = post(client, "/api/schedules", {"prompt": "x", "cron": "0 9 * * *", "backend": "codex"})
         assert schedule.status_code == 400 and "every agent on cursor" in schedule.json()["error"]
+
+
+# -- finding and continuing a past session ----------------------------------------------
+
+def test_sessions_endpoint_finds_old_runs_past_the_list(env):
+    client, db, cfg = env
+    old = make(db, prompt="tune the wake word threshold")
+    runs.update_run(db, old.id, status="finished", backend="claude", session_id="2f1c9a6e-1111-4222-8333-444455556666")
+    for n in range(101):
+        make(db, prompt=f"filler {n}")
+    assert old.id not in {r["id"] for r in client.get("/api/runs").json()}
+    found = client.get("/api/runs/sessions", params={"q": "wake word"}).json()
+    assert [s["latest"]["id"] for s in found] == [old.id]
+    assert found[0]["runs"] == 1 and "wake word" in found[0]["snippet"]
+    assert found[0]["latest"]["terminal_command"].endswith("--resume 2f1c9a6e-1111-4222-8333-444455556666")
+    assert client.get("/api/runs/sessions", params={"limit": 0}).status_code == 200
+
+
+def test_terminal_command_per_agent(env, tmp_path):
+    client, db, cfg = env
+    folder = tmp_path / "my project"
+    folder.mkdir()
+    cases = {"claude": ("2f1c9a6e-1111-4222-8333-444455556666", "--resume"), "opencode": ("ses_9", "--session"),
+             "cursor": ("c-1", "--resume"), "codex": ("x-1", "resume")}
+    for backend, (sid, flag) in cases.items():
+        run = make(db, workspace=str(folder))
+        runs.update_run(db, run.id, status="finished", backend=backend, session_id=sid)
+        line = client.get(f"/api/runs/{run.id}").json()["run"]["terminal_command"]
+        assert line.startswith(f"cd '{folder}' && ") and line.endswith(f" {flag} {sid}"), line
+
+
+def test_no_terminal_command_without_a_usable_session(env, tmp_path):
+    client, db, _ = env
+    cases = [("claude", None, None), ("local", "s1", None), ("ollama", "s1", None),
+             ("opencode", "not-an-opencode-id", None), ("claude", "--evil", None),
+             ("claude", "s1", str(tmp_path / "gone"))]
+    for backend, sid, workspace in cases:
+        run = make(db, workspace=workspace)
+        runs.update_run(db, run.id, status="finished", backend=backend, session_id=sid)
+        assert client.get(f"/api/runs/{run.id}").json()["run"]["terminal_command"] is None, (backend, sid)

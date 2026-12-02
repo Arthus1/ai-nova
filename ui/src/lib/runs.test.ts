@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_ATTACH, MAX_ATTACH_BYTES, attachProblem, backendOptions, modelsFor, elapsed, fileSize, needsALook, timelineFrom, toBase64, type RunEvent, type RunnerInfo } from './runs'
+import { MAX_ATTACH, MAX_ATTACH_BYTES, attachProblem, backendOptions, modelsFor, elapsed, fileSize, needsALook, timelineFrom, toBase64, sessionMeta, type Run, type RunEvent, type RunnerInfo } from './runs'
 
 const ev = (seq: number, kind: string, data: any): RunEvent => ({ seq, at: '2026-11-17T10:00:00Z', kind, data })
 
@@ -103,5 +103,16 @@ describe('backend and model choices', () => {
 
   it('follows the pin whatever was chosen before', () => {
     expect(modelsFor({ ...info, pin: 'cursor' }, 'opencode')).toEqual(['auto'])
+  })
+})
+
+describe('sessionMeta', () => {
+  const latest = { queued_at: '2026-11-03T10:00:00Z', backend: 'opencode', backend_choice: 'auto' } as Run
+  it('counts the runs and names the agent', () => {
+    expect(sessionMeta({ runs: 3, latest })).toMatch(/^3 runs, opencode, /)
+    expect(sessionMeta({ runs: 1, latest: { ...latest, backend: null } })).toMatch(/^1 run, auto, /)
+  })
+  it('leaves out a date it cannot read', () => {
+    expect(sessionMeta({ runs: 2, latest: { ...latest, queued_at: 'nope' } })).toBe('2 runs, opencode')
   })
 })

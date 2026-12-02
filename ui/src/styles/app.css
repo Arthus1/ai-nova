@@ -421,6 +421,12 @@ button.link { background: none; border: 0; padding: 0; color: var(--gold); text-
 .runs-list li button[aria-current] { box-shadow: inset 3px 0 0 var(--gold); }
 .runs-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .runs-meta { grid-column: 2; color: var(--haze); font-size: var(--text-s); }
+.runs-snippet { grid-column: 2; color: var(--haze); font-size: var(--text-s); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.runs-find {
+  display: block; width: calc(100% - 1rem); margin: 0 0.5rem 0.8rem; background: var(--dusk);
+  border: 1px solid var(--rim-strong); border-radius: var(--radius); padding: 0.45rem 0.75rem;
+}
+.runs-find:focus-visible { outline: none; border-color: var(--gold); }
 
 .run-status { font-size: var(--text-s); font-weight: 600; color: var(--haze); white-space: nowrap; }
 .run-status[data-status='running'], .run-status[data-status='cancelling'] { color: var(--gold); }
@@ -456,6 +462,9 @@ button.link { background: none; border: 0; padding: 0; color: var(--gold); text-
 }
 .run-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
 .run-actions .composer-send, .run-actions .composer-stop { padding: 0.5rem 1rem; }
+.run-terminal { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.6rem; color: var(--haze); font-size: var(--text-s); max-width: 60rem; }
+.run-terminal code { background: var(--dusk); border: 1px solid var(--rim); border-radius: var(--radius); padding: 0.2rem 0.5rem; overflow-wrap: anywhere; color: inherit; }
+.run-terminal .quiet { padding: 0.2rem 0.7rem; font-size: var(--text-s); }
 .run-reply { display: flex; gap: 0.5rem; flex: 1; min-width: 16rem; max-width: 40rem; }
 .run-reply input, .new-run input, .new-run textarea, .new-run select {
   width: 100%; background: var(--dusk); border: 1px solid var(--rim-strong); border-radius: var(--radius); padding: 0.5rem 0.75rem;

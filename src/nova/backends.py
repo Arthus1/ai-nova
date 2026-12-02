@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 from collections.abc import Callable
 from pathlib import Path
 
@@ -232,3 +233,23 @@ def agent_command(run: Run, backend: str, cfg: Config, run_dir: Path,
         env.update({"ANTHROPIC_BASE_URL": cfg.ollama_url, "ANTHROPIC_AUTH_TOKEN": "ollama",
                     "ANTHROPIC_API_KEY": ""})
     return argv, env
+
+
+def terminal_command(run: Run, cfg: Config) -> str | None:
+    """The shell line that continues this run's agent session in a terminal, or None when there is none
+    (no session, a local or Ollama run, or a folder that is gone: the agents keep sessions per folder)."""
+    backend = run.backend
+    if not valid_session(run.session_id) or backend not in ("claude", "opencode", "cursor", "codex"):
+        return None
+    if backend == "opencode" and not run.session_id.startswith("ses_"):
+        return None
+    if run.workspace:
+        folder = Path(run.workspace)
+        if not folder.is_dir():
+            return None
+    else:
+        folder = cfg.runs_workspace if cfg.runs_workspace and Path(cfg.runs_workspace).is_dir() else Path.home()
+    sid = run.session_id
+    argv = {"claude": [cfg.claude_bin, "--resume", sid], "opencode": [cfg.runs_opencode_bin, "--session", sid],
+            "cursor": [cfg.cursor_bin, "--resume", sid], "codex": [cfg.codex_bin, "resume", sid]}[backend]
+    return f"cd {shlex.quote(str(folder))} && {shlex.join(argv)}"

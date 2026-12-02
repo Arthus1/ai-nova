@@ -132,6 +132,13 @@ While it runs, the run page shows every step the agent takes, the model, tokens,
 got an agent session) or restarted from scratch. On *Automatic*, an opencode run that fails or returns nothing is
 retried once on Claude, and a Claude run that hits its usage limit is retried once on opencode. Two runs go at the same time (`[runs] max_parallel`); the rest wait their turn.
 
+**Finding an old session.** The list shows the newest 100 runs; **Find a past session** above it searches all of
+them: the prompts, the answers, the errors and what the agent wrote. A run with its replies and resumes is one
+session, so each result shows how many runs it has and opens the newest one: Reply continues it (Resume when
+that run failed or was stopped). A
+finished run also shows the command that continues the session in a terminal (`cd <folder> && claude --resume
+<id>`, or opencode's `--session`, Cursor's `--resume`, `codex resume`), with a Copy button.
+
 ### Projects: one change across several repos
 
 Many tasks touch more than one repo: a command-line tool, the API it reports to and the web page that shows the

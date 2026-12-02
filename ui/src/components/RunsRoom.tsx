@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { skillsLabel } from '../lib/skillpick'
-import { cost, elapsed, STATUS_WORDS, type Run, type RunnerInfo } from '../lib/runs'
+import { cost, elapsed, runsApi, sessionMeta, STATUS_WORDS, type Run, type RunnerInfo, type RunSession } from '../lib/runs'
 import { NewRunForm } from './NewRunForm'
 import { ProjectsPanel } from './ProjectsPanel'
 import { RunDetail } from './RunDetail'
@@ -31,6 +31,43 @@ export function RunsRoom({ runs, runner, ollamaModels, openId, onOpen, onChanged
   }, [])
   const [tab, setTab] = useState<'runs' | 'schedules' | 'projects'>('runs')
   const [, tick] = useState(0)
+  const [query, setQuery] = useState('')
+  const [found, setFound] = useState<RunSession[] | null>(null)
+  const [searchError, setSearchError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const q = query.trim()
+    if (!q) {
+      setFound(null)
+      setSearchError(null)
+      return
+    }
+    let gone = false
+    setFound(null)
+    const timer = window.setTimeout(() => {
+      runsApi
+        .sessions(q)
+        .then((list) => {
+          if (!gone) {
+            setFound(list)
+            setSearchError(null)
+          }
+        })
+        .catch((err: unknown) => {
+          if (!gone) setSearchError(err instanceof Error ? err.message : 'Search failed')
+        })
+    }, 250)
+    return () => {
+      gone = true
+      window.clearTimeout(timer)
+    }
+  }, [query])
+
+  const open = (id: string) => {
+    setCreating(false)
+    setFront(true)
+    onOpen(id)
+  }
 
   useEffect(() => {
     if (!runs.some((r) => r.status === 'running')) return
@@ -93,7 +130,45 @@ export function RunsRoom({ runs, runner, ollamaModels, openId, onOpen, onChanged
               ? `Runner: ${runner.slots_in_use} of ${runner.max_parallel} slots in use${runner.draining ? ', finishing up before it stops' : ''}`
               : 'Runner not running. Start it with: uv run nova runner'}
         </p>
-        {runs.length === 0 ? (
+        <label className="visually-hidden" htmlFor="runs-find">Find a past session</label>
+        <input
+          id="runs-find"
+          className="runs-find"
+          type="search"
+          value={query}
+          placeholder="Find a past session"
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <p className="visually-hidden" role="status">
+          {query.trim() && found !== null ? `${found.length} sessions found` : ''}
+        </p>
+        {query.trim() ? (
+          searchError ? (
+            <p className="rail-empty">{searchError}</p>
+          ) : found === null ? (
+            <p className="rail-empty">Searching…</p>
+          ) : found.length === 0 ? (
+            <p className="rail-empty">No session mentions that.</p>
+          ) : (
+            <ul aria-label="Sessions found">
+              {found.map((s) => (
+                <li key={s.session}>
+                  <button
+                    type="button"
+                    aria-current={openId === s.latest.id ? 'true' : undefined}
+                    title="Open the newest run of this session: reply there to continue it"
+                    onClick={() => open(s.latest.id)}
+                  >
+                    <span className="run-status" data-status={s.latest.status}>{STATUS_WORDS[s.latest.status]}</span>
+                    <span className="runs-title">{s.skill ? `${skillsLabel(s.skill)}: ${s.title}` : s.title}</span>
+                    <span className="runs-meta">{sessionMeta(s)}</span>
+                    {s.snippet && <span className="runs-snippet">{s.snippet}</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )
+        ) : runs.length === 0 ? (
           <p className="rail-empty">No runs yet. Start one here, or with the Run button in the Brain room.</p>
         ) : (
           <ul>
@@ -102,11 +177,7 @@ export function RunsRoom({ runs, runner, ollamaModels, openId, onOpen, onChanged
                 <button
                   type="button"
                   aria-current={openId === run.id ? 'true' : undefined}
-                  onClick={() => {
-                    setCreating(false)
-                    setFront(true)
-                    onOpen(run.id)
-                  }}
+                  onClick={() => open(run.id)}
                 >
                   <span className="run-status" data-status={run.status}>{STATUS_WORDS[run.status]}</span>
                   <span className="runs-title">{run.skill ? `${skillsLabel(run.skill)}: ${run.prompt}` : run.prompt}</span>

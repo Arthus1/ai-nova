@@ -16,7 +16,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from . import __version__, auth, authapi, backlogapi, commands, connections, homeapi, kitchenapi, memapi, overview, playerapi, projects, runs, runskills, schedules, skillapi, skillscan, system, uploads, usage, voiceapi
-from .backends import CHOICES, RunRefused, check_pin, valid_model
+from .backends import CHOICES, RunRefused, check_pin, terminal_command, valid_model
 from .chat import skill_names
 from .runner import record_receipt
 from .brain import BrainError, Shelf
@@ -380,7 +380,7 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
     def run_json(run: runs.Run, alerts: dict | None = None) -> dict:
         alerts = runs.alerts(db, [run.id]) if alerts is None else alerts
         return {**run.as_dict(), "attachments": [public_upload(m) for m in run.attachment_list()],
-                "alerts": alerts.get(run.id, [])}
+                "alerts": alerts.get(run.id, []), "terminal_command": terminal_command(run, cfg)}
 
     def public_upload(meta: dict) -> dict:
         """What the page sees of an upload: no host paths."""
@@ -559,6 +559,14 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
     async def run_skills():
         """The skills a run can use, with a one-line summary each (the New run picker)."""
         return JSONResponse(await asyncio.to_thread(runskills.catalog, cfg), headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/runs/sessions")
+    async def run_sessions(q: str = "", limit: int = 50):
+        """Past sessions (a run with its replies and resumes), newest first; `q` finds the ones that mention it."""
+        found = runs.search_sessions(db, q[:200], max(1, min(limit, 200)))
+        every = runs.alerts(db, [s["latest"].id for s in found])
+        return JSONResponse([{**s, "latest": run_json(s["latest"], every)} for s in found],
+                            headers={"Cache-Control": "no-store"})
 
     @app.get("/api/runs")
     async def list_runs():

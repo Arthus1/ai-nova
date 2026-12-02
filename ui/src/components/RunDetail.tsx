@@ -46,6 +46,7 @@ export function RunDetail({ runId, onOpenRun, onStatus }: Props) {
   const [events, setEvents] = useState<RunEvent[]>([])
   const [error, setError] = useState<string | null>(null)
   const [reply, setReply] = useState('')
+  const [copied, setCopied] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [, tick] = useState(0)
   const scrollRef = useRef<HTMLElement>(null)
@@ -229,6 +230,26 @@ export function RunDetail({ runId, onOpenRun, onStatus }: Props) {
           </form>
         )}
       </footer>
+      {isFinal(run) && run.terminal_command && (
+        <p className="run-terminal">
+          <span>Or continue it in a terminal:</span>
+          <code>{run.terminal_command}</code>
+          <button
+            type="button"
+            className="quiet"
+            onClick={() => {
+              const done = (ok: boolean) => {
+                setCopied(ok ? 'Copied' : 'Select it and copy')
+                window.setTimeout(() => setCopied(null), 2000)
+              }
+              if (navigator.clipboard) navigator.clipboard.writeText(run.terminal_command ?? '').then(() => done(true), () => done(false))
+              else done(false)
+            }}
+          >
+            {copied ?? 'Copy'}
+          </button>
+        </p>
+      )}
     </article>
   )
 }
