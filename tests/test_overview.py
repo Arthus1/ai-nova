@@ -7,7 +7,7 @@ def test_overview_counts_nova_runs(cfg):
     a = runs.create_run(db, prompt="tidy", skill="graft")
     runs.update_run(db, a.id, status="finished", started_at="2026-11-17T08:00:00.000000Z",
                     finished_at="2026-11-17T08:02:00.000000Z", cost_usd=0.0, session_id="ns1")
-    db.execute("INSERT INTO conversations VALUES ('c', 't', '2026', '2026')")
+    db.execute("INSERT INTO conversations(id, title, created_at, updated_at) VALUES ('c', 't', '2026', '2026')")
     db.execute("INSERT INTO turns(conversation_id, route, question, answer, timings, model, status, created_at) "
                "VALUES ('c','chat','q','a','{\"first_token_ms\": 1000}','qwen3.5:9b','ok', datetime('now'))")
     db.execute("INSERT INTO turns(conversation_id, route, question, answer, timings, model, status, created_at) "

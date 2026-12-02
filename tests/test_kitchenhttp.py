@@ -30,7 +30,7 @@ def test_schema_v8_tables(tmp_path):
     db = open_db(tmp_path / "n.db")
     names = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"kitchen_cache", "kitchen_plan", "kitchen_shopping"} <= names
-    assert db.execute("PRAGMA user_version").fetchone()[0] == 10
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 11
 
 
 class FakeTime:

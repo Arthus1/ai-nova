@@ -21,7 +21,8 @@ from .backends import CHOICES, RunRefused, check_pin, terminal_command, valid_mo
 from .chat import skill_names
 from .runner import record_receipt
 from .brain import BrainError, Shelf
-from .chat import SCOPES, Deps, run_turn, without_chat_prefix
+from .chat import (CONVERSATION_SOURCES, SCOPES, Deps, delete_conversations, deletable_conversations, run_turn,
+                   without_chat_prefix)
 from .config import Config
 from .index import Index
 from .memapi import ensure_token, token_ok
@@ -299,11 +300,17 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
         scope = body.get("scope", "brain")
         if scope not in SCOPES:
             return _error(400, f"scope must be one of: {', '.join(SCOPES)}")
+        source = body.get("source", "you")
+        if source not in CONVERSATION_SOURCES:
+            return _error(400, f"source must be one of: {', '.join(CONVERSATION_SOURCES)}")
         outbound.begin_turn()
 
         async def events():
             async for name, data in run_turn(deps, conversation_id, text, run=body.get("run") is True,
                                                answer=body.get("answer") is True, scope=scope, skill=skill):
+                if name == "conversation" and source != "you":  # preflight's test question: its own conversation
+                    db.execute("UPDATE conversations SET source = ? WHERE id = ?", (source, data["id"]))
+                    db.commit()
                 yield f"event: {name}\ndata: {json.dumps(data)}\n\n"
 
         return StreamingResponse(events(), media_type="text/event-stream",
@@ -347,11 +354,32 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
     @app.get("/api/conversations")
     async def conversations():
         rows = db.execute(
-            "SELECT c.id, c.title, c.updated_at, count(t.id) AS turns FROM conversations c "
+            "SELECT c.id, c.title, c.updated_at, c.source, count(t.id) AS turns FROM conversations c "
             "LEFT JOIN turns t ON t.conversation_id = c.id GROUP BY c.id "
             "ORDER BY c.updated_at DESC, c.rowid DESC LIMIT 200"
         ).fetchall()
         return [dict(row) for row in rows]
+
+    @app.post("/api/conversations/delete")
+    async def delete_conversations_now(request: Request):
+        """Clean up conversations: {"scope": "automated" | "all"} or {"ids": [...]}; "dry_run": true only counts.
+        A conversation waiting for a yes is kept (`kept`, with why)."""
+        body = await _body(request)
+        if body is None:
+            return _error(400, "the body must be a JSON object")
+        scope, ids = body.get("scope"), body.get("ids")
+        if scope is not None and scope not in ("automated", "all"):
+            return _error(400, "scope must be automated or all")
+        if scope is None and not (isinstance(ids, list) and ids and len(ids) <= 5000
+                                  and all(isinstance(i, str) for i in ids)):
+            return _error(400, "give a scope or a list of conversation ids")
+        waiting = {c for c, p in deps.pending.items()  # a yes-question past its two minutes waits no more
+                   if p and time.time() - p.created <= commands.PENDING_S}
+        delete, kept = deletable_conversations(db, waiting, scope, None if scope else ids)
+        if body.get("dry_run") is True:
+            return {"deleted": 0, "would_delete": len(delete), "kept": kept, "ids": []}
+        done = delete_conversations(db, delete)
+        return {"deleted": len(done), "kept": kept, "ids": done}
 
     @app.get("/api/conversations/{conversation_id}")
     async def conversation(conversation_id: str):

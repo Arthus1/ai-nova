@@ -52,35 +52,6 @@ export const isAutomated = (run: Pick<Run, 'source'>) => !!run.source && run.sou
 
 export type Cleanup = { deleted: number; would_delete?: number; kept: { id: string; why: string }[]; ids: string[] }
 
-// The width of the Runs list, dragged by the owner and kept in this browser.
-const LIST_WIDTH_KEY = 'nova.runsListWidth'
-export const LIST_MIN = 240
-export const LIST_DEFAULT = 352
-
-/** Keep the list between LIST_MIN and 70% of the room (the run beside it keeps the rest). */
-export function clampListWidth(px: number, room: number): number {
-  const max = Math.max(LIST_MIN, Math.round(room * 0.7))
-  return Math.round(Math.min(Math.max(px, LIST_MIN), max))
-}
-
-export function loadListWidth(): number | null {
-  try {
-    const n = Number(window.localStorage.getItem(LIST_WIDTH_KEY))
-    return Number.isFinite(n) && n > 0 ? n : null
-  } catch {
-    return null
-  }
-}
-
-export function saveListWidth(px: number | null): void {
-  try {
-    if (px === null) window.localStorage.removeItem(LIST_WIDTH_KEY)
-    else window.localStorage.setItem(LIST_WIDTH_KEY, String(px))
-  } catch {
-    // private window or blocked storage: the width just isn't remembered
-  }
-}
-
 /** A past session: a run with its replies and resumes. */
 export type RunSession = {
   session: string

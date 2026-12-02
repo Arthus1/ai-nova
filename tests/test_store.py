@@ -11,7 +11,7 @@ def test_creates_schema(tmp_path):
     db = open_db(tmp_path / "sub" / "nova.db")
     names = {r["name"] for r in db.execute("SELECT name FROM sqlite_master")}
     assert TABLES <= names
-    assert db.execute("PRAGMA user_version").fetchone()[0] == 10
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 11
 
 
 def test_reopen_is_idempotent(tmp_path):
@@ -53,7 +53,7 @@ def test_schema_v2_from_v1(tmp_path):
     db = open_db(path)
     names = {r["name"] for r in db.execute("SELECT name FROM sqlite_master")}
     assert {"runs", "run_events", "runner_heartbeat"} <= names
-    assert db.execute("PRAGMA user_version").fetchone()[0] == 10
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 11
     assert db.execute("SELECT id FROM conversations").fetchone()["id"] == "c1"
 
 
@@ -89,6 +89,32 @@ def test_v10_sorts_existing_runs_by_who_started_them(tmp_path):
     got = dict(db.execute("SELECT id, source FROM runs").fetchall())
     assert got == {"r-000001": "schedule", "r-000002": "schedule", "r-000003": "review", "r-000004": "script",
                    "r-000005": "check", "r-000006": "check", "r-000007": "you", "r-000008": "schedule"}
+
+
+def test_v11_tags_preflights_own_conversations(tmp_path):
+    import sqlite3
+
+    from nova.store import MIGRATIONS
+
+    path = tmp_path / "nova.db"
+    con = sqlite3.connect(path)
+    for step in range(1, 11):
+        con.executescript(MIGRATIONS[step])
+    con.execute("PRAGMA user_version=10")
+    talks = {"c1": ["good morning"], "c2": ["What do we know about nova?"],
+             "c3": ["remember that NOVA preflight marker ab12 is a temporary test fact", "what is the preflight marker ab12?"],
+             "c4": ["good morning", "what should I cook tonight"],  # the owner went on talking: theirs
+             "c5": ["turn off the kitchen light"], "c6": [],
+             "c7": ["what do we know about my garden?"]}  # not preflight's wording: case counts
+    for cid, questions in talks.items():
+        con.execute("INSERT INTO conversations VALUES (?, 't', 'x', 'x')", (cid,))
+        for q in questions:
+            con.execute("INSERT INTO turns(conversation_id, route, question, status, created_at) VALUES (?, 'chat', ?, 'ok', 'x')",
+                        (cid, q))
+    con.commit()
+    con.close()
+    got = dict(open_db(path).execute("SELECT id, source FROM conversations").fetchall())
+    assert got == {"c1": "check", "c2": "check", "c3": "check", "c4": "you", "c5": "you", "c6": "you", "c7": "you"}
 
 
 def test_a_failing_step_changes_nothing_and_the_next_start_retries(tmp_path, monkeypatch):

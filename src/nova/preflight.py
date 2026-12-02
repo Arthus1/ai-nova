@@ -616,7 +616,7 @@ async def _chat(client: httpx.AsyncClient, base_url: str, text: str,
     result: dict = {"route": None, "sources": [], "answer": "", "done": None, "error": None,
                     "receipt": None, "conversation": conversation_id}
     async with client.stream("POST", f"{base_url}/api/chat",
-                             json={"text": text, "conversation_id": conversation_id}) as response:
+                             json={"text": text, "conversation_id": conversation_id, "source": "check"}) as response:
         if response.status_code != 200:
             result["error"] = f"the core answered {response.status_code}"
             return result

@@ -611,6 +611,11 @@ export function App() {
               setRoom('brain')
               window.setTimeout(() => openNode(id), 50)
             }}
+            onDeleted={(ids) => {
+              if (conversationId && ids.includes(conversationId)) setConversationId(null)
+              if (shownConversation && ids.includes(shownConversation)) setShownConversation(null)
+              api.conversations().then(setRecent, () => {})
+            }}
           />
         </main>
       )}

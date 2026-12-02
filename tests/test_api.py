@@ -1,4 +1,6 @@
 import json
+import time
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -211,3 +213,49 @@ def test_overview_routes(client, app_parts, tmp_path, monkeypatch):
     assert {"tiles", "daily", "recent", "top_skills", "chat", "memory", "sources"} <= set(numbers)
     spend = client.get("/api/overview/usage").json()
     assert set(spend["periods"]) == {"today", "week", "month"} and len(spend["daily"]) == 14
+
+
+def conv_of(response):
+    return parse_sse(response.text)[0][1]["id"]
+
+
+def test_preflight_marks_its_own_conversations(client):
+    mine = conv_of(chat(client, "where do backups go?"))
+    check = conv_of(client.post("/api/chat", json={"text": "good morning", "source": "check"}))
+    sources = {c["id"]: c["source"] for c in client.get("/api/conversations").json()}
+    assert sources == {mine: "you", check: "check"}
+    assert client.post("/api/chat", json={"text": "hi", "source": "schedule"}).status_code == 400
+
+
+def test_cleaning_up_conversations(client, app_parts):
+    app = app_parts[0]
+    mine = conv_of(chat(client, "where do backups go?"))
+    checks = [conv_of(client.post("/api/chat", json={"text": "good morning", "source": "check"})) for _ in range(2)]
+    other = conv_of(chat(client, "what is NOVA?"))
+    db = app.state.deps.db
+    db.execute("INSERT INTO runs(id, prompt, conversation_id, queued_at) VALUES ('r-0000aa', 'x', ?, 'x')", (mine,))
+    db.commit()
+
+    dry = client.post("/api/conversations/delete", json={"scope": "automated", "dry_run": True}).json()
+    assert dry == {"deleted": 0, "would_delete": 2, "kept": [], "ids": []}
+    assert len(client.get("/api/conversations").json()) == 4  # a dry run deletes nothing
+    done = client.post("/api/conversations/delete", json={"scope": "automated"}).json()
+    assert done["deleted"] == 2 and sorted(done["ids"]) == sorted(checks)
+    assert {c["id"] for c in client.get("/api/conversations").json()} == {mine, other}
+    assert db.execute("SELECT count(*) FROM turns WHERE conversation_id IN (?, ?)", checks).fetchone()[0] == 0
+
+    app.state.deps.pending[mine] = SimpleNamespace(created=time.time() - 600)  # expired: waits no more
+    app.state.deps.pending[other] = SimpleNamespace(created=time.time())  # a question waiting for a yes there
+    picked = client.post("/api/conversations/delete", json={"ids": [mine, other, "nope"]}).json()
+    assert picked["ids"] == [mine] and picked["kept"] == [{"id": other, "why": "it is waiting for your yes"}]
+    # the run started from it stays, without the link
+    assert db.execute("SELECT conversation_id FROM runs WHERE id = 'r-0000aa'").fetchone()[0] is None
+    assert client.get(f"/api/conversations/{mine}").status_code == 404
+    app.state.deps.pending.pop(mine)  # (a stand-in, not a real question)
+    # a deleted conversation's id starts a new conversation next time
+    assert conv_of(chat(client, "again", mine)) != mine
+
+    app.state.deps.pending.clear()
+    assert client.post("/api/conversations/delete", json={"scope": "all"}).json()["deleted"] == 2
+    for bad in ({}, {"scope": "some"}, {"ids": []}, {"ids": [1]}, {"ids": "c1"}):
+        assert client.post("/api/conversations/delete", json=bad).status_code == 400

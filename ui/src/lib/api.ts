@@ -45,7 +45,9 @@ export type Timings = {
   trimmed: number
 }
 
-export type ConversationSummary = { id: string; title: string; updated_at: string; turns: number }
+/** source: who started it, you or check (preflight's test questions) */
+export type ConversationSummary = { id: string; title: string; updated_at: string; turns: number; source?: 'you' | 'check' }
+export type ConversationCleanup = { deleted: number; would_delete?: number; kept: { id: string; why: string }[]; ids: string[] }
 export type Turn = {
   id: number
   route: string
@@ -85,4 +87,6 @@ export const api = {
   loadBrain: () => call<BrainInfo>('/api/brain/load', {}),
   conversations: () => call<ConversationSummary[]>('/api/conversations'),
   conversation: (id: string) => call<ConversationDetail>(`/api/conversations/${encodeURIComponent(id)}`),
+  deleteConversations: (body: { scope: 'automated' | 'all' } | { ids: string[] }, dryRun = false) =>
+    call<ConversationCleanup>('/api/conversations/delete', { ...body, dry_run: dryRun }),
 }

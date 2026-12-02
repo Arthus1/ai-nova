@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_ATTACH, MAX_ATTACH_BYTES, attachProblem, backendOptions, modelsFor, elapsed, fileSize, needsALook, timelineFrom, toBase64, sessionMeta, clampListWidth, isAutomated, LIST_MIN, type Run, type RunEvent, type RunnerInfo } from './runs'
+import { MAX_ATTACH, MAX_ATTACH_BYTES, attachProblem, backendOptions, modelsFor, elapsed, fileSize, needsALook, timelineFrom, toBase64, sessionMeta, isAutomated, type Run, type RunEvent, type RunnerInfo } from './runs'
+import { clampListWidth, LIST_MIN } from './listWidth'
 
 const ev = (seq: number, kind: string, data: any): RunEvent => ({ seq, at: '2026-11-17T10:00:00Z', kind, data })
 
@@ -123,6 +124,7 @@ describe('the run list width', () => {
     expect(clampListWidth(500, 1400)).toBe(500)
     expect(clampListWidth(1300, 1400)).toBe(980)
     expect(clampListWidth(900, 300)).toBe(LIST_MIN) // a tiny room never pushes it below the minimum
+    expect(clampListWidth(700, 900)).toBe(520) // the open side keeps OPEN_MIN (380) of a 900 px room
   })
 })
 

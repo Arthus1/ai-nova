@@ -51,8 +51,9 @@ in its corner (or use "Arrange cards" and the arrows); the order is kept in your
 
 ![The Overview: connections, runs and the machine](docs/images/overview.png)
 
-**And more:** every conversation kept with its sources and timings, a music and video player, a Backlog in your
-notes, and twelve colour themes.
+**And more:** every conversation kept with its sources and timings (the list resizes like the runs', and **Clean up**
+deletes the ones preflight's checks left behind, all of them, or the ones you pick), a music and video player, a
+Backlog in your notes, and twelve colour themes.
 
 ![Conversations, each answer with its sources](docs/images/conversations.png)
 ![Themes](docs/images/themes.png)

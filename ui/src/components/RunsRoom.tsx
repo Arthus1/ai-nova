@@ -1,16 +1,11 @@
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useState } from 'react'
 import { skillsLabel } from '../lib/skillpick'
 import {
-  clampListWidth,
   cost,
   elapsed,
   isAutomated,
   isFinal,
-  LIST_DEFAULT,
-  LIST_MIN,
-  loadListWidth,
   runsApi,
-  saveListWidth,
   sessionMeta,
   SOURCE_LABEL,
   STATUS_WORDS,
@@ -18,6 +13,7 @@ import {
   type RunnerInfo,
   type RunSession,
 } from '../lib/runs'
+import { useListResize } from './ListResizer'
 import { NewRunForm } from './NewRunForm'
 import { ProjectsPanel } from './ProjectsPanel'
 import { RunDetail } from './RunDetail'
@@ -80,47 +76,7 @@ export function RunsRoom({ runs, runner, ollamaModels, openId, onOpen, onChanged
     }
   }, [query])
 
-  // the list's width: dragged on the line between it and the run, or with the arrow keys there
-  const room = useRef<HTMLDivElement>(null)
-  const [listWidth, setListWidth] = useState<number | null>(() => loadListWidth())
-  const roomWidth = () => room.current?.getBoundingClientRect().width ?? window.innerWidth
-  const resizeTo = (px: number | null) => {
-    const next = px === null ? null : clampListWidth(px, roomWidth())
-    setListWidth(next)
-    saveListWidth(next)
-  }
-  const startDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return
-    event.preventDefault()
-    const left = room.current?.getBoundingClientRect().left ?? 0
-    const handle = event.currentTarget
-    handle.setPointerCapture(event.pointerId)
-    const move = (e: PointerEvent) => setListWidth(clampListWidth(e.clientX - left, roomWidth()))
-    const stop = (e: PointerEvent) => {
-      handle.removeEventListener('pointermove', move)
-      handle.removeEventListener('pointerup', stop)
-      handle.removeEventListener('pointercancel', stop)
-      resizeTo(e.clientX - left)
-    }
-    handle.addEventListener('pointermove', move)
-    handle.addEventListener('pointerup', stop)
-    handle.addEventListener('pointercancel', stop)
-  }
-  // the room's and the list's real widths: a saved width is clamped to the room it is shown in, and the
-  // separator reports the list's real width (the default is set by CSS per screen size)
-  const listEl = useRef<HTMLDivElement>(null)
-  const [sizes, setSizes] = useState({ room: 0, list: LIST_DEFAULT })
-  useEffect(() => {
-    const el = room.current
-    if (!el || typeof ResizeObserver === 'undefined') return
-    const watch = new ResizeObserver(() =>
-      setSizes({ room: el.getBoundingClientRect().width, list: listEl.current?.getBoundingClientRect().width ?? LIST_DEFAULT }),
-    )
-    watch.observe(el)
-    return () => watch.disconnect()
-  }, [tab]) // the room exists only on the Runs tab
-  const fitted = listWidth === null ? null : sizes.room ? clampListWidth(listWidth, sizes.room) : listWidth
-  const width = Math.round(fitted ?? sizes.list)
+  const resize = useListResize('nova.runsListWidth', 'Resize the run list', tab) // the room exists only on the Runs tab
 
   // cleaning up: pick runs, or delete every automated / finished one at once (the server keeps live ones)
   const [cleaning, setCleaning] = useState(false)
@@ -209,12 +165,12 @@ export function RunsRoom({ runs, runner, ollamaModels, openId, onOpen, onChanged
   return (
     <div
       className="runs"
-      ref={room}
+      ref={resize.room}
       data-front={front || undefined}
-      data-wide={(fitted ?? 0) >= 420 || undefined}
-      style={fitted === null ? undefined : ({ '--runs-list-w': `${fitted}px` } as CSSProperties)}
+      data-wide={resize.wide || undefined}
+      style={resize.style}
     >
-      <div className="runs-list" ref={listEl}>
+      <div className="runs-list" ref={resize.list}>
         <div className="runs-list-head">
           {tabs}
           <span className="runs-head-actions">
@@ -343,28 +299,7 @@ export function RunsRoom({ runs, runner, ollamaModels, openId, onOpen, onChanged
           </ul>
         )}
       </div>
-      <div
-        className="runs-resize"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Resize the run list"
-        aria-valuemin={LIST_MIN}
-        aria-valuenow={width}
-        aria-valuemax={sizes.room ? clampListWidth(Infinity, sizes.room) : undefined}
-        tabIndex={0}
-        title="Drag to resize; double-click to reset"
-        onPointerDown={startDrag}
-        onDoubleClick={() => resizeTo(null)}
-        onKeyDown={(e) => {
-          if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-            e.preventDefault()
-            resizeTo(width + (e.key === 'ArrowRight' ? 32 : -32))
-          } else if (e.key === 'Home') {
-            e.preventDefault()
-            resizeTo(null)
-          }
-        }}
-      />
+      {resize.separator}
       <div className="runs-pane">
         <button type="button" className="runs-back quiet" onClick={() => setFront(false)}>All runs</button>
         {creating ? (

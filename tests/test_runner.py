@@ -310,7 +310,7 @@ async def test_drain_then_second_signal_kills(cfg, db, agents):
 
 async def test_chat_run_adds_receipt_turn(cfg, db, agents):
     agents.script("claude", {"lines": claude_lines(text="First line.\n\nThe last paragraph.")})
-    db.execute("INSERT INTO conversations VALUES ('c1', 't', '2026', '2026')")
+    db.execute("INSERT INTO conversations(id, title, created_at, updated_at) VALUES ('c1', 't', '2026', '2026')")
     db.commit()
     run = runs.create_run(db, prompt="tidy up", backend_choice="claude", conversation_id="c1")
     await run_one(cfg, db)
@@ -322,7 +322,7 @@ async def test_chat_run_adds_receipt_turn(cfg, db, agents):
 
 async def test_failed_chat_run_says_so(cfg, db, agents):
     agents.script("claude", {"lines": [], "stderr": "Error: not logged in", "exit": 1})
-    db.execute("INSERT INTO conversations VALUES ('c1', 't', '2026', '2026')")
+    db.execute("INSERT INTO conversations(id, title, created_at, updated_at) VALUES ('c1', 't', '2026', '2026')")
     db.commit()
     run = runs.create_run(db, prompt="x", backend_choice="claude", conversation_id="c1")
     await run_one(cfg, db)

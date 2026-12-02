@@ -28,7 +28,10 @@ and listen for "hey NOVA". Everything runs on your machine unless you pick a clo
 - **Brain switch.** Any model installed in Ollama, or Claude (haiku, sonnet, opus) through the
   Claude Code CLI on your subscription. A Claude brain is marked "in the cloud" and lasts until
   you switch back or NOVA restarts.
-- **Talks.** Every conversation, with sources and timings per answer.
+- **Talks.** Every conversation, with sources and timings per answer. The list can be dragged wider (kept in the
+  browser). Each conversation records who started it (`source`: you, or check for `nova preflight`'s test questions);
+  **Clean up** deletes all preflight ones, all of them or picked ones with their turns (`POST /api/conversations/delete`,
+  `scope` or `ids`, `dry_run` to count), never one with a question waiting for a yes.
 - **Runs**. Agent runs on opencode (default), Claude, or Claude Code on a local Ollama
   model, executed by NOVA's own runner. Start one with the **Run** button (Ctrl+Enter), with
   "start a run: …", "/run …" or "/<skill> …" (these ask once before starting), or from the Runs

@@ -248,6 +248,45 @@ def _conversation(db: sqlite3.Connection, conversation_id: str | None, text: str
     return new_id, True
 
 
+CONVERSATION_SOURCES = ("you", "check")  # check: preflight's test questions
+
+
+def deletable_conversations(db: sqlite3.Connection, waiting: set[str], scope: str | None = None,
+                            ids: list[str] | None = None) -> tuple[list[str], list[dict]]:
+    """The conversations a clean-up would delete, and the ones it keeps with why. `scope`: "automated" (preflight's)
+    or "all"; else `ids`. `waiting`: conversations with a question waiting for a yes, which are kept."""
+    if scope == "automated":
+        found = [r[0] for r in db.execute("SELECT id FROM conversations WHERE source != 'you'")]
+    elif scope == "all":
+        found = [r[0] for r in db.execute("SELECT id FROM conversations")]
+    else:
+        found = []
+        wanted = list(dict.fromkeys(ids or []))
+        for at in range(0, len(wanted), 500):  # SQLite's limit on ? in one statement
+            chunk = wanted[at:at + 500]
+            found += [r[0] for r in db.execute(
+                f"SELECT id FROM conversations WHERE id IN ({','.join('?' * len(chunk))})", chunk)]
+    kept = [{"id": c, "why": "it is waiting for your yes"} for c in found if c in waiting]
+    return [c for c in found if c not in waiting], kept
+
+
+def delete_conversations(db: sqlite3.Connection, conversation_ids: list[str]) -> list[str]:
+    """Delete these conversations and their turns; a run started from one keeps running, without the link."""
+    done = []
+    try:
+        for at in range(0, len(conversation_ids), 500):
+            chunk = conversation_ids[at:at + 500]
+            marks = ",".join("?" * len(chunk))
+            db.execute(f"DELETE FROM turns WHERE conversation_id IN ({marks})", chunk)
+            db.execute(f"UPDATE runs SET conversation_id = NULL WHERE conversation_id IN ({marks})", chunk)
+            done += [r[0] for r in db.execute(f"DELETE FROM conversations WHERE id IN ({marks}) RETURNING id", chunk)]
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+    return done
+
+
 def _history(db: sqlite3.Connection, conversation_id: str, limit: int) -> list[tuple[str, str]]:
     rows = db.execute(
         "SELECT question, answer FROM turns WHERE conversation_id = ? AND status = 'ok' "
