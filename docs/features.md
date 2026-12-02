@@ -87,7 +87,8 @@ and listen for "hey NOVA". Everything runs on your machine unless you pick a clo
 - **Home** (an optional module: `[home] enabled`, `uv run nova module add|remove home`). Home Assistant through NOVA with safety rules (what can be
   controlled, locks/alarms/garage doors need `confirm`, blocked services, one device per call) and
   an action log: Tuya switches, cameras (still picture, live view, privacy, pan/tilt), and the
-  `/api/home/*` API the agents' `home_*` tools call. NOVA talks to HA at the address you set with a
+  `/api/home/*` API the agents' `home_*` tools call. The weather (`/api/home/weather`): HA's weather entity now
+  and its daily forecast for today and the next two days, as an Overview card and the `read` subject `weather`. NOVA talks to HA at the address you set with a
   fresh request each time, so there is no held connection to lose.
 - **Connections**, at the top of the Overview: every connection orbits NOVA's reactor in 3D
   (brains closest, agent tools furthest), with a one-line verdict and a named list that is the keyboard

@@ -102,7 +102,7 @@ async def test_jev_sorts_each_subject_and_sees_the_sentence_only(sentence, subje
 
 
 @pytest.mark.parametrize("answers", [
-    dict(kind="read", subject="none"), dict(kind="read", subject="weather"), dict(kind="read", subject="runs", confidence=0.5),
+    dict(kind="read", subject="none"), dict(kind="read", subject="news"), dict(kind="read", subject="runs", confidence=0.5),
 ])
 async def test_jev_without_a_subject_or_confidence_is_a_question(answers):
     sentence = "tell me what is going on"

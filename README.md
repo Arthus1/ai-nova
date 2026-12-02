@@ -46,7 +46,8 @@ summarised by the local model, never acted on or sent anywhere.
 ![Skills: status, source and the scan verdict](docs/images/skills.png)
 
 **An overview of everything it depends on.** One page shows whether your model, agents, notes and smart home
-answer, what your runs cost, and how the machine is doing.
+answer, what your runs cost, and how the machine is doing. Put the cards in your own order: drag one by the grip
+in its corner (or use "Arrange cards" and the arrows); the order is kept in your browser.
 
 ![The Overview: connections, runs and the machine](docs/images/overview.png)
 
@@ -234,6 +235,8 @@ measures it. Say or type "turn off the TV lights" or "set the bathroom radiator 
 switches it after your yes. Your agents get the same devices through NOVA's tools. Safety rules come first: locks,
 alarms and garage doors are flagged as security-sensitive and refused by voice unless you allow it, some services
 are blocked outright, one device changes per request, and every action is in the activity log. Cameras show a still picture or a live view, with privacy mode and pan/tilt.
+The weather from Home Assistant's forecast (today and the next two days) is a card on the Overview, and you can
+ask "what's the weather", "will it rain tomorrow" or "how cold is it outside": the answer is built from the forecast's numbers.
 
 ![The Home room: your Home Assistant devices as tiles, and every action NOVA took](docs/images/home.png)
 

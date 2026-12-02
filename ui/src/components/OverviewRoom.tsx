@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import type { BrainInfo } from '../lib/api'
 import { ringState } from '../lib/ring'
 import { cost, duration, STATUS_WORDS, type RunnerInfo } from '../lib/runs'
@@ -7,6 +7,7 @@ import type { Token } from '../lib/themes'
 import { Systems } from './Systems'
 import { systemCards, SystemVerdict, useSystem, type Card } from './SystemSection'
 import { arrange, loadLayout, move, moveBefore, saveLayout } from '../lib/layout'
+import { dayName, degrees, loadWeather, localDate, rain, type Weather } from '../lib/weather'
 
 type Overview = {
   sources: { nova: boolean }
@@ -29,8 +30,10 @@ type Props = {
 }
 
 // the cards in their default order; Arrange mode changes it per browser
-const DEFAULT_ORDER = ['tiles', 'host', 'services', 'chores', 'skills', 'jev', 'runs-chart', 'spend', 'recent', 'top-skills', 'chat']
+const DEFAULT_ORDER = ['weather', 'tiles', 'host', 'services', 'chores', 'skills', 'jev', 'runs-chart', 'spend', 'recent', 'top-skills', 'chat']
 const REFRESH_MS = 30_000
+const WEATHER_MS = 10 * 60_000  // HA's forecast changes slowly
+const EDGE_PX = 64  // a drag this near the top or bottom of the page scrolls it
 const pct = (part: number, whole: number) => (whole ? `${Math.round((part / whole) * 100)} %` : '–')
 const compact = (n: number) =>
   n >= 1e9 ? `${(n / 1e9).toFixed(1)} B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)} k` : String(Math.round(n))
@@ -89,17 +92,54 @@ export function OverviewRoom({ phase, activeRuns, brain, runner, tokens, onOpenR
     return () => window.clearInterval(timer)
   }, [])
 
+  const [weather, setWeather] = useState<Weather | null>(null)
+  useEffect(() => {
+    const load = () => { loadWeather().then(setWeather) }
+    load()
+    const timer = window.setInterval(load, WEATHER_MS)
+    return () => window.clearInterval(timer)
+  }, [])
+
   const system = useSystem()
   const [saved, setSaved] = useState<string[]>(loadLayout)
   const [arranging, setArranging] = useState(false)
   const [dragging, setDragging] = useState<string | null>(null)
   const [said, setSaid] = useState('')
+  const page = useRef<HTMLDivElement>(null)
 
   const ring = ringState(phase, activeRuns)
   const t = data?.tiles
   const p = spend?.periods[period]
 
+  const today = localDate()
   const cards: Card[] = [
+    ...(weather ? [{ id: 'weather', title: 'Weather', full: true, node: (
+      <section className="ov-card ov-weather" aria-label="Weather">
+        <h2>Weather</h2>
+        <div className="ov-weather-now">
+          <b className="ov-big data">{degrees(weather.now.temperature, weather.units.temperature)}</b>
+          <p>
+            <span className="ov-weather-words">Now {weather.now.words}</span>
+            {weather.now.wind !== null && <span className="ov-note">wind {Math.round(weather.now.wind)} {weather.units.wind}</span>}
+            {weather.now.humidity !== null && <span className="ov-note">humidity {Math.round(weather.now.humidity)} %</span>}
+          </p>
+        </div>
+        <ol className="ov-weather-days">
+          {weather.days.map((d) => (
+            <li key={d.date}>
+              <span className="ov-weather-day">{dayName(d.date, today)}</span>
+              <span className="ov-weather-words">{d.words}</span>
+              <span className="data">
+                {degrees(d.high, weather.units.temperature)}
+                <span className="ov-weather-low"> / {degrees(d.low, weather.units.temperature)}</span>
+              </span>
+              <span className="ov-note">{rain(d, weather.units.precipitation)}</span>
+            </li>
+          ))}
+        </ol>
+        {weather.source && <p className="ov-note ov-weather-source">{weather.source}</p>}
+      </section>
+    ) }] : []),
     ...(t ? [{ id: 'tiles', title: 'Runs, 30 days', full: true, node: (
       <section className="ov-tiles" aria-label="Runs in the last 30 days">
         <div className="ov-tile"><span>Runs, 30 days</span><b className="data">{t.total_runs}</b></div>
@@ -210,7 +250,14 @@ export function OverviewRoom({ phase, activeRuns, brain, runner, tokens, onOpenR
   }
 
   return (
-    <div className="overview">
+    <div className="overview" ref={page} onDragOver={(e) => {
+      // a card dragged to the page's top or bottom edge scrolls it, so it can reach any place
+      const el = page.current
+      if (!dragging || !el) return
+      const box = el.getBoundingClientRect()
+      if (e.clientY < box.top + EDGE_PX) el.scrollBy(0, -24)
+      else if (e.clientY > box.bottom - EDGE_PX) el.scrollBy(0, 24)
+    }}>
       <Systems ring={ring} tokens={tokens} status={(
           <dl className="ov-status">
             <dt>Brain</dt>
@@ -247,14 +294,26 @@ export function OverviewRoom({ phase, activeRuns, brain, runner, tokens, onOpenR
         {shown.map((c, i) => (
           <div key={c.id} className={`ov-widget${c.wide ? ' ov-wide' : ''}${c.full ? ' ov-full' : ''}`}
             data-dragging={dragging === c.id || undefined} draggable={arranging}
-            onDragStart={(e) => { setDragging(c.id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', c.id) }}
+            onDragStart={(e) => { if (!arranging) return; setDragging(c.id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', c.id) }}
             onDragEnd={() => setDragging(null)}
-            onDragOver={(e) => { if (arranging && dragging) e.preventDefault() }}
+            onDragOver={(e) => { if (dragging) e.preventDefault() }}
             onDrop={(e) => {
               e.preventDefault()
               if (dragging && dragging !== c.id) commit(moveBefore(order, dragging, c.id), `${titleOf(dragging)} moved before ${c.title}.`)
               setDragging(null)
             }}>
+            {!arranging && (
+              // drag a card by its grip at any time; Arrange mode adds the arrows (and the keyboard)
+              <span className="ov-grip" draggable aria-hidden="true" title={`Drag to move ${c.title}`}
+                onDragStart={(e) => {
+                  setDragging(c.id)
+                  e.dataTransfer.effectAllowed = 'move'
+                  e.dataTransfer.setData('text/plain', c.id)
+                  const card = e.currentTarget.parentElement
+                  if (card) e.dataTransfer.setDragImage(card, card.offsetWidth - 16, 16)
+                }}
+                onDragEnd={() => setDragging(null)}>⠿</span>
+            )}
             {arranging && (
               <div className="ov-widget-bar">
                 <span className="ov-handle" aria-hidden="true">⠿</span>

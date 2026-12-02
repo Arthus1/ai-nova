@@ -70,6 +70,7 @@ class FakeHA:
             {"entity_id": "sensor.ikea_power", "device_id": "d-ikea", "device": "Ikea filtr", "area": None,
              "camera": False, "tuya_id": "tuya-ikea"},
         ]
+        self.forecast: list[dict] = []  # get_forecasts' daily rows, for a weather entity a test adds
         self.calls: list[tuple[str, dict]] = []
         self.token = "good-token"
         self.down = False
@@ -100,6 +101,11 @@ class FakeHA:
             _, _, _, domain, service = path.split("/")
             body = json.loads(request.content)
             self.calls.append((f"{domain}.{service}", body))
+            if f"{domain}.{service}" == "weather.get_forecasts":
+                if "return_response" not in request.url.params:
+                    return httpx.Response(400, text="Service call requires responses but caller did not ask")
+                return httpx.Response(200, json={"changed_states": [], "service_response": {
+                    body["entity_id"]: {"forecast": self.forecast}}})
             if service in ("turn_on", "turn_off"):
                 self.states[body["entity_id"]]["state"] = "on" if service == "turn_on" else "off"
             return httpx.Response(200, json=[])

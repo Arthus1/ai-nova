@@ -1158,3 +1158,64 @@ def test_both_sorters_are_told_that_a_read_covers_the_terminals():
     assert "terminal" in read and "agents" in read
     assert f"read ({read})" in commands.LOCAL_PROMPT
     assert "terminal" in commands.jev_questions(["W1"])["subject"]["instructions"]
+
+
+# -- weather --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("sentence", [
+    "what's the weather", "What is the weather like today?", "Hey NOVA, what's the weather tomorrow?",
+    "how's the weather outside", "what's the forecast", "what is the weather forecast for tomorrow",
+    "will it rain tomorrow", "is it going to snow today", "how cold is it outside", "how warm will it be tomorrow",
+    "weather", "weather tomorrow", "what's the temperature outside", "do I need an umbrella today",
+    "jaka jest pogoda", "jaka pogoda jutro", "czy będzie padać jutro", "prognoza pogody na jutro",
+])
+def test_weather_phrases_are_fixed_reads(sentence):
+    command = commands.fixed(sentence, SKILLS)
+    assert (command.kind, command.fields, command.sorted_by) == ("read", {"subject": "weather", "run_id": None}, "fixed")
+
+
+@pytest.mark.parametrize("sentence", [
+    "how cold is it in the kitchen", "what is weather", "is it snow", "turn on the weather station", "the weather was nice yesterday",
+])
+def test_other_weather_wording_is_not_a_fixed_read(sentence):
+    assert commands.fixed(sentence, SKILLS) is None
+
+
+def weather_deps(corpus_cfg, connected=True, enabled=True):
+    from test_weather import row
+    from test_home import state
+    ha = FakeHA()
+    ha.states["weather.home"] = state("weather.home", "cloudy", temperature=1.6, temperature_unit="°C")
+    ha.forecast = [row(2, "cloudy", 3.0, -1.0), row(3, "rainy", 5.0, 2.0, rain=2.0)]
+    if connected:
+        home.write_config(corpus_cfg, HC)
+    cfg = replace(corpus_cfg, home_enabled=enabled)
+    deps = replace(make_deps(cfg, FakeBrain()), outbound=Outbound(httpx.MockTransport(ha)),
+                   now=lambda: datetime(2026, 12, 2, 12, 0).astimezone())
+    return deps, ha
+
+
+async def test_asking_about_the_weather_reads_it_from_home_assistant(corpus_cfg):
+    deps, ha = weather_deps(corpus_cfg)
+    evts = await turn(deps, "what's the weather")
+    assert said(evts) == ("Now: cloudy, 2 degrees. Today: cloudy, up to 3 degrees, down to minus 1 degree, "
+                          "no rain. Tomorrow: rain, up to 5 degrees, down to 2 degrees, 2 mm of rain or snow.")
+    assert payload(evts, "receipt") == {"kind": "read", "subject": "weather"}
+    assert [c[0] for c in ha.calls] == ["weather.get_forecasts"] and deps.pending == {}
+    assert said(await turn(deps, "will it rain tomorrow")) == (
+        "Tomorrow: rain, up to 5 degrees, down to 2 degrees, 2 mm of rain or snow.")
+
+
+async def test_the_weather_without_home_assistant_says_why(corpus_cfg):
+    deps, _ = weather_deps(corpus_cfg, connected=False)
+    assert said(await turn(deps, "what's the weather")) == "The weather comes from Home Assistant, which is not connected."
+    deps, ha = weather_deps(corpus_cfg, enabled=False)
+    assert said(await turn(deps, "what's the weather")).startswith("The weather comes from Home Assistant. The Home module")
+    assert ha.calls == []
+
+
+async def test_jev_can_sort_other_wording_to_the_weather(corpus_cfg):
+    deps, _ = weather_deps(corpus_cfg)
+    sentence = "should I wear a coat tomorrow"
+    command = await commands.understand(sentence, SKILLS, FakeJev(jev_says(sentence, "read", subject="weather")))
+    assert (command.kind, command.fields["subject"]) == ("read", "weather")

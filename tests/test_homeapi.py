@@ -73,6 +73,23 @@ def test_status_when_ha_is_down_or_not_set(setup):
         "configured": False, "connected": False, "url": home.DEFAULT_URL}
     assert setup["client"].get("/api/home/entities").status_code == 412
     assert setup["client"].get("/api/home/tuya").status_code == 412
+    assert setup["client"].get("/api/home/weather").status_code == 412
+
+
+def test_weather_for_the_overview(setup):
+    from datetime import date
+
+    from test_home import state
+    from test_weather import row
+    client, ha = setup["client"], setup["ha"]
+    assert client.get("/api/home/weather").json() == {"weather": None}  # HA without a weather entity
+    ha.states["weather.home"] = state("weather.home", "sunny", temperature=-3.8, temperature_unit="°C")
+    today = date.today()
+    ha.forecast = [{**row(1, "sunny", 1.0, -4.0), "datetime": f"{today.isoformat()}T12:00:00"}]
+    found = client.get("/api/home/weather").json()["weather"]
+    assert found["now"]["temperature"] == -3.8 and [d["date"] for d in found["days"]] == [today.isoformat()]
+    ha.down = True
+    assert client.get("/api/home/weather").status_code == 502
 
 
 def test_entities_with_filters(setup):

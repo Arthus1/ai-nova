@@ -5,11 +5,12 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from datetime import date
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
-from . import home
+from . import home, weather
 from .config import Config
 from .memapi import token_ok
 from .net import Outbound
@@ -106,6 +107,18 @@ def router(cfg: Config, db: sqlite3.Connection, outbound: Outbound | None = None
         if entity_id:
             found = [e for e in found if e["entity_id"] == entity_id]
         return {"entities": [home.compact(e) for e in found] if compact else found}
+
+    @api.get("/api/home/weather")
+    async def weather_now():
+        """The weather now and today's and the next two days' forecast, from HA's weather entity:
+        {"weather": {...}} (`weather.read`), or {"weather": null} when HA has none."""
+        hc = connected()
+        if hc is None:
+            return JSONResponse({"error": NOT_CONNECTED}, status_code=412)
+        try:
+            return {"weather": await weather.read(outbound, hc, date.today())}
+        except home.HomeError as exc:
+            return error(exc)
 
     @api.post("/api/home/action")
     async def action(request: Request):
