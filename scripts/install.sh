@@ -231,14 +231,19 @@ say "NOVA runs coding agents through their command-line tools: Claude Code, open
 say "Each one needs its own account or login, which is yours to do. opencode also has free models that need none."
 found_agent=""
 installed_here=()
+opencode_old=""
 for entry in "claude:Claude Code" "opencode:opencode" "cursor-agent:Cursor agent" "agent:Cursor agent (agent)" "codex:Codex CLI"; do
   bin="${entry%%:*}"
   if command -v "$bin" >/dev/null 2>&1; then
     say "  found    $bin"
     case "$bin" in claude|opencode) found_agent=1 ;; esac
-    # NOVA's runs and plugin need opencode 2 (npm @opencode/cli); opencode 1 rejects the run flags
-    if [ "$bin" = opencode ] && case "$(opencode --version 2>/dev/null)" in 0.*|1.*) true ;; *) false ;; esac; then
-      say "  opencode $(opencode --version 2>/dev/null) is too old: NOVA needs opencode 2. Upgrade: npm uninstall -g opencode-ai && npm install -g @opencode/cli"
+    # NOVA's runs and plugin need opencode 2 (npm @opencode/cli); opencode 1 rejects the run flags.
+    # `--version` prints "1.19.6" or "opencode v2.4.3": the last word, without a leading v.
+    if [ "$bin" = opencode ]; then
+      version="$(opencode --version 2>/dev/null | head -n 1 || true)"
+      version="${version##* }"
+      version="${version#v}"
+      case "$version" in 0.*|1.*) opencode_old="$version" ;; esac
     fi
   else say "  missing  $bin"; fi
 done
@@ -277,6 +282,35 @@ npm_agent() {
     esac
   fi
 }
+# upgrade_opencode  -- an opencode 1 that is found is replaced by opencode 2 only after a yes (--agents opencode
+# answers it; --yes alone never does). npm's opencode 1 in ~/.local is removed first (both packages own
+# bin/opencode); one installed anywhere else is left alone, and NOVA is pointed at the new one in ~/.local.
+upgrade_opencode() {
+  [ -n "$opencode_old" ] || return 0
+  local old_bin new_bin="$HOME/.local/bin/opencode"
+  old_bin="$(command -v opencode)"
+  say "opencode $opencode_old is installed, but NOVA needs opencode 2 (npm @opencode/cli): opencode 1 cannot run NOVA's runs or load its plugin."
+  if ! want_agent opencode "opencode 2 in place of opencode $opencode_old"; then
+    say "Not upgraded. Upgrade later: npm uninstall -g opencode-ai && npm install -g --prefix \"\$HOME/.local\" @opencode/cli"
+    return 0
+  fi
+  if [ -d "$HOME/.local/lib/node_modules/opencode-ai" ]; then
+    npm uninstall -g --prefix "$HOME/.local" opencode-ai || say "Could not remove opencode 1 from ~/.local; installing opencode 2 anyway."
+  fi
+  if ! npm install -g --prefix "$HOME/.local" @opencode/cli || [ ! -x "$new_bin" ]; then
+    say "Installing opencode 2 did not work. Try it yourself: npm install -g --prefix \"\$HOME/.local\" @opencode/cli"
+    return 0
+  fi
+  installed_here+=("opencode 2: free models work without a login; for others run: opencode auth login")
+  # an opencode_bin the user set to something else is kept; one that named the old program is replaced
+  set_conf runs opencode_bin --replace-if "$old_bin" "$new_bin" \
+    || say "Could not write opencode_bin to $conf: set it yourself: [runs] opencode_bin = \"$new_bin\""
+  if [ "$old_bin" != "$new_bin" ]; then
+    say "The old opencode at $old_bin is still there and may come first on your PATH; NOVA uses $new_bin."
+    say "Remove the old one with: npm uninstall -g opencode-ai (it may need sudo), or your package manager."
+  fi
+}
+upgrade_opencode
 npm_agent opencode "opencode" opencode @opencode/cli "free models work without a login; for others run: opencode auth login"
 npm_agent claude "Claude Code" claude @anthropic-ai/claude-code "run claude once to log in"
 npm_agent codex "Codex" codex @openai/codex "run: codex login (or set OPENAI_API_KEY)"

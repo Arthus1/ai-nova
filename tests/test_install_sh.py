@@ -359,6 +359,67 @@ def test_a_path_that_has_local_bin_gets_no_warning(box):
     assert done.returncode == 0 and "is not on your PATH" not in done.stdout
 
 
+def old_opencode(box, where, version="1.19.6"):
+    """An opencode 1 at `where` (a folder that is put on PATH); in ~/.local it is npm's opencode-ai."""
+    where.mkdir(parents=True, exist_ok=True)
+    stub(where / "opencode", f'[ "$1" = --version ] && echo "{version}"\nexit 0\n')
+    if where == box.home / ".local" / "bin":
+        (box.home / ".local" / "lib" / "node_modules" / "opencode-ai").mkdir(parents=True)
+    return f"{where}:{box.env['PATH']}"
+
+
+def agent_npm(box):
+    return [c for c in box.calls() if c.startswith(("npm install -g", "npm uninstall -g"))]
+
+
+def test_opencode_1_in_local_is_replaced_by_opencode_2_when_asked(box):
+    npm_makes_binaries(box)
+    local = box.home / ".local" / "bin"
+    path = old_opencode(box, local)
+    done = box.run(*QUIET, "--agents", "opencode", PATH=path)
+    assert done.returncode == 0, done.stdout + done.stderr
+    prefix = f"--prefix {box.home}/.local"
+    assert agent_npm(box) == [f"npm uninstall -g {prefix} opencode-ai", f"npm install -g {prefix} @opencode/cli"]
+    assert "opencode 1.19.6 is installed, but NOVA needs opencode 2" in done.stdout
+    assert box.toml()["runs"]["opencode_bin"] == f"{local}/opencode"
+    assert "still there" not in done.stdout and "opencode auth login" in done.stdout
+
+
+def test_opencode_1_elsewhere_stays_and_nova_is_pointed_at_opencode_2(box):
+    npm_makes_binaries(box)
+    path = old_opencode(box, box.home / "elsewhere", version="opencode v1.4.0")
+    done = box.run(*QUIET, "--agents", "opencode", PATH=path)
+    assert done.returncode == 0, done.stdout + done.stderr
+    prefix = f"--prefix {box.home}/.local"
+    assert agent_npm(box) == [f"npm install -g {prefix} @opencode/cli"]
+    assert box.toml()["runs"]["opencode_bin"] == f"{box.home}/.local/bin/opencode"
+    assert f"The old opencode at {box.home}/elsewhere/opencode is still there" in done.stdout
+
+
+def test_opencode_1_is_not_replaced_without_a_yes(box):
+    path = old_opencode(box, box.home / ".local" / "bin")
+    done = box.run(*QUIET, PATH=path)  # --yes alone never installs or replaces an agent
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not agent_npm(box)
+    assert "Not upgraded" in done.stdout and "npm install -g --prefix" in done.stdout
+
+
+def test_opencode_2_is_left_alone(box):
+    npm_makes_binaries(box)
+    path = old_opencode(box, box.home / "elsewhere", version="opencode v2.4.3")
+    done = box.run(*QUIET, "--agents", "opencode", PATH=path)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not agent_npm(box) and "needs opencode 2" not in done.stdout
+
+
+def test_a_failed_upgrade_says_so_and_keeps_going(box):
+    stub(box.bin / "npm", f'echo "npm $*" >> {box.log}\n[ "$1" = install ] && exit 1\nexit 0\n')
+    path = old_opencode(box, box.home / ".local" / "bin")
+    done = box.run(*QUIET, "--agents", "opencode", PATH=path)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "Installing opencode 2 did not work" in done.stdout
+
+
 def test_cursor_by_flag_only_prints_its_command(box):
     done = box.run(*QUIET, "--agents", "cursor")
     assert done.returncode == 0, done.stdout + done.stderr
