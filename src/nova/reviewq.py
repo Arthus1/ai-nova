@@ -90,7 +90,7 @@ def poll(db: sqlite3.Connection, cfg: Config, log: Callable[[str], None] = lambd
         if not rate_ok(db):
             continue  # kept: the next poll after the limit clears picks it up
         run = runs.create_run(db, prompt=prompt_for(signal, tool_count, had_errors), skill=REVIEW_SKILL,
-                              model_choice=FREE_MODEL)
+                              model_choice=FREE_MODEL, source="review")
         path.unlink(missing_ok=True)
         queued.append(run.id)
         log(f"review queue: queued run {run.id} for session {clean(signal.get('session_id', 'unknown'))}")

@@ -33,7 +33,7 @@ def test_a_long_session_is_reviewed(setup):
     path = signal(queue, "s1", tool_count=7)
     queued = reviewq.poll(db, cfg)
     [run] = reviews(db)
-    assert queued == [run.id] and not path.exists()
+    assert queued == [run.id] and not path.exists() and run.source == "review"
     assert run.model_choice == "opencode/deepseek-v4.1-flash-free" and run.backend_choice == "auto"
     assert run.prompt == ("Review session s1.\nTranscript: /t/s1.jsonl\nSkills used: graft\n"
                           "Tool calls: 7\nHad errors: False")

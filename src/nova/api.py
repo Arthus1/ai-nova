@@ -10,6 +10,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 
 import asyncio
+import shutil
 import time
 from datetime import datetime
 from pathlib import Path
@@ -489,6 +490,9 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
         files = attached(body.get("attachments") or [])
         if isinstance(files, str):
             return _error(400, files)
+        source = body.get("source") or "you"
+        if source not in ("you", "check"):  # preflight marks its test runs; the rest are set by NOVA itself
+            return _error(400, "source must be you or check")
         project_id = body.get("project_id") or None
         if project_id is not None:
             if workspace is not None:
@@ -499,10 +503,11 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
             # a plan-only run never needs branches: it reads the owner's checkouts in place
             return project_run(project, mode == "ask" or body.get("in_place") is True,
                                prompt=prompt.strip(), skill=skill, mode=mode, backend_choice=backend,
-                               model_choice=model, conversation_id=conversation_id, attachments=files)
+                               model_choice=model, conversation_id=conversation_id, attachments=files,
+                               source=source)
         return queue(prompt=prompt.strip(), skill=skill, mode=mode, backend_choice=backend, model_choice=model,
                      workspace=str(Path(workspace).expanduser()) if workspace else None,
-                     conversation_id=conversation_id, attachments=files)
+                     conversation_id=conversation_id, attachments=files, source=source)
 
     def project_run(project: projects.Project, in_place: bool, **fields) -> JSONResponse:
         """A run with a change of its own; the change id is the run id."""
@@ -550,7 +555,7 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
         if len(names) > 1:
             prompt = f"Also use: {', '.join(f'`{n}`' for n in names[1:])}.\n\n{prompt}"
         run = runs.create_run(db, prompt=prompt, skill=names[0] if names else None, backend_choice=backend,
-                              model_choice=model)
+                              model_choice=model, source="script")
         event = f"event: queued\ndata: {json.dumps({'runId': run.id, 'id': run.id, 'status': 'queued'})}\n\n"
         return StreamingResponse(iter([event]), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache"})
@@ -559,6 +564,29 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
     async def run_skills():
         """The skills a run can use, with a one-line summary each (the New run picker)."""
         return JSONResponse(await asyncio.to_thread(runskills.catalog, cfg), headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/runs/delete")
+    async def delete_runs(request: Request):
+        """Clean up finished runs: {"scope": "automated" | "all"} or {"ids": [...]}; {"dry_run": true} only
+        counts. Running runs and runs of an open project change are kept (listed with why)."""
+        body = await _body(request) or {}
+        scope, ids = body.get("scope"), body.get("ids")
+        if scope not in (None, "automated", "all"):
+            return _error(400, "scope is automated or all")
+        if scope is None and (not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids)):
+            return _error(400, "give a scope or a list of run ids")
+        delete, kept = runs.deletable(db, scope, ids)
+        if body.get("dry_run") is True:
+            return {"deleted": 0, "would_delete": len(delete), "kept": kept, "ids": []}
+        doomed = runs.delete_runs(db, [run.id for run in delete])
+
+        def sweep() -> None:  # the prompt, the agent's raw output and stderr of each deleted run
+            for run_id in doomed:
+                if runs.RUN_ID.fullmatch(run_id):
+                    shutil.rmtree(cfg.runs_dir / run_id, ignore_errors=True)
+
+        await asyncio.to_thread(sweep)
+        return {"deleted": len(doomed), "kept": kept, "ids": doomed}
 
     @app.get("/api/runs/sessions")
     async def run_sessions(q: str = "", limit: int = 50):
@@ -620,7 +648,7 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
         """A new run in the same agent session, on the backend that owns the session."""
         return queue(prompt=prompt, mode=run.mode, backend_choice=run.backend or run.backend_choice,
                      model_choice=run.model or run.model_choice, workspace=run.workspace,
-                     session_id=run.session_id, parent_run_id=run.id, conversation_id=run.conversation_id,
+                     session_id=run.session_id, parent_run_id=run.id, conversation_id=run.conversation_id, source=run.source,
                      change_id=run.change_id)
 
     @app.post("/api/runs/{run_id}/reply")
@@ -671,10 +699,10 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
             return project_run(project, old.in_place, prompt=run.prompt, skill=run.skill, mode=run.mode,
                                backend_choice=run.backend_choice, model_choice=run.model_choice,
                                parent_run_id=run.id, conversation_id=run.conversation_id,
-                               attachments=run.attachment_list())
+                               attachments=run.attachment_list(), source=run.source)
         return queue(prompt=run.prompt, skill=run.skill, mode=run.mode, backend_choice=run.backend_choice,
                      model_choice=run.model_choice, workspace=run.workspace, parent_run_id=run.id,
-                     conversation_id=run.conversation_id, attachments=run.attachment_list())
+                     conversation_id=run.conversation_id, attachments=run.attachment_list(), source=run.source)
 
     # -- projects and their changes ---------------------------------------------
 

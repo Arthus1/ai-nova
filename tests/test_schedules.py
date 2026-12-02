@@ -91,6 +91,7 @@ def test_firing_queues_a_run_and_moves_on(setup):
     s = schedules.get_schedule(db, fired[0].id)
     run = runs.get_run(db, s.last_run_id)
     assert (run.prompt, run.skill, run.model_choice) == ("Run scheduled routine: memory-observe", "memory-observe", "local/ollama")
+    assert run.source == "schedule"
     assert s.next_run_at == at("2026-11-18T00:00:00").isoformat()
     assert schedules.fire_due(db, cfg, at("2026-11-17T18:01:00")) == []
 

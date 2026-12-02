@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 SCHEMA = """
 CREATE TABLE nodes(
@@ -185,8 +185,26 @@ CREATE INDEX kitchen_shopping_ingredient ON kitchen_shopping(ingredient_id);
 CREATE INDEX kitchen_shopping_name ON kitchen_shopping(name_key);
 """
 
+SCHEMA_V10 = """
+-- who started a run: you (the page, chat, voice, a reply), schedule, review (the review queue), script
+-- (/api/agent/trigger, e.g. the memory pass) or check (preflight); existing runs are sorted by their prompts
+ALTER TABLE runs ADD COLUMN source TEXT NOT NULL DEFAULT 'you';
+UPDATE runs SET source = 'schedule' WHERE parent_run_id IS NULL AND (prompt LIKE 'Run scheduled routine:%'
+  OR EXISTS (SELECT 1 FROM schedules s WHERE s.prompt = runs.prompt AND COALESCE(s.skill, '') = COALESCE(runs.skill, '')));
+UPDATE runs SET source = 'review' WHERE parent_run_id IS NULL AND skill = 'self-improvement-review'
+  AND prompt LIKE 'Review session %';
+UPDATE runs SET source = 'script' WHERE parent_run_id IS NULL AND prompt LIKE '## Local pre-pass digest%';
+UPDATE runs SET source = 'check' WHERE parent_run_id IS NULL
+  AND prompt IN ('Reply with the single word ready.', 'Run `sleep 120` in the shell, then say done.');
+-- a reply, resume or restart belongs to the session it continues
+WITH RECURSIVE chain(id, source) AS (
+  SELECT id, source FROM runs WHERE parent_run_id IS NULL AND source != 'you'
+  UNION ALL SELECT r.id, c.source FROM runs r JOIN chain c ON r.parent_run_id = c.id)
+UPDATE runs SET source = (SELECT source FROM chain WHERE chain.id = runs.id) WHERE id IN (SELECT id FROM chain);
+"""
+
 MIGRATIONS = {1: SCHEMA, 2: SCHEMA_V2, 3: SCHEMA_V3, 4: SCHEMA_V4, 5: SCHEMA_V5, 6: SCHEMA_V6, 7: SCHEMA_V7, 8: SCHEMA_V8,
-              9: SCHEMA_V9}
+              9: SCHEMA_V9, 10: SCHEMA_V10}
 
 
 def open_db(path: Path) -> sqlite3.Connection:
@@ -199,9 +217,36 @@ def open_db(path: Path) -> sqlite3.Connection:
     db.execute("PRAGMA foreign_keys=ON")
     # several processes (core, runner) share the file: wait for a write lock instead of failing
     db.execute("PRAGMA busy_timeout=5000")
-    version = db.execute("PRAGMA user_version").fetchone()[0]
-    for target in range(version + 1, SCHEMA_VERSION + 1):
-        db.executescript(MIGRATIONS[target])
+    for target in range(db.execute("PRAGMA user_version").fetchone()[0] + 1, SCHEMA_VERSION + 1):
+        _migrate(db, target)
+    return db
+
+
+def _statements(script: str) -> list[str]:
+    """A migration script cut into single statements (sqlite3 cannot run a script inside a transaction)."""
+    out, buf = [], ""
+    for line in script.splitlines(keepends=True):
+        buf += line
+        if sqlite3.complete_statement(buf):
+            out.append(buf.strip())
+            buf = ""
+    if buf.strip() and not all(l.strip().startswith("--") or not l.strip() for l in buf.splitlines()):
+        raise ValueError("a migration ends with an unfinished statement")
+    return out
+
+
+def _migrate(db: sqlite3.Connection, target: int) -> None:
+    """One schema step, all or nothing: a crash halfway leaves the database as it was, and when the core and
+    the runner start together only the first one does the step (the other sees the new version and skips)."""
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        if db.execute("PRAGMA user_version").fetchone()[0] >= target:
+            db.rollback()
+            return
+        for statement in _statements(MIGRATIONS[target]):
+            db.execute(statement)
         db.execute(f"PRAGMA user_version={target}")
         db.commit()
-    return db
+    except BaseException:
+        db.rollback()
+        raise

@@ -157,3 +157,45 @@ def test_search_survives_a_parent_loop_and_respects_the_limit(db):
     for n in range(5):
         runs.create_run(db, prompt=f"other {n}")
     assert len(runs.search_sessions(db, limit=3)) == 3
+
+
+# -- cleaning up --------------------------------------------------------------------------
+
+def test_cleanup_picks_automated_runs_and_keeps_live_ones(db):
+    mine = runs.create_run(db, prompt="mine")
+    chore = runs.create_run(db, prompt="chore", source="schedule")
+    probe = runs.create_run(db, prompt="probe", source="check")
+    busy = runs.create_run(db, prompt="still going", source="review")
+    for run in (mine, chore, probe):
+        runs.update_run(db, run.id, status="finished")
+    delete, kept = runs.deletable(db, "automated")
+    assert {r.id for r in delete} == {chore.id, probe.id}
+    assert kept == [{"id": busy.id, "why": "it has not finished"}]
+    assert {r.id for r in runs.deletable(db, "all")[0]} == {mine.id, chore.id, probe.id}
+    assert [r.id for r in runs.deletable(db, ids=[mine.id, mine.id, "r-ffffff"])[0]] == [mine.id]
+
+
+def test_cleanup_keeps_a_run_of_an_open_project_change(db):
+    run = runs.create_run(db, prompt="change it", change_id="r-abc123")
+    runs.update_run(db, run.id, status="finished")
+    db.execute("INSERT INTO changes(id, project_id, folder, in_place) VALUES ('r-abc123','p','/x',0)")
+    assert runs.deletable(db, "all")[1][0]["why"].startswith("its project change is still open")
+    db.execute("UPDATE changes SET state = 'merged'")
+    assert [r.id for r in runs.deletable(db, "all")[0]] == [run.id]
+
+
+def test_delete_removes_steps_and_the_schedules_pointer(db):
+    run = runs.create_run(db, prompt="chore", source="schedule")
+    runs.update_run(db, run.id, status="finished")
+    runs.append_event(db, run.id, "text", {"text": "done"})
+    db.execute("INSERT INTO schedules(id, label, prompt, created_at, last_run_id) VALUES ('s','s','p','x',?)", (run.id,))
+    other = runs.create_run(db, prompt="running")
+    assert runs.delete_runs(db, [run.id, other.id]) == [run.id]  # a run that is not over is never deleted
+    assert runs.get_run(db, run.id) is None and runs.get_run(db, other.id) is not None
+    assert db.execute("SELECT count(*) FROM run_events WHERE run_id = ?", (run.id,)).fetchone()[0] == 0
+    assert db.execute("SELECT last_run_id FROM schedules").fetchone()[0] is None
+
+
+def test_unknown_source_is_refused(db):
+    with pytest.raises(ValueError):
+        runs.create_run(db, prompt="x", source="robot")

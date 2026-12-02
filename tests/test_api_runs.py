@@ -319,6 +319,7 @@ def test_trigger_queues_a_run_and_answers_with_its_id(env):
     run = runs.get_run(db, data["runId"])
     assert (run.skill, run.prompt, run.model_choice, run.backend_choice) == (
         "graft", "map the repo", "opencode/deepseek-v4.1-flash-free", "auto")
+    assert run.source == "script"
 
 
 def test_trigger_without_a_skill(env):
@@ -576,3 +577,50 @@ def test_no_terminal_command_without_a_usable_session(env, tmp_path):
         run = make(db, workspace=workspace)
         runs.update_run(db, run.id, status="finished", backend=backend, session_id=sid)
         assert client.get(f"/api/runs/{run.id}").json()["run"]["terminal_command"] is None, (backend, sid)
+
+
+# -- cleaning up runs -------------------------------------------------------------------------
+
+def test_delete_automated_runs_with_a_dry_run_first(env):
+    client, db, cfg = env
+    mine, chore = make(db), make(db, source="schedule")
+    busy = make(db, source="check")
+    for run in (mine, chore):
+        runs.update_run(db, run.id, status="finished")
+    (cfg.runs_dir / chore.id).mkdir(parents=True)
+    (cfg.runs_dir / chore.id / "prompt").write_text("p")
+    dry = post(client, "/api/runs/delete", {"scope": "automated", "dry_run": True}).json()
+    assert dry == {"deleted": 0, "would_delete": 1, "kept": [{"id": busy.id, "why": "it has not finished"}], "ids": []}
+    assert runs.get_run(db, chore.id) is not None
+    done = post(client, "/api/runs/delete", {"scope": "automated"}).json()
+    assert done["deleted"] == 1 and done["ids"] == [chore.id] and runs.get_run(db, chore.id) is None and runs.get_run(db, mine.id) is not None
+    assert not (cfg.runs_dir / chore.id).exists()
+
+
+def test_delete_selected_runs_and_bad_requests(env):
+    client, db, _ = env
+    a, b = make(db), make(db)
+    for run in (a, b):
+        runs.update_run(db, run.id, status="error")
+    assert post(client, "/api/runs/delete", {"ids": [a.id]}).json()["deleted"] == 1
+    assert runs.get_run(db, b.id) is not None
+    for body in ({}, {"scope": "everything"}, {"ids": []}, {"ids": [1]}, {"ids": "x"}):
+        assert post(client, "/api/runs/delete", body).status_code == 400, body
+
+
+def test_sources_of_new_runs(env):
+    client, db, _ = env
+    alive(db)
+    assert post(client, "/api/runs", {"prompt": "x"}).json()["source"] == "you"
+    assert post(client, "/api/runs", {"prompt": "x", "source": "check"}).json()["source"] == "check"
+    assert post(client, "/api/runs", {"prompt": "x", "source": "schedule"}).status_code == 400
+
+
+def test_reply_resume_and_restart_keep_the_runs_source(env):
+    client, db, _ = env
+    alive(db)
+    chore = make(db, source="schedule")
+    runs.update_run(db, chore.id, status="finished", backend="opencode", session_id="ses_1")
+    reply = post(client, f"/api/runs/{chore.id}/reply", {"text": "more"}).json()
+    restart = post(client, f"/api/runs/{chore.id}/restart").json()
+    assert reply["source"] == restart["source"] == "schedule"

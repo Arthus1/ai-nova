@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -45,6 +46,7 @@ class Run:
     agent_pid: int | None
     attachments: str = "[]"  # JSON list of uploads.save() results
     change_id: str | None = None  # the project change this run works on (projects.py)
+    source: str = "you"  # who started it: you, schedule, review, script or check (SOURCES)
 
     def as_dict(self) -> dict:
         return {f.name: getattr(self, f.name) for f in fields(self)}
@@ -58,6 +60,9 @@ class Run:
 
 
 COLUMNS = tuple(f.name for f in fields(Run))
+RUN_ID = re.compile(r"r-[0-9a-f]{6}")
+SOURCES = ("you", "schedule", "review", "script", "check")  # check: preflight's test runs
+AUTOMATED = ("schedule", "review", "script", "check")
 
 
 def now_iso() -> str:
@@ -77,17 +82,20 @@ def create_run(db: sqlite3.Connection, *, prompt: str, skill: str | None = None,
                workspace: str | None = None, parent_run_id: str | None = None,
                session_id: str | None = None, conversation_id: str | None = None,
                attachments: list[dict] | None = None, change_id: str | None = None,
-               run_id: str | None = None) -> Run:
+               run_id: str | None = None, source: str = "you") -> Run:
     """`run_id` is given when something else must carry the same id (a project change)."""
+    if source not in SOURCES:
+        raise ValueError(f"unknown run source {source!r}")
     for _ in range(1 if run_id else 20):
         run_id = run_id or new_run_id()
         try:
             db.execute(
                 "INSERT INTO runs(id, prompt, skill, mode, backend_choice, model_choice, workspace, "
-                "parent_run_id, session_id, conversation_id, queued_at, attachments, change_id) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "parent_run_id, session_id, conversation_id, queued_at, attachments, change_id, source) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (run_id, prompt, skill, mode, backend_choice, model_choice, workspace,
-                 parent_run_id, session_id, conversation_id, now_iso(), json.dumps(attachments or []), change_id),
+                 parent_run_id, session_id, conversation_id, now_iso(), json.dumps(attachments or []), change_id,
+                 source),
             )
             db.commit()
             return get_run(db, run_id)  # type: ignore[return-value]
@@ -308,3 +316,51 @@ def search_sessions(db: sqlite3.Connection, query: str = "", limit: int = 50) ->
                       "latest": members[-1], "snippet": snippet})
     found.sort(key=lambda s: (s["latest"].queued_at or "", s["session"]), reverse=True)
     return found[:limit]
+
+
+# -- cleaning up -----------------------------------------------------------------------------
+
+def deletable(db: sqlite3.Connection, scope: str | None = None, ids: list[str] | None = None) -> tuple[list[Run], list[dict]]:
+    """The runs a clean-up would delete, and the ones it keeps with why. `scope`: "automated" (AUTOMATED:
+    schedule, review, script, check) or "all"; else `ids`. Kept: runs that are not over, and runs whose project change is
+    still open (Merge all or Discard first: its worktrees and branches belong to it)."""
+    if scope == "automated":
+        marks = ",".join("?" * len(AUTOMATED))
+        rows = db.execute(f"SELECT * FROM runs WHERE source IN ({marks})", AUTOMATED).fetchall()
+    elif scope == "all":
+        rows = db.execute("SELECT * FROM runs").fetchall()
+    else:
+        wanted = list(dict.fromkeys(ids or []))
+        rows = [row for i in range(0, len(wanted), 500)
+                for row in db.execute(f"SELECT * FROM runs WHERE id IN ({','.join('?' * len(wanted[i:i + 500]))})",
+                                      wanted[i:i + 500]).fetchall()]
+    open_changes = {row[0] for row in db.execute("SELECT id FROM changes WHERE state = 'open'")}
+    delete, kept = [], []
+    for run in (_run(row) for row in rows):
+        if run.status not in FINAL:
+            kept.append({"id": run.id, "why": "it has not finished"})
+        elif run.change_id and run.change_id in open_changes:
+            kept.append({"id": run.id, "why": "its project change is still open (Merge all or Discard it first)"})
+        else:
+            delete.append(run)
+    return delete, kept
+
+
+def delete_runs(db: sqlite3.Connection, run_ids: list[str]) -> list[str]:
+    """Delete these runs (only the ones that are over) and their steps; returns the ids deleted. Schedules
+    that named one as their last run forget it."""
+    deleted: list[str] = []
+    for i in range(0, len(run_ids), 500):
+        marks = ",".join("?" * len(run_ids[i:i + 500]))
+        chunk = [row[0] for row in db.execute(
+            f"SELECT id FROM runs WHERE id IN ({marks}) AND status IN ('finished','error','cancelled')",
+            run_ids[i:i + 500])]
+        if not chunk:
+            continue
+        marks = ",".join("?" * len(chunk))
+        db.execute(f"DELETE FROM run_events WHERE run_id IN ({marks})", chunk)
+        db.execute(f"UPDATE schedules SET last_run_id = NULL WHERE last_run_id IN ({marks})", chunk)
+        db.execute(f"DELETE FROM runs WHERE id IN ({marks})", chunk)
+        deleted += chunk
+    db.commit()
+    return deleted

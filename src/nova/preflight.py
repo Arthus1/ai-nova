@@ -915,7 +915,7 @@ async def _runner_checks(client: httpx.AsyncClient, base_url: str, cfg: Config) 
     checks: list[Check] = []
     start = time.monotonic()
     created = await client.post(f"{base_url}/api/runs", json={
-        "prompt": READY_PROMPT, "mode": "ask", "backend": cfg.runs_pin or "auto"})
+        "prompt": READY_PROMPT, "mode": "ask", "backend": cfg.runs_pin or "auto", "source": "check"})
     if created.status_code != 201:
         return [Check("a real run finishes", "fail", created.json().get("error", str(created.status_code)))]
     run = await _wait_run(client, base_url, created.json()["id"], lambda r: r["status"] in runs.FINAL,
@@ -926,7 +926,7 @@ async def _runner_checks(client: httpx.AsyncClient, base_url: str, cfg: Config) 
     else:
         checks.append(run_result_check(run, time.monotonic() - start))
 
-    slow = (await client.post(f"{base_url}/api/runs", json={"prompt": SLOW_PROMPT})).json()
+    slow = (await client.post(f"{base_url}/api/runs", json={"prompt": SLOW_PROMPT, "source": "check"})).json()
     started = await _wait_run(client, base_url, slow["id"], lambda r: r["agent_pid"] or r["status"] in runs.FINAL,
                               STOP_TIMEOUT_S)
     await client.post(f"{base_url}/api/runs/{slow['id']}/stop", json={})

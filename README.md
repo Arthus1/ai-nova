@@ -132,6 +132,12 @@ While it runs, the run page shows every step the agent takes, the model, tokens,
 got an agent session) or restarted from scratch. On *Automatic*, an opencode run that fails or returns nothing is
 retried once on Claude, and a Claude run that hits its usage limit is retried once on opencode. Two runs go at the same time (`[runs] max_parallel`); the rest wait their turn.
 
+**Your list, your way.** Drag the line between the run list and the open run to make the list wider (titles
+then wrap to three lines); double-click it to reset. Each row shows how many steps the run took. Runs that
+NOVA started on its own (and the replies, resumes and restarts of them) carry a tag: *scheduled* (a chore or your schedule), *review*, *script* (the memory
+pass) or *preflight* (its own checks). **Clean up** deletes all automated runs, all finished runs, or the ones
+you pick, after asking; a run that is still going, or whose project change is still open, is never deleted.
+
 **Finding an old session.** The list shows the newest 100 runs; **Find a past session** above it searches all of
 them: the prompts, the answers, the errors and what the agent wrote. A run with its replies and resumes is one
 session, so each result shows how many runs it has and opens the newest one: Reply continues it (Resume when

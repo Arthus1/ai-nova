@@ -35,6 +35,10 @@ and listen for "hey NOVA". Everything runs on your machine unless you pick a clo
   room. Each run shows its steps ticking off, elapsed time, tokens and cost; Stop, Reply (same
   agent session), Resume after a failure, Restart. A run that fails on opencode is retried once
   on Claude; a Claude run that hits its usage limit is retried once on opencode.
+  The list can be dragged wider (the width is kept in the browser). Each run records who started it
+  (`source`: you, schedule, review, script, check); **Clean up** deletes all automated runs, all finished runs or
+  picked ones with their steps and run folders (`POST /api/runs/delete`, `scope` or `ids`, `dry_run` to
+  count), never a run that is still going or belongs to an open project change.
   **Find a past session** (above the list) searches every run's prompt, answer, error and agent text, and
   groups a run with its replies and resumes (`GET /api/runs/sessions?q=`); a result opens the session's
   newest run, where Reply continues it. A finished run also shows the shell line that continues it in a

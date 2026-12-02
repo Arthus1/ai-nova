@@ -141,7 +141,7 @@ def set_enabled(db: sqlite3.Connection, schedule_id: str, enabled: bool, now: da
 
 def _queue(db: sqlite3.Connection, schedule: Schedule, now: datetime) -> runs.Run:
     run = runs.create_run(db, prompt=schedule.prompt, skill=schedule.skill, backend_choice=schedule.backend,
-                          model_choice=schedule.model)
+                          model_choice=schedule.model, source="schedule")
     _update(db, schedule.id, last_run_at=_local(now).isoformat(), last_run_id=run.id)
     return run
 

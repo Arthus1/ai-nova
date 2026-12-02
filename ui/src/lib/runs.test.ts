@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_ATTACH, MAX_ATTACH_BYTES, attachProblem, backendOptions, modelsFor, elapsed, fileSize, needsALook, timelineFrom, toBase64, sessionMeta, type Run, type RunEvent, type RunnerInfo } from './runs'
+import { MAX_ATTACH, MAX_ATTACH_BYTES, attachProblem, backendOptions, modelsFor, elapsed, fileSize, needsALook, timelineFrom, toBase64, sessionMeta, clampListWidth, isAutomated, LIST_MIN, type Run, type RunEvent, type RunnerInfo } from './runs'
 
 const ev = (seq: number, kind: string, data: any): RunEvent => ({ seq, at: '2026-11-17T10:00:00Z', kind, data })
 
@@ -114,5 +114,23 @@ describe('sessionMeta', () => {
   })
   it('leaves out a date it cannot read', () => {
     expect(sessionMeta({ runs: 2, latest: { ...latest, queued_at: 'nope' } })).toBe('2 runs, opencode')
+  })
+})
+
+describe('the run list width', () => {
+  it('stays between the minimum and 70% of the room', () => {
+    expect(clampListWidth(100, 1400)).toBe(LIST_MIN)
+    expect(clampListWidth(500, 1400)).toBe(500)
+    expect(clampListWidth(1300, 1400)).toBe(980)
+    expect(clampListWidth(900, 300)).toBe(LIST_MIN) // a tiny room never pushes it below the minimum
+  })
+})
+
+describe('isAutomated', () => {
+  it('is true for runs NOVA started on its own', () => {
+    expect(isAutomated({ source: 'schedule' })).toBe(true)
+    expect(isAutomated({ source: 'check' })).toBe(true)
+    expect(isAutomated({ source: 'you' })).toBe(false)
+    expect(isAutomated({})).toBe(false) // an older core sends no source
   })
 })
