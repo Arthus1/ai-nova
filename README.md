@@ -33,7 +33,7 @@ sit, lower `[voice] sensitivity` (0.3 by default) in `nova.toml`; `uv run nova v
 or Codex, on one repo or a project of several. Watch each step, its tokens and cost, stop it, reply to it, or
 merge its changes when the tests pass. Schedule runs with plain words like "every Monday at 9".
 
-![A finished agent run: every step, the model, tokens, and the answer](docs/images/runs.png)
+![The Runs page: workspaces with their conversations, and one conversation as a thread](docs/images/runs.png)
 
 **Your terminals, by voice.** If you run your coding agents in [herdr](https://herdr.dev) (a terminal workspace
 for AI coding agents), NOVA can see them: "what are my agents doing?", "read my terminal", "tell the agent in
@@ -49,7 +49,7 @@ summarised by the local model, never acted on or sent anywhere.
 answer, what your runs cost, and how the machine is doing. Put the cards in your own order: drag one by the grip
 in its corner (or use "Arrange cards" and the arrows); the order is kept in your browser.
 
-![The Overview: connections, runs and the machine](docs/images/overview.png)
+![The Overview: connections, the weather, runs and the machine](docs/images/overview.png)
 
 **And more:** every conversation kept with its sources and timings (the list resizes like the runs', and **Clean up**
 deletes the ones preflight's checks left behind, all of them, or the ones you pick), a music and video player, a
