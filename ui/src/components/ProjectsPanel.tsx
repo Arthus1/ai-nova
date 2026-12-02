@@ -108,9 +108,13 @@ export function ProjectsPanel({ tabs }: { tabs: ReactNode }) {
     <div className="sched">
       <div className="sched-head">
         {tabs}
-        <p className="sched-mode sched-mode-off">Repos that form one system. A run on a project sees and changes all of them.</p>
         {!editing && <button type="button" className="composer-send" onClick={() => setEditing(blank())}>New project</button>}
       </div>
+      <p className="sched-mode sched-mode-off proj-about">
+        Repos that form one system. A run on a project sees and changes all of them, each on its own branch: you merge
+        or discard the result (unless you tick Work in place, or only plan). Every project is also a workspace on the
+        Runs tab. Work in one folder needs no project.
+      </p>
       {error && <p className="answer-error">{error}</p>}
       {editing ? (
         <ProjectForm key={editing.id ?? 'new'} draft={editing} onCancel={() => setEditing(null)}

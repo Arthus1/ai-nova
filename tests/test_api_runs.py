@@ -624,3 +624,61 @@ def test_reply_resume_and_restart_keep_the_runs_source(env):
     reply = post(client, f"/api/runs/{chore.id}/reply", {"text": "more"}).json()
     restart = post(client, f"/api/runs/{chore.id}/restart").json()
     assert reply["source"] == restart["source"] == "schedule"
+
+
+# -- workspaces and threads ---------------------------------------------------------------
+
+def test_workspaces_route_lists_run_json_and_folders_can_be_added_and_removed(env, tmp_path):
+    client, db, cfg = env
+    folder = tmp_path / "proj"
+    folder.mkdir()
+    run = make(db, workspace=str(folder))
+    listing = client.get("/api/runs/workspaces").json()["workspaces"]
+    assert [w["key"] for w in listing] == [f"folder:{folder}"]
+    latest = listing[0]["sessions"][0]["latest"]
+    assert latest["id"] == run.id and "terminal_command" in latest and listing[0]["more"] == 0
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    for _ in range(2):
+        added = post(client, "/api/runs/workspaces", {"path": str(empty)})
+        assert added.status_code == 200
+    assert [w["name"] for w in added.json()["workspaces"]] == ["proj", "empty"]
+    # saved, and the database left free for the runner (another connection sees it and can write)
+    assert db.execute("SELECT count(*) FROM run_workspaces").fetchone()[0] == 1
+    make(db, workspace=str(folder))
+    gone = client.request("DELETE", "/api/runs/workspaces", json={"path": str(empty)})
+    assert [w["name"] for w in gone.json()["workspaces"]] == ["proj"]
+    assert db.execute("SELECT count(*) FROM run_workspaces").fetchone()[0] == 0
+    post(client, "/api/runs/workspaces", {"path": str(empty)})
+    assert len(client.delete("/api/runs/workspaces", params={"path": str(empty)}).json()["workspaces"]) == 1
+    # a folder that has conversations stays after removing it
+    assert len(client.request("DELETE", "/api/runs/workspaces", json={"path": str(folder)}).json()["workspaces"]) == 1
+
+
+def test_adding_a_workspace_checks_the_path(env, tmp_path):
+    client, _, _ = env
+    (tmp_path / "file").write_text("x")
+    for bad in (None, 5, "", "relative/dir", str(tmp_path / "missing"), str(tmp_path / "file")):
+        r = post(client, "/api/runs/workspaces", {"path": bad})
+        assert r.status_code == 400 and r.json()["error"]
+
+
+def test_session_route_returns_the_thread_and_its_workspace(env, tmp_path):
+    client, db, _ = env
+    first = make(db, source="schedule")
+    runs.update_run(db, first.id, status="finished")
+    reply = make(db, parent_run_id=first.id, prompt="more")
+    other = make(db)
+    body = client.get(f"/api/runs/sessions/{reply.id}").json()
+    assert (body["session"], body["workspace"]) == (first.id, "automated")
+    assert [r["id"] for r in body["runs"]] == [first.id, reply.id] and "terminal_command" in body["runs"][0]
+    assert client.get(f"/api/runs/sessions/{other.id}").json()["workspace"].startswith("folder:")
+    assert client.get("/api/runs/sessions/r-ffffff").status_code == 404
+
+
+def test_fixed_run_routes_are_not_shadowed(env):
+    client, db, _ = env
+    make(db, prompt="wake word")
+    assert client.get("/api/runs/sessions", params={"q": "wake"}).json()[0]["title"] == "wake word"
+    assert "workspaces" in client.get("/api/runs/workspaces").json()

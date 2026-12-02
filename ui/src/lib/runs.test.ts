@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { MAX_ATTACH, MAX_ATTACH_BYTES, attachProblem, backendOptions, modelsFor, elapsed, fileSize, needsALook, timelineFrom, toBase64, sessionMeta, isAutomated, type Run, type RunEvent, type RunnerInfo } from './runs'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MAX_ATTACH, MAX_ATTACH_BYTES, attachProblem, backendOptions, modelsFor, elapsed, fileSize, needsALook, timelineFrom, toBase64, sessionMeta, isAutomated, isFolded, loadFolded, saveFolded, lastRunActions, whenLabel, conversationMeta, threadCost, type Run, type RunEvent, type RunnerInfo } from './runs'
 import { clampListWidth, LIST_MIN } from './listWidth'
 
 const ev = (seq: number, kind: string, data: any): RunEvent => ({ seq, at: '2026-11-17T10:00:00Z', kind, data })
@@ -134,5 +134,79 @@ describe('isAutomated', () => {
     expect(isAutomated({ source: 'check' })).toBe(true)
     expect(isAutomated({ source: 'you' })).toBe(false)
     expect(isAutomated({})).toBe(false) // an older core sends no source
+  })
+})
+
+describe('folded workspaces', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  it('starts with only Automated folded, then keeps what the owner chose', () => {
+    expect(isFolded('automated', {})).toBe(true)
+    expect(isFolded('folder:/x', {})).toBe(false)
+    expect(isFolded('automated', { automated: false })).toBe(false)
+    expect(isFolded('project:p', { 'project:p': true })).toBe(true)
+  })
+  it('remembers the choices in this browser, and copes with junk or no storage', () => {
+    const kept = new Map<string, string>()
+    vi.stubGlobal('window', {
+      localStorage: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) },
+    })
+    expect(loadFolded()).toEqual({})
+    saveFolded({ automated: false, 'folder:/x': true })
+    expect(kept.has('nova.runsFolded')).toBe(true)
+    expect(loadFolded()).toEqual({ automated: false, 'folder:/x': true })
+    kept.set('nova.runsFolded', '[1]')
+    expect(loadFolded()).toEqual({})
+    kept.set('nova.runsFolded', '{nope')
+    expect(loadFolded()).toEqual({})
+    vi.stubGlobal('window', {})
+    expect(loadFolded()).toEqual({})
+    expect(() => saveFolded({})).not.toThrow()
+  })
+})
+
+describe('lastRunActions', () => {
+  it('offers Stop while it waits or runs, and nothing else', () => {
+    expect(lastRunActions({ status: 'running', session_id: 's' })).toEqual({ stop: true, reply: false, resume: false, restart: false })
+    expect(lastRunActions({ status: 'queued', session_id: null }).stop).toBe(true)
+    expect(lastRunActions({ status: 'cancelling', session_id: 's' })).toEqual({ stop: false, reply: false, resume: false, restart: false })
+  })
+  it('offers a reply on a finished run with a session, Resume on a failed or stopped one, Restart on any final', () => {
+    expect(lastRunActions({ status: 'finished', session_id: 's' })).toEqual({ stop: false, reply: true, resume: false, restart: true })
+    expect(lastRunActions({ status: 'finished', session_id: null })).toEqual({ stop: false, reply: false, resume: false, restart: true })
+    expect(lastRunActions({ status: 'error', session_id: 's' })).toEqual({ stop: false, reply: false, resume: true, restart: true })
+    expect(lastRunActions({ status: 'cancelled', session_id: null })).toEqual({ stop: false, reply: false, resume: false, restart: true })
+  })
+})
+
+describe('whenLabel', () => {
+  const now = new Date('2026-12-02T12:00:00Z')
+  it('says how long ago, then the date', () => {
+    expect(whenLabel('2026-12-02T11:59:40Z', now)).toBe('just now')
+    expect(whenLabel('2026-12-02T11:55:00Z', now)).toBe('5 min ago')
+    expect(whenLabel('2026-12-02T09:00:00Z', now)).toBe('3 h ago')
+    expect(whenLabel('2026-11-30T12:00:00Z', now)).toBe('2 d ago')
+    expect(whenLabel('2026-11-01T12:00:00Z', now)).toMatch(/1/)
+    expect(whenLabel('2025-11-01T12:00:00Z', now)).toMatch(/2025/)
+  })
+  it('is empty for a time it cannot read', () => {
+    expect(whenLabel(null, now)).toBe('')
+    expect(whenLabel('nope', now)).toBe('')
+  })
+})
+
+describe('conversationMeta', () => {
+  const now = new Date('2026-12-02T12:00:00Z')
+  const latest = { queued_at: '2026-12-02T10:00:00Z', started_at: '2026-12-02T10:00:00Z', finished_at: '2026-12-02T11:50:00Z', backend: 'opencode', backend_choice: 'auto' } as Run
+  it('counts messages only when there is more than one, and says when it last ran', () => {
+    expect(conversationMeta({ runs: 3, latest }, now)).toBe('3 messages, opencode, 10 min ago')
+    expect(conversationMeta({ runs: 1, latest: { ...latest, backend: null, finished_at: null } }, now)).toBe('auto, 2 h ago')
+  })
+})
+
+describe('threadCost', () => {
+  it('adds what is known and is null when nothing is', () => {
+    expect(threadCost([{ cost_usd: 0.1 }, { cost_usd: null }, { cost_usd: 0.05 }])).toBeCloseTo(0.15)
+    expect(threadCost([{ cost_usd: null }])).toBeNull()
+    expect(threadCost([{ cost_usd: 0 }])).toBe(0)
   })
 })

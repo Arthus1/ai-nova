@@ -19,19 +19,23 @@ type Props = {
   onCancel(): void
   /** A prompt to start from (Backlog's Start a run). */
   initialPrompt?: string
+  /** Start in this folder (a workspace's New chat). */
+  initialWorkspace?: string
+  /** Start in this project (a project workspace's New chat). */
+  initialProjectId?: string
 }
 
-export function NewRunForm({ runner, ollamaModels, onStarted, onCancel, initialPrompt = '' }: Props) {
+export function NewRunForm({ runner, ollamaModels, onStarted, onCancel, initialPrompt = '', initialWorkspace = '', initialProjectId = '' }: Props) {
   const [prompt, setPrompt] = useState(initialPrompt)
   const [chosen, setChosen] = useState<string[]>([])
   const [skills, setSkills] = useState<PickSkill[]>([])
   const [backend, setBackend] = useState('auto')
   const [model, setModel] = useState('')
   const [mode, setMode] = useState<'agent' | 'ask'>('agent')
-  const [workspace, setWorkspace] = useState('')
-  const [where, setWhere] = useState<'folder' | 'project'>('folder')
+  const [workspace, setWorkspace] = useState(initialWorkspace)
+  const [where, setWhere] = useState<'folder' | 'project'>(initialProjectId ? 'project' : 'folder')
   const [projectList, setProjectList] = useState<Project[]>([])
-  const [projectId, setProjectId] = useState('')
+  const [projectId, setProjectId] = useState(initialProjectId)
   const [inPlace, setInPlace] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -224,6 +228,15 @@ export function NewRunForm({ runner, ollamaModels, onStarted, onCancel, initialP
           <input type="radio" checked={where === 'project'} onChange={() => setWhere('project')} /> A project
         </label>
       </fieldset>
+      <p className="run-note">
+        {where === 'folder'
+          ? `The agent works straight in this folder${mode === 'ask' ? ' and, as it only plans, changes nothing' : ': what it changes is changed at once'}. Good for one repo, notes or questions. Leave it empty for your usual runs folder.`
+          : mode === 'ask'
+            ? 'The agent reads every repo of the project in your own checkouts and, as it only plans, changes nothing. Good for work that touches several repos.'
+            : inPlace
+              ? 'The agent works straight in your checkouts of every repo in the project: no branches, nothing to merge or discard afterwards.'
+              : 'The agent works on its own branch of every repo in the project. Your checkouts stay as they are until you merge the change, or you discard it. Good for work that touches several repos.'}
+      </p>
       {where === 'folder' ? (
         <label>
           <span>Folder (optional)</span>

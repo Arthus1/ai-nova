@@ -73,6 +73,93 @@ export function sessionMeta(found: Pick<RunSession, 'runs' | 'latest'>): string 
     .filter(Boolean)
     .join(', ')
 }
+/** A workspace in the Runs sidebar: a folder, a NOVA project, or "automated" (runs NOVA started itself). */
+export type Workspace = {
+  key: string
+  kind: 'folder' | 'project' | 'automated'
+  name: string
+  path: string | null
+  /** the folder with ~ for home; null for projects and automated */
+  shown: string | null
+  project_id: string | null
+  /** conversations left out of `sessions` */
+  more: number
+  sessions: WorkspaceSession[]
+}
+/** A conversation: a run with its replies and resumes. */
+export type WorkspaceSession = {
+  session: string
+  title: string
+  skill: string | null
+  runs: number
+  source: RunSource
+  latest: Run
+  /** every run id in it, oldest first */
+  ids: string[]
+}
+/** One conversation as a thread, oldest run first. */
+export type Thread = { session: string; workspace: string; runs: Run[] }
+
+const FOLDED_KEY = 'nova.runsFolded'
+/** Whether a workspace starts folded: as the owner left it, else only Automated. */
+export const isFolded = (key: string, saved: Record<string, boolean>) => saved[key] ?? key === 'automated'
+
+export function loadFolded(): Record<string, boolean> {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(FOLDED_KEY) ?? '{}')
+    return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {}
+  } catch {
+    return {}
+  }
+}
+
+export function saveFolded(saved: Record<string, boolean>): void {
+  try {
+    window.localStorage.setItem(FOLDED_KEY, JSON.stringify(saved))
+  } catch {
+    // blocked storage: the folds just aren't remembered
+  }
+}
+
+/** What the thread's bottom bar offers for the conversation's last run (and Stop, in its header). */
+export function lastRunActions(run: Pick<Run, 'status' | 'session_id'>) {
+  const final = isFinal(run)
+  return {
+    stop: run.status === 'queued' || run.status === 'running',
+    reply: run.status === 'finished' && !!run.session_id,
+    resume: (run.status === 'error' || run.status === 'cancelled') && !!run.session_id,
+    restart: final,
+  }
+}
+
+/** "just now", "5 min ago", "3 h ago", "2 d ago", then the date ("2 Dec", with the year when it is not this one). */
+export function whenLabel(iso: string | null, now: Date = new Date()): string {
+  const at = iso ? new Date(iso) : null
+  if (!at || Number.isNaN(at.getTime())) return ''
+  const minutes = Math.floor((now.getTime() - at.getTime()) / 60000)
+  if (minutes < 1) return 'just now'
+  if (minutes < 60) return `${minutes} min ago`
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} h ago`
+  if (minutes < 7 * 24 * 60) return `${Math.floor(minutes / 60 / 24)} d ago`
+  return at.toLocaleDateString(undefined, {
+    day: 'numeric', month: 'short', ...(at.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
+  })
+}
+
+/** "3 messages, opencode, 5 min ago": the line under a conversation in the sidebar. */
+export function conversationMeta(s: Pick<WorkspaceSession, 'runs' | 'latest'>, now: Date = new Date()): string {
+  const r = s.latest
+  return [s.runs > 1 ? `${s.runs} messages` : '', r.backend ?? r.backend_choice, whenLabel(r.finished_at ?? r.started_at ?? r.queued_at, now)]
+    .filter(Boolean)
+    .join(', ')
+}
+
+/** The cost of a whole thread: the sum of what is known, null when nothing is. */
+export function threadCost(runs: Pick<Run, 'cost_usd'>[]): number | null {
+  const known = runs.flatMap((r) => (r.cost_usd == null ? [] : [r.cost_usd]))
+  return known.length ? known.reduce((a, b) => a + b, 0) : null
+}
+
 export type Attachment = { id: string; name: string; kind: 'text' | 'image' | 'pdf'; size: number; pages?: number }
 export type RunEvent = { seq: number; at: string; kind: string; data: any }
 export type RunStep = { id: string; tool: string; arg: string; state: 'running' | 'ok' | 'failed' | 'stopped' }
@@ -221,9 +308,9 @@ export function toBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
-async function call<T>(path: string, body?: unknown): Promise<T> {
+async function call<T>(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST'): Promise<T> {
   const response = await fetch(path, {
-    method: body === undefined ? 'GET' : 'POST',
+    method,
     headers: body === undefined ? undefined : { 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
@@ -237,6 +324,10 @@ export const runsApi = {
   cleanup: (body: { scope: 'automated' | 'all' } | { ids: string[] }, dryRun = false) =>
     call<Cleanup>('/api/runs/delete', { ...body, dry_run: dryRun }),
   sessions: (q: string) => call<RunSession[]>(`/api/runs/sessions?q=${encodeURIComponent(q)}`),
+  workspaces: () => call<{ workspaces: Workspace[] }>('/api/runs/workspaces'),
+  addWorkspace: (path: string) => call<{ workspaces: Workspace[] }>('/api/runs/workspaces', { path }),
+  removeWorkspace: (path: string) => call<{ workspaces: Workspace[] }>('/api/runs/workspaces', { path }, 'DELETE'),
+  thread: (runId: string) => call<Thread>(`/api/runs/sessions/${runId}`),
   get: (id: string) => call<{ run: Run; events: RunEvent[] }>(`/api/runs/${id}`),
   create: (run: NewRun) => call<Run>('/api/runs', run),
   stop: (id: string) => call<Run>(`/api/runs/${id}/stop`, {}),

@@ -135,18 +135,30 @@ While it runs, the run page shows every step the agent takes, the model, tokens,
 got an agent session) or restarted from scratch. On *Automatic*, an opencode run that fails or returns nothing is
 retried once on Claude, and a Claude run that hits its usage limit is retried once on opencode. Two runs go at the same time (`[runs] max_parallel`); the rest wait their turn.
 
-**Your list, your way.** Drag the line between the run list and the open run to make the list wider (titles
-then wrap to three lines); double-click it to reset. Each row shows how many steps the run took. Runs that
-NOVA started on its own (and the replies, resumes and restarts of them) carry a tag: *scheduled* (a chore or your schedule), *review*, *script* (the memory
-pass) or *preflight* (its own checks). **Clean up** deletes all automated runs, all finished runs, or the ones
-you pick, after asking; a run that is still going, or whose project change is still open, is never deleted.
+**Your list, your way.** The left side lists **workspaces**: each folder or project that runs happened in.
+A workspace only groups conversations. A folder workspace is a place on disk the agent works straight in; a
+project workspace is a [project](#projects-one-change-across-several-repos), where the agent works on its own
+branches and you merge or discard the result (unless you tick *Work in place* or only plan). The page says so
+too (**What is a workspace?**).
+Under each workspace are its conversations, newest first. Fold a workspace to hide its list; the page
+remembers which ones are folded. A conversation is a run with all its replies and resumes. Open one and the
+whole conversation shows as one thread, oldest message first, opened at the latest message. The message box
+at the bottom continues it. Its button reads Resume when the last run failed or was stopped. Restart from
+scratch starts a new conversation instead. The **+** next to a workspace starts a new chat in that folder or
+project. **Add workspace** at the bottom adds a folder before anything ran there; an added folder that is
+still empty can be removed. Runs that NOVA started on its own (scheduled chores, reviews, the memory pass,
+preflight checks) sit in their own workspace, **Automated**, folded by default. Those runs, and the replies,
+resumes and restarts of them, carry a tag: *scheduled* (a chore or your schedule), *review*, *script* (the
+memory pass) or *preflight* (its own checks). Drag the line between the list and the open conversation to
+resize (titles then wrap to three lines); double-click it to reset. **Clean up** deletes all automated runs,
+all finished runs, or the conversations you pick, after asking; a run that is still going, or whose project
+change is still open, is never deleted.
 
-**Finding an old session.** The list shows the newest 100 runs; **Find a past session** above it searches all of
-them: the prompts, the answers, the errors and what the agent wrote. A run with its replies and resumes is one
-session, so each result shows how many runs it has and opens the newest one: Reply continues it (Resume when
-that run failed or was stopped). A
-finished run also shows the command that continues the session in a terminal (`cd <folder> && claude --resume
-<id>`, or opencode's `--session`, Cursor's `--resume`, `codex resume`), with a Copy button.
+**Finding an old session.** Each workspace shows its newest 50 conversations. **Find a past session** searches
+all of them: the prompts, the answers, the errors and what the agent wrote. A result opens the whole
+conversation. A finished conversation offers the command that continues it in a terminal, under **Or continue
+it in a terminal**: `cd <folder> && claude --resume <id>`, or opencode's `--session`, Cursor's `--resume`,
+`codex resume`, with a Copy button.
 
 ### Projects: one change across several repos
 

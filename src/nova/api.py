@@ -624,6 +624,51 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
         return JSONResponse([{**s, "latest": run_json(s["latest"], every)} for s in found],
                             headers={"Cache-Control": "no-store"})
 
+    def workspace_listing() -> dict:
+        every = runs.alerts(db)
+        return {"workspaces": [{**w, "sessions": [{**s, "latest": run_json(s["latest"], every)} for s in w["sessions"]]}
+                               for w in runs.workspaces(db, cfg.runs_workspace)]}
+
+    @app.get("/api/runs/workspaces")
+    async def run_workspaces():
+        """The Runs sidebar: workspaces (projects, folders, automated) with their conversations, newest first."""
+        return JSONResponse(workspace_listing(), headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/runs/workspaces")
+    async def add_run_workspace(request: Request):
+        """Add a folder as a workspace: {"path": "~/projects/x"}."""
+        path = (await _body(request) or {}).get("path")
+        if not isinstance(path, str) or not path.strip():
+            return _error(400, "give the folder as a path")
+        folder = Path(path.strip()).expanduser()
+        if not folder.is_absolute():
+            return _error(400, "the path must be absolute (or start with ~)")
+        if not folder.is_dir():
+            return _error(400, "that is not an existing folder")
+        runs.add_workspace(db, str(folder.resolve()))
+        return workspace_listing()
+
+    @app.delete("/api/runs/workspaces")
+    async def remove_run_workspace(request: Request, path: str = ""):
+        """Remove an added folder ({"path"} in the body or query); its conversations stay."""
+        path = (await _body(request) or {}).get("path", path)
+        if not isinstance(path, str) or not path.strip():
+            return _error(400, "give the folder as a path")
+        folder = Path(path.strip()).expanduser()
+        runs.remove_workspace(db, str(folder.resolve() if folder.is_absolute() else folder))
+        return workspace_listing()
+
+    @app.get("/api/runs/sessions/{run_id}")
+    async def run_session(run_id: str):
+        """One conversation as a thread: every run linked to `run_id`, oldest first."""
+        thread = runs.thread(db, run_id)
+        if thread is None:
+            return _error(404, "no such run")
+        space = runs.workspace_for(db, thread[0], cfg.runs_workspace)
+        every = runs.alerts(db, [r.id for r in thread])
+        return JSONResponse({"session": thread[0].id, "workspace": space["key"],
+                             "runs": [run_json(r, every) for r in thread]}, headers={"Cache-Control": "no-store"})
+
     @app.get("/api/runs")
     async def list_runs():
         every = runs.alerts(db)

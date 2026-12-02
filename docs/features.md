@@ -42,6 +42,7 @@ and listen for "hey NOVA". Everything runs on your machine unless you pick a clo
   (`source`: you, schedule, review, script, check); **Clean up** deletes all automated runs, all finished runs or
   picked ones with their steps and run folders (`POST /api/runs/delete`, `scope` or `ids`, `dry_run` to
   count), never a run that is still going or belongs to an open project change.
+  Workspaces and threads: `GET /api/runs/workspaces` lists workspaces (projects, folders, automated) with their conversations, `POST`/`DELETE` it with `{"path"}` adds or removes a folder; `GET /api/runs/sessions/{run_id}` returns one conversation's runs, oldest first.
   **Find a past session** (above the list) searches every run's prompt, answer, error and agent text, and
   groups a run with its replies and resumes (`GET /api/runs/sessions?q=`); a result opens the session's
   newest run, where Reply continues it. A finished run also shows the shell line that continues it in a

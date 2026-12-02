@@ -10,6 +10,9 @@ import sqlite3
 import time
 from dataclasses import dataclass, fields
 from datetime import datetime, timezone
+from pathlib import Path
+
+from nova import projects
 
 STATUSES = ("queued", "running", "cancelling", "finished", "error", "cancelled")
 FINAL = {"finished", "error", "cancelled"}
@@ -262,11 +265,8 @@ def _snippet(text: str | None, query: str) -> str | None:
     return ("…" if start else "") + " ".join(text[start:end].split()) + ("…" if end < len(text) else "")
 
 
-def search_sessions(db: sqlite3.Connection, query: str = "", limit: int = 50) -> list[dict]:
-    """Past sessions, newest first: every run with its replies and resumes (the parent_run_id chain) is one
-    session. With a query, only sessions where a prompt, an answer, an error or the agent's text contains it.
-    Each: {"session": first run's id, "title", "skill", "runs", "latest": Run, "snippet"}."""
-    query = query.strip()
+def _groups(db: sqlite3.Connection) -> tuple[dict[str, list[Run]], dict[str, str]]:
+    """Every conversation (a run with its replies and resumes, oldest run first) by root run id, and each run's root."""
     every = [_run(row) for row in db.execute("SELECT * FROM runs ORDER BY queued_at, rowid").fetchall()]
     by_id = {run.id: run for run in every}
 
@@ -278,8 +278,19 @@ def search_sessions(db: sqlite3.Connection, query: str = "", limit: int = 50) ->
         return run.id
 
     groups: dict[str, list[Run]] = {}
+    roots = {}
     for run in every:
-        groups.setdefault(root(run), []).append(run)
+        roots[run.id] = root(run)
+        groups.setdefault(roots[run.id], []).append(run)
+    return groups, roots
+
+
+def search_sessions(db: sqlite3.Connection, query: str = "", limit: int = 50) -> list[dict]:
+    """Past sessions, newest first: every run with its replies and resumes (the parent_run_id chain) is one
+    session. With a query, only sessions where a prompt, an answer, an error or the agent's text contains it.
+    Each: {"session": first run's id, "title", "skill", "runs", "latest": Run, "snippet"}."""
+    query = query.strip()
+    groups = _groups(db)[0]
 
     hits: set[str] | None = None
     if query:
@@ -316,6 +327,84 @@ def search_sessions(db: sqlite3.Connection, query: str = "", limit: int = 50) ->
                       "latest": members[-1], "snippet": snippet})
     found.sort(key=lambda s: (s["latest"].queued_at or "", s["session"]), reverse=True)
     return found[:limit]
+
+
+# -- workspaces and threads --------------------------------------------------------------
+
+WORKSPACE_SESSIONS = 50
+AUTOMATED_WORKSPACE = {"key": "automated", "kind": "automated", "name": "Automated", "path": None, "shown": None,
+                       "project_id": None}
+
+
+def _folder_workspace(path: Path) -> dict:
+    home = str(Path.home())
+    shown = "~" + str(path)[len(home):] if path == Path(home) or str(path).startswith(home + os.sep) else str(path)
+    return {"key": f"folder:{path}", "kind": "folder", "name": path.name or str(path), "path": str(path),
+            "shown": shown, "project_id": None}
+
+
+def workspace_for(db: sqlite3.Connection, first: Run, default_folder: Path) -> dict:
+    """Where a conversation lives, by its first run: the project, else the folder the runner works in."""
+    if first.source != "you":
+        return AUTOMATED_WORKSPACE
+    change = projects.get_change(db, first.change_id) if first.change_id else None
+    project = projects.get_project(db, change.project_id) if change else None
+    if project:
+        return {"key": f"project:{project.id}", "kind": "project", "name": project.name, "path": None,
+                "shown": None, "project_id": project.id}
+    for candidate in (first.workspace, default_folder, Path.home()):  # as runner._workspace picks it
+        if candidate and Path(candidate).is_dir():
+            return _folder_workspace(Path(candidate))
+    return _folder_workspace(Path.home())
+
+
+def workspaces(db: sqlite3.Connection, default_folder: Path) -> list[dict]:
+    """The sidebar: workspaces (a project, a folder, or "automated"), each with its conversations newest first
+    (at most 50, "more" counts the rest). Projects and added folders show even with no conversation."""
+    found: dict[str, dict] = {}
+
+    def place(space: dict) -> dict:
+        return found.setdefault(space["key"], {**space, "sessions": [], "more": 0})
+
+    for root, members in _groups(db)[0].items():
+        first = members[0]
+        place(workspace_for(db, first, default_folder))["sessions"].append(
+            {"session": root, "title": first.prompt, "skill": first.skill, "runs": len(members),
+             "source": first.source, "latest": members[-1], "ids": [m.id for m in members]})
+    for project in projects.list_projects(db):
+        place({"key": f"project:{project.id}", "kind": "project", "name": project.name, "path": None,
+               "shown": None, "project_id": project.id})
+    for (path,) in db.execute("SELECT path FROM run_workspaces"):
+        place(_folder_workspace(Path(path)))
+
+    def newest(space: dict) -> str:
+        return max((s["latest"].queued_at or "" for s in space["sessions"]), default="")
+
+    for space in found.values():
+        space["sessions"].sort(key=lambda s: (s["latest"].queued_at or "", s["session"]), reverse=True)
+        space["more"] = max(0, len(space["sessions"]) - WORKSPACE_SESSIONS)
+        del space["sessions"][WORKSPACE_SESSIONS:]
+    automated = found.pop("automated", None)
+    spaces = list(found.values())
+    spaces.sort(key=lambda w: w["name"].casefold())
+    spaces.sort(key=newest, reverse=True)  # stable: empty ones ("") keep their by-name order, after the rest
+    return spaces + ([automated] if automated and automated["sessions"] else [])
+
+
+def thread(db: sqlite3.Connection, run_id: str) -> list[Run] | None:
+    """Every run of the conversation that holds `run_id`, oldest first; None for an unknown run."""
+    groups, roots = _groups(db)
+    return groups[roots[run_id]] if run_id in roots else None
+
+
+def add_workspace(db: sqlite3.Connection, path: str) -> None:
+    db.execute("INSERT OR IGNORE INTO run_workspaces(path, added_at) VALUES (?, ?)", (path, now_iso()))
+    db.commit()
+
+
+def remove_workspace(db: sqlite3.Connection, path: str) -> None:
+    db.execute("DELETE FROM run_workspaces WHERE path = ?", (path,))
+    db.commit()
 
 
 # -- cleaning up -----------------------------------------------------------------------------

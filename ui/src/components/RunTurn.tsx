@@ -1,0 +1,158 @@
+import { useEffect, useRef, useState } from 'react'
+import { cost, elapsed, isFinal, runsApi, STATUS_WORDS, streamRun, timelineFrom, type Run, type RunEvent, type TimelineItem } from '../lib/runs'
+import { Markdown } from './Markdown'
+
+const STEP_MARK: Record<string, string> = { running: '◌', ok: '✓', failed: '✗', stopped: '–' }
+
+function ToolRow({ item }: { item: Extract<TimelineItem, { kind: 'tool' }> }) {
+  const [open, setOpen] = useState(false)
+  const details = item.input || item.result
+  return (
+    <li className="tl-tool" data-state={item.state}>
+      <button type="button" aria-expanded={details ? open : undefined} disabled={!details} onClick={() => setOpen((o) => !o)}>
+        <span className="run-step-mark" aria-label={item.state}>{STEP_MARK[item.state]}</span>
+        <span className="run-step-tool">{item.tool}</span>
+        <span className="run-step-arg data">{item.arg}</span>
+        {details && <span className="tl-more" aria-hidden="true">{open ? '▾' : '▸'}</span>}
+      </button>
+      {open && (
+        <div className="tl-details">
+          {item.input && (<><h4>Input</h4><pre className="data">{item.input}</pre></>)}
+          {item.result && (<><h4>Result</h4><pre className="data">{item.result}</pre></>)}
+        </div>
+      )}
+    </li>
+  )
+}
+
+function why(run: Run): string | null {
+  if (run.status === 'error') {
+    return run.session_id
+      ? 'Resume continues in the same agent session, with this error passed on.'
+      : 'This run never got an agent session, so it can only be restarted.'
+  }
+  if (run.status === 'cancelled') return run.session_id ? 'You stopped it. Resume picks up from where it was.' : null
+  return null
+}
+
+/** A run's events: loaded once, then streamed while it is not over; every new state of the run goes to `onRun`. */
+function useRunEvents(runId: string, onRun: (run: Run) => void) {
+  const [events, setEvents] = useState<RunEvent[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const report = useRef(onRun)
+  report.current = onRun
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setEvents([])
+    setError(null)
+    ;(async () => {
+      try {
+        const first = await runsApi.get(runId)
+        report.current(first.run)
+        setEvents(first.events)
+        if (isFinal(first.run)) return
+        for await (const event of streamRun(runId, first.events.at(-1)?.seq ?? 0, controller.signal)) {
+          if (event.name === 'run') report.current(event.data)
+          if (event.name === 'step') setEvents((all) => (all.some((e) => e.seq === event.data.seq) ? all : [...all, event.data]))
+        }
+      } catch (e) {
+        if (!controller.signal.aborted) setError((e as Error).message)
+      }
+    })()
+    return () => controller.abort()
+  }, [runId])
+
+  return { events, error }
+}
+
+type Props = {
+  run: Run
+  /** the conversation's last run: only its error says what Resume or Restart would do */
+  last: boolean
+  onRun(run: Run): void
+}
+
+/** One message of a conversation: what you asked, what the agent did and said, and a slim line about the run. */
+export function RunTurn({ run, last, onRun }: Props) {
+  const { events, error } = useRunEvents(run.id, onRun)
+  const [, tick] = useState(0)
+
+  // the elapsed clock ticks while the run is going
+  const final = isFinal(run)
+  useEffect(() => {
+    if (final) return
+    const timer = window.setInterval(() => tick((n) => n + 1), 1000)
+    return () => window.clearInterval(timer)
+  }, [final])
+
+  const timeline = timelineFrom(events, final)
+  // Jev's alerts arrive as notes while the run works; they matter only while it still runs
+  const alerts = final ? [] : events.filter((e) => e.kind === 'note' && e.data?.alert)
+  const toolCount = timeline.filter((i) => i.kind === 'tool').length
+  const live = run.status === 'running' || run.status === 'cancelling'
+  const explanation = last ? why(run) : null
+
+  return (
+    <div className="turn">
+      <section className="timeline" aria-label="What the agent did" aria-live={final ? undefined : 'polite'}>
+        <div className="tl-you">
+          <h3>You</h3>
+          <p>{run.prompt}</p>
+          {run.attachments?.length > 0 && (
+            <ul className="tl-files" aria-label="Attached files">
+              {run.attachments.map((a) => (
+                <li key={a.id}>
+                  <a href={`/api/uploads/${a.id}`} target="_blank" rel="noreferrer">{a.name}</a>
+                  <span>{a.kind === 'pdf' && a.pages ? `PDF, ${a.pages} ${a.pages === 1 ? 'page' : 'pages'}` : a.kind === 'pdf' ? 'PDF' : a.kind}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <ol>
+          {timeline.map((item) =>
+            item.kind === 'tool' ? (
+              <ToolRow key={item.key} item={item} />
+            ) : item.kind === 'note' ? (
+              <li key={item.key} className="tl-note">{item.text}</li>
+            ) : (
+              <li key={item.key} className="tl-text"><h3>Agent</h3><Markdown text={item.text} /></li>
+            ),
+          )}
+          {timeline.length === 0 && run.output && (
+            <li className="tl-text"><h3>Agent</h3><Markdown text={run.output} /></li>
+          )}
+        </ol>
+        {live && <p className="tl-live"><i aria-hidden="true" /> Working…</p>}
+        {run.status === 'queued' && <p className="run-note">Waiting for a free slot in the runner.</p>}
+      </section>
+
+      {error && <p className="answer-error">{error}</p>}
+      {run.error && (
+        <div className="run-error" role="alert">
+          <p>{run.error}</p>
+          {explanation && <p className="run-why">{explanation}</p>}
+        </div>
+      )}
+      {!run.error && explanation && <p className="run-note">{explanation}</p>}
+      {alerts.length > 0 && (
+        <div className="run-alert" role="status">
+          {alerts.map((e) => <p key={e.seq}>{e.data.text}</p>)}
+          <p className="run-why">Jev only advises: the run keeps going until you stop it or reply.</p>
+        </div>
+      )}
+
+      <p className="run-meta turn-meta">
+        {run.status !== 'finished' && <span className="run-status" data-status={run.status}>{STATUS_WORDS[run.status]}</span>}
+        {run.started_at && <span>{elapsed(run.started_at, run.finished_at)}</span>}
+        <span>{toolCount} {toolCount === 1 ? 'step' : 'steps'}</span>
+        {run.backend && <span className="data">{run.backend} · {run.model}</span>}
+        {run.cost_usd != null && <span className="data">{cost(run.cost_usd)}</span>}
+        {run.input_tokens > 0 && <span className="data">{(run.input_tokens + run.output_tokens).toLocaleString()} tokens</span>}
+        {run.mode === 'ask' && <span>plan only</span>}
+        <span className="data">{run.id}</span>
+      </p>
+    </div>
+  )
+}

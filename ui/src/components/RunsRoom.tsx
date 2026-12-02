@@ -1,23 +1,12 @@
 import { useEffect, useState } from 'react'
 import { skillsLabel } from '../lib/skillpick'
-import {
-  cost,
-  elapsed,
-  isAutomated,
-  isFinal,
-  runsApi,
-  sessionMeta,
-  SOURCE_LABEL,
-  STATUS_WORDS,
-  type Run,
-  type RunnerInfo,
-  type RunSession,
-} from '../lib/runs'
+import { isFinal, runsApi, sessionMeta, STATUS_WORDS, type Run, type RunnerInfo, type RunSession, type Workspace } from '../lib/runs'
 import { useListResize } from './ListResizer'
 import { NewRunForm } from './NewRunForm'
 import { ProjectsPanel } from './ProjectsPanel'
-import { RunDetail } from './RunDetail'
+import { RunThread } from './RunThread'
 import { SchedulesPanel } from './SchedulesPanel'
+import { WorkspaceTree } from './WorkspaceTree'
 
 type Props = {
   runs: Run[]
@@ -33,6 +22,8 @@ type Props = {
 
 export function RunsRoom({ runs, runner, ollamaModels, openId, onOpen, onChanged, draft = null, onDraftTaken }: Props) {
   const [creating, setCreating] = useState(draft !== null)
+  // a new chat from a workspace's "+" starts in that folder or project
+  const [newIn, setNewIn] = useState<{ n: number; workspace?: string; projectId?: string }>({ n: 0 })
   const [draftPrompt] = useState(draft ?? '')
   // on a phone there is room for one pane: the list, or the run / form in front of it
   const [front, setFront] = useState(draft !== null)
@@ -43,7 +34,6 @@ export function RunsRoom({ runs, runner, ollamaModels, openId, onOpen, onChanged
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   const [tab, setTab] = useState<'runs' | 'schedules' | 'projects'>('runs')
-  const [, tick] = useState(0)
   const [query, setQuery] = useState('')
   const [found, setFound] = useState<RunSession[] | null>(null)
   const [searchError, setSearchError] = useState<string | null>(null)
@@ -76,16 +66,45 @@ export function RunsRoom({ runs, runner, ollamaModels, openId, onOpen, onChanged
     }
   }, [query])
 
+  // the workspaces and their conversations: loaded on opening and whenever App's poll brings new runs
+  const [spaces, setSpaces] = useState<Workspace[] | null>(null)
+  const [spacesError, setSpacesError] = useState<string | null>(null)
+  const runsKey = runs.map((r) => r.id + r.status).join()
+  useEffect(() => {
+    let gone = false
+    runsApi.workspaces().then(
+      (r) => {
+        if (gone) return
+        setSpaces(r.workspaces)
+        setSpacesError(null)
+      },
+      (e: Error) => {
+        if (!gone) setSpacesError(e.message)
+      },
+    )
+    return () => {
+      gone = true
+    }
+    // App polls the runs every few seconds: fetch again only when a run appeared, went or changed status,
+    // or on coming back from the Projects tab (a project added there is a workspace here)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runsKey, tab])
+
   const resize = useListResize('nova.runsListWidth', 'Resize the run list', tab) // the room exists only on the Runs tab
 
-  // cleaning up: pick runs, or delete every automated / finished one at once (the server keeps live ones)
+  // cleaning up: pick conversations, or delete every automated / finished one at once (the server keeps live ones)
   const [cleaning, setCleaning] = useState(false)
-  const [picked, setPicked] = useState<Set<string>>(new Set())
+  const [picked, setPicked] = useState<Set<string>>(new Set()) // conversations (their first run id)
   const [cleanNote, setCleanNote] = useState<string | null>(null)
   const [cleanBusy, setCleanBusy] = useState(false)
   // runs deleted here: hidden at once, before the list is fetched again
   const [gone, setGone] = useState<Set<string>>(new Set())
   const shown = gone.size ? runs.filter((r) => !gone.has(r.id)) : runs
+  const shownSpaces = (spaces ?? []).map((w) =>
+    gone.size ? { ...w, sessions: w.sessions.filter((s) => !s.ids.some((id) => gone.has(id))) } : w,
+  )
+  const pickedIds = shownSpaces.flatMap((w) => w.sessions.filter((s) => picked.has(s.session)).flatMap((s) => s.ids))
+  const pickedCount = shownSpaces.reduce((n, w) => n + w.sessions.filter((s) => picked.has(s.session)).length, 0)
   const togglePick = (id: string) =>
     setPicked((now) => {
       const next = new Set(now)
@@ -119,17 +138,18 @@ export function RunsRoom({ runs, runner, ollamaModels, openId, onOpen, onChanged
     }
   }
 
+  const startNew = (where: { workspace?: string; projectId?: string }) => {
+    setNewIn((now) => ({ n: now.n + 1, ...where }))
+    setCreating(true)
+    setFront(true)
+    onOpen(null)
+  }
+
   const open = (id: string) => {
     setCreating(false)
     setFront(true)
     onOpen(id)
   }
-
-  useEffect(() => {
-    if (!runs.some((r) => r.status === 'running')) return
-    const timer = window.setInterval(() => tick((n) => n + 1), 1000)
-    return () => window.clearInterval(timer)
-  }, [runs])
 
   useEffect(() => {
     if (!openId && !creating && shown[0]) onOpen(shown[0].id)
@@ -189,13 +209,9 @@ export function RunsRoom({ runs, runner, ollamaModels, openId, onOpen, onChanged
             <button
               type="button"
               className="composer-send"
-              onClick={() => {
-                setCreating(true)
-                setFront(true)
-                onOpen(null)
-              }}
+              onClick={() => startNew({})}
             >
-              New run
+              New chat
             </button>
           </span>
         </div>
@@ -211,17 +227,19 @@ export function RunsRoom({ runs, runner, ollamaModels, openId, onOpen, onChanged
               type="button"
               className="quiet"
               disabled={cleanBusy}
-              onClick={() => setPicked(new Set(shown.filter((r) => isAutomated(r) && isFinal(r)).map((r) => r.id)))}
+              onClick={() =>
+                setPicked(new Set(shownSpaces.filter((w) => w.kind === 'automated').flatMap((w) => w.sessions.filter((s) => isFinal(s.latest)).map((s) => s.session))))
+              }
             >
               Pick automated
             </button>
             <button
               type="button"
               className="composer-send"
-              disabled={cleanBusy || picked.size === 0}
-              onClick={() => void clean({ ids: [...picked] }, 'run')}
+              disabled={cleanBusy || pickedCount === 0}
+              onClick={() => void clean({ ids: pickedIds }, 'run')}
             >
-              Delete picked ({picked.size})
+              Delete picked ({pickedCount})
             </button>
             <p className="runs-clean-note" role="status">
               {cleanNote ?? 'Automated: scheduled chores, reviews, scripts and preflight checks. Running runs are never deleted.'}
@@ -273,30 +291,34 @@ export function RunsRoom({ runs, runner, ollamaModels, openId, onOpen, onChanged
               ))}
             </ul>
           )
-        ) : shown.length === 0 ? (
-          <p className="rail-empty">No runs yet. Start one here, or with the Run button in the Brain room.</p>
+        ) : spaces === null ? (
+          <p className="rail-empty">{spacesError ?? 'Loading…'}</p>
         ) : (
-          <ul>
-            {shown.map((run) => (
-              <li key={run.id}>
-                {cleaning ? (
-                  <label className="runs-pick" data-off={!isFinal(run) || undefined}>
-                    <input
-                      type="checkbox"
-                      checked={picked.has(run.id)}
-                      disabled={!isFinal(run)}
-                      onChange={() => togglePick(run.id)}
-                    />
-                    <RunRow run={run} />
-                  </label>
-                ) : (
-                  <button type="button" aria-current={openId === run.id ? 'true' : undefined} onClick={() => open(run.id)}>
-                    <RunRow run={run} />
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
+          <>
+            {spacesError && <p className="rail-empty">{spacesError}</p>}
+            {shownSpaces.length === 0 && <p className="rail-empty">No runs yet. Start one here, or with the Run button in the Brain room.</p>}
+            <WorkspaceTree
+              workspaces={shownSpaces}
+              openId={openId}
+              picking={cleaning}
+              picked={picked}
+              onTogglePick={togglePick}
+              onOpen={open}
+              onNew={(space) =>
+                startNew(space.kind === 'project' ? { projectId: space.project_id ?? undefined } : { workspace: space.path ?? undefined })
+              }
+              onAdd={async (path) => setSpaces((await runsApi.addWorkspace(path)).workspaces)}
+              onRemove={(path) =>
+                runsApi.removeWorkspace(path).then(
+                  (r) => {
+                    setSpaces(r.workspaces)
+                    setSpacesError(null)
+                  },
+                  (e: Error) => setSpacesError(e.message),
+                )
+              }
+            />
+          </>
         )}
       </div>
       {resize.separator}
@@ -304,7 +326,10 @@ export function RunsRoom({ runs, runner, ollamaModels, openId, onOpen, onChanged
         <button type="button" className="runs-back quiet" onClick={() => setFront(false)}>All runs</button>
         {creating ? (
           <NewRunForm
+            key={newIn.n}
             initialPrompt={draftPrompt}
+            initialWorkspace={newIn.workspace}
+            initialProjectId={newIn.projectId}
             runner={runner}
             ollamaModels={ollamaModels}
             onStarted={(id) => {
@@ -318,36 +343,11 @@ export function RunsRoom({ runs, runner, ollamaModels, openId, onOpen, onChanged
             }}
           />
         ) : openId ? (
-          <RunDetail
-            key={openId}
-            runId={openId}
-            onStatus={onChanged}
-            onOpenRun={(id) => {
-              onChanged()
-              onOpen(id)
-            }}
-          />
+          <RunThread runId={openId} workspaces={spaces ?? []} onOpen={open} onChanged={onChanged} />
         ) : (
           <div className="run-detail" />
         )}
       </div>
     </div>
-  )
-}
-
-/** One line in the list: status, what it was asked, and the agent, steps, time and cost; a tag when NOVA started it. */
-function RunRow({ run }: { run: Run }) {
-  const steps = run.tool_count ? `${run.tool_count} step${run.tool_count === 1 ? '' : 's'}` : ''
-  return (
-    <>
-      <span className="run-status" data-status={run.status}>{STATUS_WORDS[run.status]}</span>
-      <span className="runs-title">{run.skill ? `${skillsLabel(run.skill)}: ${run.prompt}` : run.prompt}</span>
-      <span className="runs-meta">
-        {run.source && isAutomated(run) && <span className="runs-source">{SOURCE_LABEL[run.source]}</span>}
-        {[run.backend ?? run.backend_choice, steps, run.started_at ? elapsed(run.started_at, run.finished_at) : '', cost(run.cost_usd)]
-          .filter(Boolean)
-          .join(', ')}
-      </span>
-    </>
   )
 }

@@ -1,0 +1,192 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { skillsLabel } from '../lib/skillpick'
+import { cost, isFinal, lastRunActions, runsApi, threadCost, type Run, type Thread, type Workspace } from '../lib/runs'
+import { ChangesSection } from './ChangesSection'
+import { RunTurn } from './RunTurn'
+
+type Props = {
+  runId: string
+  workspaces: Workspace[]
+  onOpen(id: string): void
+  onChanged(): void
+}
+
+const FOLLOW_PX = 80
+
+/** One conversation as one thread: every run oldest first, and one bar at the bottom that acts on the last. */
+export function RunThread({ runId, workspaces, onOpen, onChanged }: Props) {
+  const [thread, setThread] = useState<Thread | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [copied, setCopied] = useState<string | null>(null)
+  const scrollRef = useRef<HTMLElement>(null)
+  const columnRef = useRef<HTMLDivElement>(null)
+  const follow = useRef(true)
+  const lastTop = useRef(0)
+
+  // a run of the thread on screen keeps it shown while it is fetched again; another conversation starts empty
+  useEffect(() => {
+    let gone = false
+    follow.current = true
+    setError(null)
+    setThread((now) => (now?.runs.some((r) => r.id === runId) ? now : null))
+    runsApi.thread(runId).then(
+      (next) => {
+        if (!gone) setThread(next)
+      },
+      (e: Error) => {
+        if (!gone) setError(e.message)
+      },
+    )
+    return () => {
+      gone = true
+    }
+  }, [runId])
+
+  // follow the agent as it works (and open at the latest message), unless the owner scrolled up to read
+  useEffect(() => {
+    const el = scrollRef.current
+    const column = columnRef.current
+    if (!el || !column) return
+    const observer = new ResizeObserver(() => {
+      if (follow.current) el.scrollTop = el.scrollHeight
+    })
+    observer.observe(column)
+    return () => observer.disconnect()
+  }, [thread === null]) // attached again when a thread loads
+
+  const updateRun = useCallback(
+    (run: Run) => setThread((now) => now && { ...now, runs: now.runs.map((r) => (r.id === run.id ? run : r)) }),
+    [],
+  )
+
+  // tell the list as soon as the last run's status changes, instead of waiting for its next poll
+  const last = thread?.runs.at(-1) ?? null
+  const status = last?.status
+  useEffect(() => {
+    if (status) onChanged()
+  }, [status, onChanged])
+
+  const act = async (action: () => Promise<Run>, sameThread: boolean): Promise<boolean> => {
+    setBusy(true)
+    setError(null)
+    try {
+      const next = await action()
+      if (next.id === last?.id) updateRun(next)
+      else {
+        // a reply or a resume joins this thread at once; a restart is a conversation of its own
+        if (sameThread) setThread((now) => now && { ...now, runs: [...now.runs, next] })
+        onChanged()
+        onOpen(next.id)
+      }
+      return true
+    } catch (e) {
+      setError((e as Error).message)
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const first = thread?.runs[0]
+  const actions = last ? lastRunActions(last) : null
+  const total = thread ? threadCost(thread.runs) : null
+  const space = thread ? workspaces.find((w) => w.key === thread.workspace) : undefined
+  const changed = thread ? [...thread.runs].reverse().find((r) => r.change_id) : undefined
+
+  return (
+    <article
+      className="run-detail run-thread"
+      ref={scrollRef}
+      aria-busy={!thread && !error ? 'true' : undefined}
+      onScroll={(event) => {
+        const el = event.currentTarget
+        // only scrolling up stops the following: a scroll event that arrives after more of the thread loaded
+        // is still far from the bottom, and is not the owner reading
+        if (el.scrollHeight - el.scrollTop - el.clientHeight < FOLLOW_PX) follow.current = true
+        else if (el.scrollTop < lastTop.current) follow.current = false
+        lastTop.current = el.scrollTop
+      }}
+    >
+      {first && last && actions && (
+        <header className="run-head thread-head">
+          <h2>{first.skill ? `${skillsLabel(first.skill)}: ${first.prompt}` : first.prompt}</h2>
+          <p className="run-meta">
+            {space && <span title={space.path ?? undefined}>{space.name}</span>}
+            <span>{thread.runs.length} {thread.runs.length === 1 ? 'message' : 'messages'}</span>
+            {total != null && <span className="data">{cost(total)}</span>}
+            {actions.stop && (
+              <button type="button" className="composer-stop run-stop" disabled={busy} onClick={() => act(() => runsApi.stop(last.id), true)}>
+                Stop
+              </button>
+            )}
+          </p>
+        </header>
+      )}
+
+      <div className="thread-turns" ref={columnRef}>
+        {thread?.runs.map((run) => <RunTurn key={run.id} run={run} last={run.id === last?.id} onRun={updateRun} />)}
+        {changed?.change_id && <ChangesSection key={changed.change_id} changeId={changed.change_id} runActive={!isFinal(changed)} />}
+      </div>
+
+      {error && <p className="answer-error">{error}</p>}
+
+      {last && actions && (actions.reply || actions.resume || actions.restart) && (
+        <footer className="thread-bar">
+          <div className="run-actions">
+            {(actions.reply || actions.resume) && (
+              <form
+                className="run-reply"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  const words = text.trim()
+                  if (actions.reply && !words) return
+                  act(() => (actions.reply ? runsApi.reply(last.id, words) : runsApi.resume(last.id, words)), true).then((ok) => {
+                    if (ok) setText('')
+                  })
+                }}
+              >
+                <label className="visually-hidden" htmlFor="thread-message">Message this conversation</label>
+                <input
+                  id="thread-message"
+                  value={text}
+                  placeholder={actions.reply ? 'Message this conversation' : 'Anything to add when it resumes (optional)'}
+                  onChange={(e) => setText(e.target.value)}
+                />
+                <button type="submit" className="composer-send" disabled={busy || (actions.reply && !text.trim())}>
+                  {actions.reply ? 'Send' : 'Resume'}
+                </button>
+              </form>
+            )}
+            {actions.restart && (
+              <button type="button" className="quiet" disabled={busy} onClick={() => act(() => runsApi.restart(last.id), false)}>
+                Restart from scratch
+              </button>
+            )}
+          </div>
+          {isFinal(last) && last.terminal_command && (
+            <details className="run-terminal">
+              <summary>Or continue it in a terminal</summary>
+              <code>{last.terminal_command}</code>
+              <button
+                type="button"
+                className="quiet"
+                onClick={() => {
+                  const done = (ok: boolean) => {
+                    setCopied(ok ? 'Copied' : 'Select it and copy')
+                    window.setTimeout(() => setCopied(null), 2000)
+                  }
+                  if (navigator.clipboard) navigator.clipboard.writeText(last.terminal_command ?? '').then(() => done(true), () => done(false))
+                  else done(false)
+                }}
+              >
+                {copied ?? 'Copy'}
+              </button>
+            </details>
+          )}
+        </footer>
+      )}
+    </article>
+  )
+}

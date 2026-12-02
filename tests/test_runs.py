@@ -199,3 +199,94 @@ def test_delete_removes_steps_and_the_schedules_pointer(db):
 def test_unknown_source_is_refused(db):
     with pytest.raises(ValueError):
         runs.create_run(db, prompt="x", source="robot")
+
+
+# -- workspaces and threads ---------------------------------------------------------------
+
+def _at(db, run, when):
+    db.execute("UPDATE runs SET queued_at = ? WHERE id = ?", (when, run.id))
+
+
+def _project(db, project_id, name):
+    db.execute("INSERT INTO projects(id, name, notes, repos) VALUES (?,?,?,?)", (project_id, name, "", "[]"))
+
+
+def test_workspaces_group_by_project_folder_default_folder_and_automated(db, tmp_path):
+    default, other = tmp_path / "default", tmp_path / "other"
+    default.mkdir()
+    other.mkdir()
+    _project(db, "tele", "Telemetry")
+    db.execute("INSERT INTO changes(id, project_id, folder, in_place) VALUES ('r-abc123','tele','/x',0)")
+    db.execute("INSERT INTO changes(id, project_id, folder, in_place) VALUES ('r-gone00','deleted','/x',0)")
+    in_project = runs.create_run(db, prompt="in project", change_id="r-abc123")
+    reply = runs.create_run(db, prompt="reply", parent_run_id=in_project.id, workspace=str(other))
+    dead_project = runs.create_run(db, prompt="project is gone", change_id="r-gone00", workspace=str(other))
+    in_other = runs.create_run(db, prompt="in other", workspace=str(other))
+    plain = runs.create_run(db, prompt="no folder")
+    chore = runs.create_run(db, prompt="chore", source="schedule", workspace=str(other))
+    found = {w["key"]: w for w in runs.workspaces(db, default)}
+    assert set(found) == {"project:tele", f"folder:{other}", f"folder:{default}", "automated"}
+    assert list(found)[-1] == "automated"
+    assert found["project:tele"]["name"] == "Telemetry" and found["project:tele"]["project_id"] == "tele"
+    assert [(s["session"], s["runs"]) for s in found["project:tele"]["sessions"]] == [(in_project.id, 2)]
+    assert found["project:tele"]["sessions"][0]["ids"] == [in_project.id, reply.id]
+    assert {s["session"] for s in found[f"folder:{other}"]["sessions"]} == {dead_project.id, in_other.id}
+    assert found[f"folder:{other}"]["name"] == "other" and found[f"folder:{other}"]["path"] == str(other)
+    assert [s["session"] for s in found[f"folder:{default}"]["sessions"]] == [plain.id]
+    auto = found["automated"]
+    assert (auto["kind"], auto["name"], auto["path"]) == ("automated", "Automated", None)
+    assert [(s["session"], s["source"], s["title"]) for s in auto["sessions"]] == [(chore.id, "schedule", "chore")]
+    assert reply.id not in {s["session"] for w in found.values() for s in w["sessions"]}
+
+
+def test_workspace_shows_the_home_folder_as_tilde(db, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / "work").mkdir()
+    runs.create_run(db, prompt="x", workspace=str(tmp_path / "work"))
+    assert runs.workspaces(db, tmp_path)[0]["shown"] == "~/work"
+
+
+def test_empty_projects_and_added_folders_show_and_automated_hides_when_empty(db, tmp_path):
+    (tmp_path / "zed").mkdir()
+    (tmp_path / "alpha").mkdir()
+    _project(db, "p", "Beta project")
+    runs.add_workspace(db, str(tmp_path / "zed"))
+    runs.add_workspace(db, str(tmp_path / "alpha"))
+    runs.add_workspace(db, str(tmp_path / "alpha"))  # twice is fine
+    busy = runs.create_run(db, prompt="busy", workspace=str(tmp_path / "zed"))
+    found = runs.workspaces(db, tmp_path)
+    assert [w["name"] for w in found] == ["zed", "alpha", "Beta project"]  # newest first, then empty ones by name
+    assert found[0]["sessions"][0]["session"] == busy.id and found[1]["sessions"] == [] and found[2]["kind"] == "project"
+    runs.remove_workspace(db, str(tmp_path / "alpha"))
+    assert [w["name"] for w in runs.workspaces(db, tmp_path)] == ["zed", "Beta project"]
+
+
+def test_workspaces_order_sessions_newest_first_and_cap_at_fifty(db, tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    made = []
+    for n in range(53):
+        run = runs.create_run(db, prompt=f"a{n}", workspace=str(tmp_path / "a"))
+        _at(db, run, f"2026-01-01T00:{n:02d}:00Z")
+        made.append(run)
+    newer = runs.create_run(db, prompt="b", workspace=str(tmp_path / "b"))
+    _at(db, newer, "2026-02-01T00:00:00Z")
+    chore = runs.create_run(db, prompt="c", source="check")
+    _at(db, chore, "2027-01-01T00:00:00Z")
+    found = runs.workspaces(db, tmp_path)
+    assert [w["name"] for w in found] == ["b", "a", "Automated"]  # automated last, however new
+    a = found[1]
+    assert len(a["sessions"]) == 50 and a["more"] == 3 and found[0]["more"] == 0
+    assert [s["session"] for s in a["sessions"]] == [r.id for r in reversed(made)][:50]
+
+
+def test_thread_orders_a_conversation_and_copes_with_a_broken_chain(db):
+    first, resume = _session(db)
+    other = runs.create_run(db, prompt="elsewhere")
+    reply = runs.get_run(db, resume.parent_run_id)
+    assert [r.id for r in runs.thread(db, reply.id)] == [first.id, reply.id, resume.id]
+    assert [r.id for r in runs.thread(db, other.id)] == [other.id]
+    assert runs.thread(db, "r-ffffff") is None
+    db.execute("DELETE FROM runs WHERE id = ?", (reply.id,))  # the middle goes: the tail is its own conversation
+    assert [r.id for r in runs.thread(db, first.id)] == [first.id]
+    assert [r.id for r in runs.thread(db, resume.id)] == [resume.id]

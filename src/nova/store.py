@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 SCHEMA = """
 CREATE TABLE nodes(
@@ -214,8 +214,13 @@ WHERE EXISTS (SELECT 1 FROM turns t WHERE t.conversation_id = conversations.id)
     OR t.question GLOB 'remember that NOVA preflight marker *' OR t.question GLOB 'what is the preflight marker *[?]'));
 """
 
+SCHEMA_V12 = """
+-- folders the owner added as workspaces before any run happened there
+CREATE TABLE IF NOT EXISTS run_workspaces (path TEXT PRIMARY KEY, added_at TEXT NOT NULL);
+"""
+
 MIGRATIONS = {1: SCHEMA, 2: SCHEMA_V2, 3: SCHEMA_V3, 4: SCHEMA_V4, 5: SCHEMA_V5, 6: SCHEMA_V6, 7: SCHEMA_V7, 8: SCHEMA_V8,
-              9: SCHEMA_V9, 10: SCHEMA_V10, 11: SCHEMA_V11}
+              9: SCHEMA_V9, 10: SCHEMA_V10, 11: SCHEMA_V11, 12: SCHEMA_V12}
 
 
 def open_db(path: Path) -> sqlite3.Connection:

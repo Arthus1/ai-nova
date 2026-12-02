@@ -11,7 +11,7 @@ def test_creates_schema(tmp_path):
     db = open_db(tmp_path / "sub" / "nova.db")
     names = {r["name"] for r in db.execute("SELECT name FROM sqlite_master")}
     assert TABLES <= names
-    assert db.execute("PRAGMA user_version").fetchone()[0] == 11
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 12
 
 
 def test_reopen_is_idempotent(tmp_path):
@@ -53,7 +53,7 @@ def test_schema_v2_from_v1(tmp_path):
     db = open_db(path)
     names = {r["name"] for r in db.execute("SELECT name FROM sqlite_master")}
     assert {"runs", "run_events", "runner_heartbeat"} <= names
-    assert db.execute("PRAGMA user_version").fetchone()[0] == 11
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 12
     assert db.execute("SELECT id FROM conversations").fetchone()["id"] == "c1"
 
 
