@@ -38,6 +38,9 @@ if opts.get("fail"):
     send({"ready": False, "error": "no microphone here"})
     sys.exit(1)
 send({"ready": True})
+if opts.get("argv"):  # what the core passed before the record command
+    with open(opts["argv"], "w") as f:
+        json.dump(sys.argv[2:sys.argv.index("--")], f)
 record = sys.argv[sys.argv.index("--") + 1:]
 if record[0] == "ffmpeg":
     say(opts.get("clip", "Hey NOVA, what time is it?"))

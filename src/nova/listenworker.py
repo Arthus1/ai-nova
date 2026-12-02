@@ -7,7 +7,8 @@ then {"event": "utterance", "bytes": N} followed by N bytes of 16 kHz mono s16 P
 for a noise too short to be speech (M: how long it was in ms, measured as an utterance's PCM would be); {"event": "end"} when the recorder stops. A {"mode": "normal" | "music" |
 "raised"} line on stdin sets what counts as speech (music plays; NOVA is speaking). While a {"diag": true} line
 is in force (until {"diag": false}) it also sends {"event": "ignored", ...}: counts only (`Ignored`), never audio.
-Usage: python -m nova.listenworker <silence_ms> -- <record command ...>
+Usage: python -m nova.listenworker <silence_ms> [<sensitivity>] -- <record command ...>
+(`sensitivity`: the detector's chance a frame needs to start speech while listening normally, [voice] sensitivity)
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ LEAD_FRAMES = 8  # kept from before the first speech frame, so a soft first soun
 # (chance of speech a frame needs, level in dBFS speech must start at): normally, while music plays (the
 # bar must not depend on how loud the speakers are: muted, the user's voice must still start a piece), and
 # while NOVA speaks (its own voice must not count)
-NORMAL = (0.5, -60.0)
+NORMAL = (0.3, -60.0)  # 0.3: speech from across a room (echo blurs it) scores 0.33-0.42, noises 0.00
 MUSIC = (0.6, -50.0)
 RAISED = (0.8, -30.0)
 MODES = {"normal": NORMAL, "music": MUSIC, "raised": RAISED}
@@ -104,7 +105,7 @@ class Ignored:
     def _clear(self) -> None:
         self.frames, self.power, self.peak, self.clipped, self.chance = 0, 0.0, 0.0, 0, 0.0
 
-    def feed(self, samples, loud: float, chance: float, spoke: bool, mode: str) -> dict | None:
+    def feed(self, samples, loud: float, chance: float, spoke: bool, mode: str, modes: dict = MODES) -> dict | None:
         """`samples` as floats in -1..1; `spoke`: the frame is in an utterance or starts one."""
         self.frame += 1
         if loud >= LOUD_DB and not spoke and self.frames < MAX_UTTERANCE_S * RATE // FRAME:
@@ -119,7 +120,7 @@ class Ignored:
         if spoke or frames * FRAME * 1000 < IGNORED_MS * RATE or (self.frame - self.sent) * FRAME < IGNORED_GAP_S * RATE:
             return None  # it started an utterance (then it is reported as one), too short, or too soon
         self.sent = self.frame
-        bar, level = MODES[mode]
+        bar, level = modes[mode]
         return {"event": "ignored", "ms": frames * FRAME * 1000 // RATE, "mode": mode,
                 "mean": round(10 * math.log10(power / frames), 1), "peak": round(20 * math.log10(max(peak, 1e-6)), 1),
                 "clipped": round(clipped / (frames * FRAME), 3), "chance": round(best, 2),
@@ -135,12 +136,17 @@ def main(argv: list[str]) -> int:
     def send(event: dict, pcm: bytes = b"") -> None:
         proto.write(json.dumps(event).encode() + b"\n" + pcm)
 
+    split = argv.index("--") if "--" in argv else 1
+    head, record = argv[:split], argv[split + 1:]
     try:
+        modes = {**MODES, "normal": (float(head[1]), NORMAL[1])} if len(head) > 1 else MODES
+        if not STAY < modes["normal"][0] < 1:  # inside an utterance the bar is this minus STAY: it must stay above 0
+            raise ValueError(f"sensitivity must be between {STAY} and 1, got {head[1]}")
         import numpy
         from faster_whisper.vad import get_vad_model  # the silero detector that ships with faster-whisper
 
         detector = get_vad_model().session
-        recorder = subprocess.Popen(argv[2:], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+        recorder = subprocess.Popen(record, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
     except Exception as exc:  # noqa: BLE001 - whatever went wrong goes to the core as text
         send({"ready": False, "error": f"{type(exc).__name__}: {exc}"})
         return 1
@@ -160,7 +166,7 @@ def main(argv: list[str]) -> int:
         recorder.kill()  # stdin closed: the core is gone, and nothing may go on recording
 
     threading.Thread(target=control, daemon=True).start()
-    segmenter = Segmenter(int(argv[0]))
+    segmenter = Segmenter(int(head[0]))
     h = c = numpy.zeros((1, 1, 128), numpy.float32)
     context = numpy.zeros(CONTEXT, numpy.float32)
     try:
@@ -168,7 +174,7 @@ def main(argv: list[str]) -> int:
             samples = numpy.frombuffer(frame, numpy.int16).astype(numpy.float32) / 32768
             out, h, c = detector.run(None, {"input": numpy.concatenate([context, samples])[None, :], "h": h, "c": c})
             context = samples[-CONTEXT:]
-            chance, level = MODES[mode[0]]
+            chance, level = modes[mode[0]]
             segmenter.music = mode[0] == "music"
             inside = segmenter.frames is not None
             if inside:
@@ -176,7 +182,7 @@ def main(argv: list[str]) -> int:
             loud = 10 * math.log10(max(float(numpy.mean(samples * samples)), 1e-12))
             event = segmenter.feed(frame, bool(out[0] >= chance) and loud >= level)
             if diag[0] and (stretch := ignored[0].feed(samples, loud, out[0].item(), inside or event == ("speech",),
-                                                       mode[0])):
+                                                       mode[0], modes)):
                 send(stretch)
             if event and event[0] == "utterance":
                 send({"event": "utterance", "bytes": len(event[1])}, event[1])

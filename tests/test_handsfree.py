@@ -310,6 +310,15 @@ def test_config_and_the_saved_switch(tmp_path, cfg):
     path.write_text("[voice]\nfinish_ms = 0\n")
     with pytest.raises(ValueError):
         load_config(path)
+    assert cfg.voice_sensitivity == 0.3
+    path.write_text("[voice]\nsensitivity = 0.45\n")
+    assert load_config(path).voice_sensitivity == 0.45
+    path.write_text("[voice]\nsensitivity = 0.2\n")
+    assert load_config(path).voice_sensitivity == 0.2  # the lowest: 0.2 - STAY still ends an utterance on silence
+    for bad in ("1.5", "0", "0.15", "true", '"0.3"'):
+        path.write_text(f"[voice]\nsensitivity = {bad}\n")
+        with pytest.raises(ValueError):
+            load_config(path)
     assert handsfree.wanted(cfg) is False and handsfree.wanted(replace(cfg, voice_hands_free=True)) is True
     assert handsfree.wanted(replace(cfg, voice_enabled=True)) is True  # one switch: either old key turns it on
     handsfree.save(cfg, True)
@@ -1394,6 +1403,34 @@ async def test_hands_free_refuses_to_start_without_a_folder_in_memory(room, monk
     assert status["state"] == "error" and "is on a disk" in status["detail"] and on_disk.hf._proc is None
 
 
+async def test_the_listener_gets_the_silence_and_the_sensitivity(room, tmp_path):
+    r = room(listener={"argv": str(tmp_path / "argv.json")})
+    await r.hf.start()
+    assert json.loads((tmp_path / "argv.json").read_text()) == [str(r.cfg.voice_silence_ms), "0.3"]
+
+
+def test_a_sensitivity_outside_0_and_1_stops_the_listener_before_it_records():
+    proc = subprocess.run([sys.executable, "-m", "nova.listenworker", "700", "1.5", "--", "false"],
+                          capture_output=True, timeout=30)
+    answer = json.loads(proc.stdout.splitlines()[0])
+    assert proc.returncode == 1 and answer["ready"] is False and "sensitivity" in answer["error"]
+    low = subprocess.run([sys.executable, "-m", "nova.listenworker", "700", "0.1", "--", "false"],
+                         capture_output=True, timeout=30)  # 0.1 - STAY < 0: silence would never end an utterance
+    assert json.loads(low.stdout.splitlines()[0])["ready"] is False
+
+
+def test_the_ignored_report_shows_the_bar_in_force():
+    import numpy
+
+    from nova.listenworker import MODES, Ignored
+    loud = numpy.full(FRAME, 0.01, numpy.float32)
+    db = 10 * math.log10(0.01 ** 2)
+    found, modes = Ignored(), {**MODES, "normal": (0.45, -60.0)}
+    got = [found.feed(loud, db, 0.4, False, "normal", modes) for _ in range(10)]
+    got.append(found.feed(loud, -80.0, 0.4, False, "normal", modes))
+    assert [g["bar"] for g in got if g] == [{"chance": 0.45, "level": -60.0}]
+
+
 async def test_the_chime_says_that_listening_started(room):
     r = room()
     await r.hf.start()
@@ -2380,7 +2417,7 @@ def test_the_listener_reports_a_loud_stretch_that_started_no_utterance():
 
     (event,) = stretch(10, chance=0.42)
     assert event == {"event": "ignored", "ms": 320, "mode": "normal", "mean": -40.0, "peak": -40.0, "clipped": 0.0,
-                     "chance": 0.42, "bar": {"chance": 0.5, "level": -60.0}}
+                     "chance": 0.42, "bar": {"chance": 0.3, "level": -60.0}}
     for _ in range(40):  # a second later
         found.feed(loud, -80.0, 0.0, False, "normal")
     assert stretch(9) == []  # under 300 ms

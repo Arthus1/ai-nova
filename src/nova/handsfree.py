@@ -547,7 +547,7 @@ class HandsFree:
         self.cfg.voice_dir.mkdir(parents=True, exist_ok=True)
         with (self.cfg.voice_dir / "listener.log").open(log_mode) as log:
             proc = await _spawn(
-                *self._listener, str(self.cfg.voice_silence_ms), "--", *record, stdin=asyncio.subprocess.PIPE,
+                *self._listener, str(self.cfg.voice_silence_ms), str(self.cfg.voice_sensitivity), "--", *record, stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE, stderr=log, env=self._env)
         try:
             line = await asyncio.wait_for(proc.stdout.readline(), READY_TIMEOUT_S)

@@ -26,7 +26,8 @@ playlist") gets a question, not a junk fact.
 kitchen lights", "play some lofi music", "remember this song", "what's on my backlog". Speech is recognised by Whisper
 and answered by a Piper voice, both running on your own computer; anything said without "hey NOVA" is thrown away at
 once, the audio never leaves memory, and nothing is recorded while Voice is off. Locks and alarms are not switched by
-voice unless you allow it. Voice is built in (English); turn it on in Settings.
+voice unless you allow it. Voice is built in (English); turn it on in Settings. If it misses you from where you
+sit, lower `[voice] sensitivity` (0.3 by default) in `nova.toml`; `uv run nova voice-diag` shows why it ignored you.
 
 **Coding agents, run and watched for you.** Start a run on Claude Code, opencode (free models included), Cursor
 or Codex, on one repo or a project of several. Watch each step, its tokens and cost, stop it, reply to it, or

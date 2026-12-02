@@ -104,6 +104,9 @@
 #                                                          # and hears English only; Settings → Voice overrides this
 # hands_free = false                                       # old name for enabled, still read: either true means on
 # silence_ms = 700                                         # quiet that ends an utterance
+# sensitivity = 0.3                                        # how sure the speech detector must be that a sound is
+#                                                          # speech (0.2-0.9): lower hears you from further away;
+#                                                          # raise it if background noise keeps waking Whisper
 # finish_ms = 900                                          # then how long NOVA waits for more before acting
 # sensitive_by_voice = false                               # true: locks, alarms and the like may be changed by a
 #                                                          # spoken yes; false: only from the NOVA page

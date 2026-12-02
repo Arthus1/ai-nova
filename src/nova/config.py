@@ -108,6 +108,7 @@ class Config:
     # hands-free (phase 3): a listening process on this machine's microphone, only while it is switched on
     voice_hands_free: bool = False  # old name: voice is on by default when this or voice_enabled is true
     voice_silence_ms: int = 700     # quiet that ends an utterance
+    voice_sensitivity: float = 0.3  # the speech detector's chance a sound needs to count as speech (lower: hears softer)
     voice_finish_ms: int = 900      # then how long NOVA waits for more before acting
     voice_sensitive_by_voice: bool = False  # locks, alarms and the like: changed by a spoken yes, or only from the page
     # player (hands-free phase 2): mpv and yt-dlp, started on the first "play"
@@ -337,6 +338,11 @@ def load_config(path: Path | None = None) -> Config:
             values[f"voice_{key}"] = int(voice_cfg[key])
             if values[f"voice_{key}"] <= 0:
                 raise ValueError(f"voice.{key} must be more than 0, got {voice_cfg[key]!r}")
+    if "sensitivity" in voice_cfg:
+        value = voice_cfg["sensitivity"]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.2 <= value <= 0.9:  # below 0.2 the bar inside an utterance (minus listenworker.STAY) nears 0 and silence never ends it
+            raise ValueError(f"voice.sensitivity must be a number from 0.2 to 0.9, got {value!r}")
+        values["voice_sensitivity"] = float(value)
 
     player_cfg = raw.get("player", {})
     if "enabled" in player_cfg:
