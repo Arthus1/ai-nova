@@ -1,0 +1,20 @@
+name: Idea
+description: Suggest something NOVA should do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you want to do?
+      description: The problem or the moment where NOVA falls short, in your own words.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could NOVA help?
+  - type: textarea
+    id: other
+    attributes:
+      label: Anything else
+      description: Workarounds you use now, similar tools, screenshots.

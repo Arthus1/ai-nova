@@ -1,0 +1,35 @@
+name: Bug report
+description: Something in NOVA does not work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Ask ...
+        3. See ...
+  - type: textarea
+    id: preflight
+    attributes:
+      label: Output of `uv run nova preflight`
+      description: Remove anything private (paths, names, addresses) before pasting.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: NOVA version or commit
+      placeholder: v0.1.0, or the output of `git rev-parse --short HEAD`
+  - type: input
+    id: system
+    attributes:
+      label: Linux distribution and local model
+      placeholder: Fedora 45, qwen3.5:9b in Ollama
