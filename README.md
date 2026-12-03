@@ -1,5 +1,6 @@
 # NOVA
 
+[![Release](https://img.shields.io/github/v/release/Arthus1/ai-nova)](https://github.com/Arthus1/ai-nova/releases)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 [![Python 3.13](https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![Linux](https://img.shields.io/badge/runs%20on-Linux-FCC624?logo=linux&logoColor=black)](#install-step-by-step)
@@ -360,7 +361,10 @@ uv run nova agents install mcp   # gives your coding agents NOVA's tools (MCP se
 ## Help and contributing
 
 Something not working? Run `uv run nova preflight` and look at the lines that are not `pass`; each one says what
-to do. Ideas and fixes are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+to do. Questions go in [Discussions](https://github.com/Arthus1/ai-nova/discussions), bugs in
+[Issues](https://github.com/Arthus1/ai-nova/issues). Ideas and fixes are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md)
+and the [code of conduct](CODE_OF_CONDUCT.md). Found a security problem? Report it privately, as
+[SECURITY.md](SECURITY.md) explains.
 
 ## License
 

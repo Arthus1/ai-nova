@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or help
+    url: https://github.com/Arthus1/ai-nova/discussions
+    about: Ask how to set something up or use it in Discussions.
+  - name: Security problem
+    url: https://github.com/Arthus1/ai-nova/security/advisories/new
+    about: Report a vulnerability privately, not in a public issue.
