@@ -4,10 +4,11 @@
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 [![Python 3.13](https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![Linux](https://img.shields.io/badge/runs%20on-Linux-FCC624?logo=linux&logoColor=black)](#install-step-by-step)
+[![Windows (WSL)](https://img.shields.io/badge/runs%20on-Windows%20%28WSL%29-0078D4?logo=windows&logoColor=white)](#windows-wsl)
 [![Local LLM: Ollama](https://img.shields.io/badge/local%20LLM-Ollama-black?logo=ollama&logoColor=white)](https://ollama.com)
 [![Works with Obsidian](https://img.shields.io/badge/works%20with-Obsidian-7C3AED?logo=obsidian&logoColor=white)](https://obsidian.md)
 
-**A private AI assistant that lives on your own computer.** NOVA turns your notes into a 3D brain you can fly
+**A private AI assistant that lives on your own computer: Linux, or Windows 11 through WSL.** NOVA turns your notes into a 3D brain you can fly
 through, answers questions from them in a few seconds on a local model, and tells you exactly which note every
 answer came from. It remembers what you tell it, runs coding agents for you (Claude Code, opencode, Cursor,
 Codex), and keeps their skills and scheduled chores in one place. Talk to it hands-free ("hey NOVA, turn off the
