@@ -147,7 +147,8 @@ need no login; favorites and your own recipes use your Lidl session.
 
 ## Requirements
 
-- Linux (tested on Fedora 45, Ubuntu 26.04, Debian 13 and Arch Linux; macOS is not supported yet).
+- Linux (tested on Fedora 45, Ubuntu 26.04, Debian 13 and Arch Linux), or Windows 11 through WSL 2 with systemd
+  (tested with the `FedoraLinux-45` image; see [Windows (WSL)](../README.md#windows-wsl)). macOS is not supported yet.
 - `git`, `uv` and Node.js with `npm` (Fedora: `sudo dnf install git uv nodejs-npm curl`; Debian or Ubuntu:
   `sudo apt install git curl npm`, plus uv from https://docs.astral.sh/uv/; Arch: `sudo pacman -S git uv nodejs npm curl`).
 - Optional: Ollama (a local model), Home Assistant, an agent CLI (Claude Code, opencode 2, Cursor, Codex).
@@ -230,6 +231,7 @@ every installed agent by `uv run nova agents install mcp` (`uv run nova agents s
 | `uv run nova preflight` | Real calls against the running core; exits 1 on any failure |
 | `uv run nova drill` | One turn, every connection it opened, and what needs the network |
 | `scripts/install-service.sh` | Write systemd user units for the core and the runner (does not enable them) |
+| `scripts/install.sh --wsl-keepalive yes --wsl-voice yes --wsl-mic-hold yes` | On WSL: the Windows Startup keep-alive, Voice through WSLg, the microphone hold (each is asked when not given) |
 
 ## Development
 
