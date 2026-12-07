@@ -317,12 +317,26 @@ def test_voice_tools_check():
     from nova.preflight import voice_tools_check
 
     assert voice_tools_check({"ffmpeg": "/usr/bin/ffmpeg", "pw-record": "/a", "pw-play": "/b"}).status == "pass"
-    gone = voice_tools_check({"pw-record": "/a"})
+    fedora = lambda tool: "/usr/bin/dnf" if tool == "dnf" else None  # noqa: E731
+    gone = voice_tools_check({"pw-record": "/a"}, which=fedora)
     assert gone.status == "warn"
     assert "ffmpeg is not installed (needed for decoding speech" in gone.detail
     assert "pw-play is not installed (needed for spoken answers" in gone.detail
     assert "pw-record" not in gone.detail
     assert gone.detail.endswith("sudo dnf install ffmpeg-free pipewire-utils")
+
+
+def test_voice_tools_check_names_this_machines_packages():
+    from nova.preflight import voice_tools_check
+
+    def only(manager):
+        return lambda tool: f"/usr/bin/{tool}" if tool == manager else None
+
+    nothing = {}
+    assert voice_tools_check(nothing, which=only("apt-get")).detail.endswith("sudo apt install ffmpeg pipewire-bin")
+    # Arch: pw-record and pw-play are in pipewire-audio (seen in a test VM: pipewire alone left them missing)
+    assert voice_tools_check(nothing, which=only("pacman")).detail.endswith("sudo pacman -S ffmpeg pipewire-audio")
+    assert "with your package manager" in voice_tools_check(nothing, which=lambda tool: None).detail
 
 
 def test_the_keep_alive_check_reads_proc(tmp_path):

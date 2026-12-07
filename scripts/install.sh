@@ -95,7 +95,7 @@ for tool in ffmpeg pw-record pw-play; do command -v "$tool" >/dev/null 2>&1 || v
 if [ ${#voice_missing[@]} -gt 0 ]; then
   if command -v dnf >/dev/null 2>&1; then voice_line="sudo dnf install ffmpeg-free pipewire-utils"
   elif command -v apt-get >/dev/null 2>&1; then voice_line="sudo apt install ffmpeg pipewire-bin"
-  elif command -v pacman >/dev/null 2>&1; then voice_line="sudo pacman -S ffmpeg pipewire"
+  elif command -v pacman >/dev/null 2>&1; then voice_line="sudo pacman -S ffmpeg pipewire-audio"
   else voice_line="your package manager's packages for ffmpeg, pw-record and pw-play"; fi
   say "Voice (optional) needs ffmpeg, pw-record and pw-play; missing here: ${voice_missing[*]}. To use Voice: $voice_line"
 fi
@@ -155,7 +155,7 @@ and bridges it to WSLg (~/.config/pipewire/pipewire.conf.d/50-wslg.conf)." \
     else
       say "Only Fedora was tested. Fedora's line: sudo dnf install -y pipewire pipewire-utils wireplumber pulseaudio-utils ffmpeg-free"
       say "  apt:    sudo apt install pipewire pipewire-bin wireplumber pulseaudio-utils ffmpeg"
-      say "  pacman: sudo pacman -S pipewire wireplumber libpulse ffmpeg"
+      say "  pacman: sudo pacman -S pipewire pipewire-audio wireplumber libpulse ffmpeg"
       say "Not installed here: install the closest names for your system yourself."
     fi
     pw_dir="$HOME/.config/pipewire/pipewire.conf.d"
@@ -165,6 +165,14 @@ and bridges it to WSLg (~/.config/pipewire/pipewire.conf.d/50-wslg.conf)." \
     else
       cp scripts/wsl/50-wslg.conf "$pw_dir/50-wslg.conf"
     fi
+    dropin="$HOME/.config/systemd/user/pipewire.service.d/50-wait-wslg.conf"
+    mkdir -p "${dropin%/*}"
+    if [ -e "$dropin" ] && [ "$(cksum < "$dropin")" != "$(cksum < scripts/wsl/pipewire-wait-wslg.conf)" ]; then
+      say "$dropin already exists and differs: left as it is (ours: scripts/wsl/pipewire-wait-wslg.conf)."
+    else
+      cp scripts/wsl/pipewire-wait-wslg.conf "$dropin"
+    fi
+    systemctl --user daemon-reload
     systemctl --user enable --now pipewire.socket pipewire.service wireplumber.service \
       || say "Could not start PipeWire. Later: systemctl --user enable --now pipewire.socket pipewire.service wireplumber.service"
 

@@ -453,22 +453,32 @@ async def _player_probe(cfg: Config) -> Check:
 
 
 VOICE_TOOLS = {
-    "ffmpeg": ("decoding speech and the hands-free check", "ffmpeg-free"),
-    "pw-record": ("the microphone", "pipewire-utils"),
-    "pw-play": ("spoken answers", "pipewire-utils"),
+    "ffmpeg": "decoding speech and the hands-free check",
+    "pw-record": "the microphone",
+    "pw-play": "spoken answers",
+}
+# the package each tool is in, per package manager (on Arch pw-record and pw-play are in pipewire-audio, not pipewire)
+VOICE_PACKAGES = {
+    "dnf": {"ffmpeg": "ffmpeg-free", "pw-record": "pipewire-utils", "pw-play": "pipewire-utils"},
+    "apt-get": {"ffmpeg": "ffmpeg", "pw-record": "pipewire-bin", "pw-play": "pipewire-bin"},
+    "pacman": {"ffmpeg": "ffmpeg", "pw-record": "pipewire-audio", "pw-play": "pipewire-audio"},
 }
 
 
-def voice_tools_check(found: dict) -> Check:
+def voice_tools_check(found: dict, which=shutil.which) -> Check:
     """`found`: where each of VOICE_TOOLS was found (None = missing). Voice is optional, so missing is a warning;
-    without ffmpeg Voice looks on but every hearing request fails."""
+    without ffmpeg Voice looks on but every hearing request fails. The install line names this machine's packages."""
+    from .player import PACKAGE_MANAGERS, package_line
+
     name = "the voice tools are installed"
     missing = [tool for tool in VOICE_TOOLS if not found.get(tool)]
     if not missing:
         return Check(name, "pass", ", ".join(VOICE_TOOLS) + " found")
-    packages = " ".join(dict.fromkeys(VOICE_TOOLS[tool][1] for tool in missing))
-    return Check(name, "warn", "; ".join(f"{tool} is not installed (needed for {VOICE_TOOLS[tool][0]})" for tool in missing)
-                 + f". On Fedora: sudo dnf install {packages}")
+    manager = next((tool for tool, _ in PACKAGE_MANAGERS if which(tool)), None)
+    names = VOICE_PACKAGES.get(manager, {"ffmpeg": "ffmpeg", "pw-record": "PipeWire's tools", "pw-play": "PipeWire's tools"})
+    packages = " ".join(dict.fromkeys(names[tool] for tool in missing))
+    return Check(name, "warn", "; ".join(f"{tool} is not installed (needed for {VOICE_TOOLS[tool]})" for tool in missing)
+                 + f". To install: {package_line(packages, which)}")
 
 
 def _voice_tools_probe() -> Check:

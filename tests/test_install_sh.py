@@ -641,6 +641,9 @@ def test_wsl_voice_with_the_mic_hold_installs_both_files(box, tmp_path):
     assert "sudo dnf install -y pipewire pipewire-utils wireplumber pulseaudio-utils ffmpeg-free" in calls
     assert (box.home / ".config/pipewire/pipewire.conf.d/50-wslg.conf").read_text() == (REPO / "scripts/wsl/50-wslg.conf").read_text()
     assert (box.home / ".config/systemd/user/wslg-mic-hold.service").read_text() == (REPO / "scripts/wsl/wslg-mic-hold.service").read_text()
+    dropin = box.home / ".config/systemd/user/pipewire.service.d/50-wait-wslg.conf"
+    assert dropin.read_text() == (REPO / "scripts/wsl/pipewire-wait-wslg.conf").read_text()
+    assert calls.index("systemctl --user daemon-reload") < calls.index("systemctl --user enable --now pipewire.socket pipewire.service wireplumber.service")
     assert "systemctl --user enable --now pipewire.socket pipewire.service wireplumber.service" in calls
     assert "systemctl --user enable --now wslg-mic-hold.service" in calls
     assert not powershell_calls(box)
@@ -689,3 +692,14 @@ def test_an_existing_different_mic_hold_unit_is_left_alone(box, tmp_path):
     done = box.run(*QUIET, "--wsl-keepalive", "no", "--wsl-voice", "yes", "--wsl-mic-hold", "yes")
     assert done.returncode == 0, done.stdout + done.stderr
     assert unit.read_text() == "mine\n" and "left as it is" in done.stdout
+
+
+def test_an_existing_different_pipewire_dropin_is_left_alone(box, tmp_path):
+    # the drop-in keeps PipeWire retrying until WSLg's audio socket exists (it can come a minute after the distro)
+    wsl_box(box, tmp_path)
+    dropin = box.home / ".config/systemd/user/pipewire.service.d/50-wait-wslg.conf"
+    dropin.parent.mkdir(parents=True)
+    dropin.write_text("mine\n")
+    done = box.run(*QUIET, "--wsl-keepalive", "no", "--wsl-voice", "yes", "--wsl-mic-hold", "no")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert dropin.read_text() == "mine\n" and "left as it is" in done.stdout

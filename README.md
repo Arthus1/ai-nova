@@ -288,7 +288,7 @@ sudo dnf install git uv nodejs-npm curl
 
 Voice also needs `ffmpeg` and PipeWire's `pw-record` and `pw-play`; the player needs `mpv` and `yt-dlp`. All are
 optional, and `uv run nova preflight` names what is missing. On Fedora: `sudo dnf install ffmpeg-free pipewire-utils mpv yt-dlp`
-(Debian or Ubuntu: `ffmpeg pipewire-bin mpv yt-dlp`; Arch: `ffmpeg pipewire mpv yt-dlp`).
+(Debian or Ubuntu: `ffmpeg pipewire-bin mpv yt-dlp`; Arch: `ffmpeg pipewire-audio mpv yt-dlp`).
 
 **2. Download NOVA.**
 
@@ -351,7 +351,8 @@ your Windows browser too.
   (`--wsl-keepalive yes`), never by `--yes` alone. `wsl --shutdown` ends it too: run the
   shortcut again, or sign in again. Preflight warns when nothing holds the distro.
 - **Voice.** WSL has no sound card. The installer can install PipeWire and bridge it to WSLg's audio
-  (`scripts/wsl/50-wslg.conf`).
+  (`scripts/wsl/50-wslg.conf`). WSLg can make its audio socket a minute or more after the distro starts; a
+  drop-in (`scripts/wsl/pipewire-wait-wslg.conf`) keeps PipeWire retrying until then instead of giving up.
 - **The microphone.** WSLg's microphone goes silent the first time a recording is closed (switching Voice off and
   on, or `nova preflight`), and only `wsl --shutdown` brings it back; NOVA then shows "The microphone delivers
   silence". The optional `wslg-mic-hold` service keeps one recording open so that never happens. The cost: Windows
