@@ -1,0 +1,15 @@
+[Unit]
+Description=Keep the WSLg microphone stream running (what it records is discarded)
+After=pipewire.service wireplumber.service
+Wants=pipewire.service
+# WSLg's microphone can appear well after the distro starts: keep retrying instead of giving up after five tries.
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/pw-record --raw --rate 16000 --channels 1 --format s16 -
+StandardOutput=null
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

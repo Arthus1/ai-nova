@@ -27,6 +27,12 @@ HEARTBEAT_WARN_S, HEARTBEAT_STALE_S = 60, 180
 BUDGET_WARN, BUDGET_ERROR = 0.90, 0.95
 
 
+def is_wsl(env=os.environ, interop: Path = Path("/proc/sys/fs/binfmt_misc/WSLInterop")) -> bool:
+    """Whether this is Windows Subsystem for Linux. The interop file is the sure sign: the systemd user
+    environment (NOVA's services) usually lacks WSL_DISTRO_NAME."""
+    return bool(env.get("WSL_DISTRO_NAME")) or interop.exists()
+
+
 def _systemctl(argv, **kw):
     return subprocess.run(argv, capture_output=True, text=True, timeout=5, **kw)
 
@@ -187,7 +193,9 @@ def verdict(data: dict) -> dict:
             add("error", f"{unit} is {state}")
     runner = svc.get("runner") or {}
     age = runner.get("heartbeat_age_s")
-    if age is None or age > HEARTBEAT_STALE_S:
+    if age is None and runner.get("state") == "active":
+        add("warn", "The runner is starting (no heartbeat yet)")
+    elif age is None or age > HEARTBEAT_STALE_S:
         add("error", "The runner's heartbeat is missing: no runs or chores can start")
     elif age > HEARTBEAT_WARN_S:
         add("warn", f"The runner's heartbeat is {age:.0f} s old")

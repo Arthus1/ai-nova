@@ -391,8 +391,13 @@ class Runner:
             self._info = await asyncio.to_thread(self._probe)
             self._info_at = now
         if self.list_models and self._info.get("opencode") and (not self._models_at or now - self._models_at > MODELS_EVERY_S):
+            if not self._models_at:  # opencode's first `models` starts its service and can take seconds: say we are alive first
+                self._beat()
             self._models_at = now
             self._models = await asyncio.to_thread(self._opencode_models)
+        self._beat()
+
+    def _beat(self) -> None:
         runs.write_heartbeat(self.db, os.getpid(), len(self.active), {
             "backends": self._info, "pin": self.cfg.runs_pin,
             "models": {"claude": list(self.cfg.claude_models), "opencode": self._models,

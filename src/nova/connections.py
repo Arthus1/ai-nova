@@ -176,8 +176,11 @@ class Connections:
 
     async def runner(self) -> tuple[str, str]:
         beat = runs.read_heartbeat(self.db)
-        if beat is None:
-            return "down", "never started (systemctl --user start nova-runner)"
+        if beat is None:  # the first heartbeat waits for the agents' probes: ask systemd whether it is running
+            code, out = await asyncio.to_thread(self.machine.run, ["systemctl", "--user", "is-active", "nova-runner"], 5)
+            if code == 0 and out.strip() == "active":
+                return "warn", "starting: the service is running and has not written its first heartbeat yet"
+            return "down", "not running (systemctl --user start nova-runner)"
         if beat["age_s"] > RUNNER_STALE_S:
             return "down", f"last heartbeat {int(beat['age_s'])} s ago"
         most = (beat.get("info") or {}).get("max_parallel", self.cfg.runs_max_parallel)
@@ -334,8 +337,8 @@ class Connections:
         pid, group, name, max_age, run, limit = probe
         now = self.machine.now()
         cached = self._cache.get(pid)
-        if cached and not fresh and now - cached[0] < max_age:
-            return cached[1]
+        if cached and not fresh and now - cached[0] < max_age and (pid != "runner" or cached[1]["state"] == "ok"):
+            return cached[1]  # a runner that is not ok is asked again: it may have just started
         started = time.monotonic()
         try:
             state, detail = await asyncio.wait_for(run(), limit)

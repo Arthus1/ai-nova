@@ -32,7 +32,7 @@ playlist") gets a question, not a junk fact.
 **Hands-free voice.** Switch Voice on and say "hey NOVA" from across the room: ask about your notes, "turn on the
 kitchen lights", "play some lofi music", "remember this song", "what's on my backlog". Speech is recognised by Whisper
 and answered by a Piper voice, both running on your own computer; anything said without "hey NOVA" is thrown away at
-once, the audio never leaves memory, and nothing is recorded while Voice is off. Locks and alarms are not switched by
+once, the audio never leaves memory, and nothing is recorded while Voice is off (except the optional WSL microphone hold, see [Windows (WSL)](#windows-wsl)). Locks and alarms are not switched by
 voice unless you allow it. Voice is built in (English); turn it on in Settings. If it misses you from where you
 sit, lower `[voice] sensitivity` (0.3 by default) in `nova.toml`; `uv run nova voice-diag` shows why it ignored you.
 
@@ -274,8 +274,8 @@ The full list of features is in [docs/features.md](docs/features.md).
 
 ## Install, step by step
 
-NOVA runs on Linux. It is tested on Fedora 45, Ubuntu 26.04, Debian 13 and Arch Linux; other distributions work if they
-have the same tools.
+NOVA runs on Linux. It is tested on Fedora 45, Ubuntu 26.04, Debian 13 and Arch Linux, and on Windows 11 through WSL (see
+[Windows (WSL)](#windows-wsl) below); other distributions work if they have the same tools.
 
 **1. Install the basics.** Open a terminal and run:
 
@@ -285,6 +285,10 @@ sudo dnf install git uv nodejs-npm curl
 
 (On Debian or Ubuntu: `sudo apt install git curl npm`, then install uv from https://docs.astral.sh/uv/. On Arch:
 `sudo pacman -S git uv nodejs npm curl`.)
+
+Voice also needs `ffmpeg` and PipeWire's `pw-record` and `pw-play`; the player needs `mpv` and `yt-dlp`. All are
+optional, and `uv run nova preflight` names what is missing. On Fedora: `sudo dnf install ffmpeg-free pipewire-utils mpv yt-dlp`
+(Debian or Ubuntu: `ffmpeg pipewire-bin mpv yt-dlp`; Arch: `ffmpeg pipewire-audio mpv yt-dlp`).
 
 **2. Download NOVA.**
 
@@ -333,6 +337,49 @@ in [config/nova.example.toml](config/nova.example.toml)); NOVA's own data is in 
 Add or remove the Home and Kitchen modules later with `uv run nova module add|remove home|kitchen` (`uv run nova module`
 lists them); removing moves their data into a backup folder and adding restores it.
 
+### Windows (WSL)
+
+NOVA is tested on Windows 11 with WSL 2 and the official `FedoraLinux-45` image (`wsl --install FedoraLinux-45`).
+The distro needs systemd. It is on by default in that image; otherwise put `[boot]` and `systemd=true` in
+`/etc/wsl.conf` and run `wsl --shutdown` (the installer checks it). Install inside the distro with the Fedora
+lines above; that image has no `gawk`, so add it to the basics line. NOVA is at **http://127.0.0.1:4700** from
+your Windows browser too.
+
+- **Keep-alive.** WSL stops the distro, and NOVA with it, about 15 seconds after the last terminal closes. The
+  installer offers a shortcut in your Startup folder that holds one session open
+  (`conhost.exe --headless wsl.exe -d <distro> --exec sleep infinity`); it is made only after a yes
+  (`--wsl-keepalive yes`), never by `--yes` alone. `wsl --shutdown` ends it too: run the
+  shortcut again, or sign in again. Preflight warns when nothing holds the distro.
+- **Voice.** WSL has no sound card. The installer can install PipeWire and bridge it to WSLg's audio
+  (`scripts/wsl/50-wslg.conf`). WSLg can make its audio socket a minute or more after the distro starts; a
+  drop-in (`scripts/wsl/pipewire-wait-wslg.conf`) keeps PipeWire retrying until then instead of giving up.
+- **The microphone.** WSLg's microphone goes silent the first time a recording is closed (switching Voice off and
+  on, or `nova preflight`), and only `wsl --shutdown` brings it back; NOVA then shows "The microphone delivers
+  silence". The optional `wslg-mic-hold` service keeps one recording open so that never happens. The cost: Windows
+  shows the microphone as in use whenever the distro runs, also while Voice is off. What it records is thrown
+  away. After installing it, run `wsl --shutdown` once and start the distro again so the microphone starts clean.
+- **Smaller notes.** NOVA picks the model by the WSL VM's memory, which is half of the host's by default; raise
+  `memory=` in `%UserProfile%\.wslconfig` for a bigger one. Answers run on the CPU. Fedora's `ollama` package pulls
+  about 6 GB of ROCm libraries that WSL does not use. Not tested: a sign-out and sign-in with the keep-alive.
+
+The order that works. In PowerShell:
+
+```powershell
+wsl --install FedoraLinux-45
+wsl -d FedoraLinux-45
+```
+
+Then inside the distro:
+
+```bash
+sudo dnf install git uv nodejs-npm curl gawk ffmpeg-free
+git clone https://github.com/Arthus1/ai-nova.git nova && cd nova
+scripts/install.sh --wsl-keepalive yes --wsl-voice yes --wsl-mic-hold yes
+```
+
+Back in PowerShell, run `wsl --shutdown`, then start the distro (or the keep-alive shortcut) again, and run
+`uv run nova preflight` in the `nova` folder.
+
 <details>
 <summary>Installing without the installer</summary>
 
@@ -356,7 +403,7 @@ uv run nova agents install mcp   # gives your coding agents NOVA's tools (MCP se
 - Your notes are only read, never changed.
 - Every connection NOVA makes to the internet goes through one gate with a stated reason.
   `uv run nova drill` shows exactly what a question touched.
-- The microphone is used only while Voice is switched on, and audio never leaves memory.
+- The microphone is used only while Voice is switched on (except the optional WSL microphone hold, see [Windows (WSL)](#windows-wsl): the device is in use, nothing is kept), and audio never leaves memory.
 
 ## Help and contributing
 

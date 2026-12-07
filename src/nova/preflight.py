@@ -22,7 +22,7 @@ from pathlib import Path
 
 import httpx
 
-from . import agentsetup, bundled, runs, schedules
+from . import agentsetup, bundled, runs, schedules, system
 from .backends import usage_limit
 from .brain import CLAUDE_API
 from .config import Config
@@ -452,6 +452,69 @@ async def _player_probe(cfg: Config) -> Check:
         return player_check(tools, 0, str(exc))
 
 
+VOICE_TOOLS = {
+    "ffmpeg": "decoding speech and the hands-free check",
+    "pw-record": "the microphone",
+    "pw-play": "spoken answers",
+}
+# the package each tool is in, per package manager (on Arch pw-record and pw-play are in pipewire-audio, not pipewire)
+VOICE_PACKAGES = {
+    "dnf": {"ffmpeg": "ffmpeg-free", "pw-record": "pipewire-utils", "pw-play": "pipewire-utils"},
+    "apt-get": {"ffmpeg": "ffmpeg", "pw-record": "pipewire-bin", "pw-play": "pipewire-bin"},
+    "pacman": {"ffmpeg": "ffmpeg", "pw-record": "pipewire-audio", "pw-play": "pipewire-audio"},
+}
+
+
+def voice_tools_check(found: dict, which=shutil.which) -> Check:
+    """`found`: where each of VOICE_TOOLS was found (None = missing). Voice is optional, so missing is a warning;
+    without ffmpeg Voice looks on but every hearing request fails. The install line names this machine's packages."""
+    from .player import PACKAGE_MANAGERS, package_line
+
+    name = "the voice tools are installed"
+    missing = [tool for tool in VOICE_TOOLS if not found.get(tool)]
+    if not missing:
+        return Check(name, "pass", ", ".join(VOICE_TOOLS) + " found")
+    manager = next((tool for tool, _ in PACKAGE_MANAGERS if which(tool)), None)
+    names = VOICE_PACKAGES.get(manager, {"ffmpeg": "ffmpeg", "pw-record": "PipeWire's tools", "pw-play": "PipeWire's tools"})
+    packages = " ".join(dict.fromkeys(names[tool] for tool in missing))
+    return Check(name, "warn", "; ".join(f"{tool} is not installed (needed for {VOICE_TOOLS[tool]})" for tool in missing)
+                 + f". To install: {package_line(packages, which)}")
+
+
+def _voice_tools_probe() -> Check:
+    return voice_tools_check({tool: shutil.which(tool) for tool in VOICE_TOOLS})
+
+
+def keep_alive_check(found: bool) -> Check:
+    """WSL only. `found`: a `sleep infinity` is running, the keep-alive the Windows Startup shortcut starts."""
+    name = "WSL keeps NOVA running"
+    if found:
+        return Check(name, "pass", "a `sleep infinity` session holds the distro open")
+    return Check(name, "warn", "nothing holds the distro open: WSL stops it, and NOVA with it, about 15 s after the "
+                 "last terminal closes. Add the Startup shortcut (scripts/install.sh offers it; README, Windows (WSL))")
+
+
+def _keep_alive_probe(proc: Path = Path("/proc")) -> Check:
+    def argv(pid: Path) -> list[bytes]:
+        try:
+            return (pid / "cmdline").read_bytes().rstrip(b"\0").split(b"\0")
+        except OSError:
+            return []
+
+    return keep_alive_check(any(argv(pid) == [b"sleep", b"infinity"] for pid in proc.glob("[0-9]*")))
+
+
+def _failure(exc: Exception) -> str:
+    """What a failed request says: a 502 from the voice endpoints carries the real cause in its JSON `error`."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        try:
+            if lines := str(exc.response.json().get("error") or "").strip().splitlines():
+                return lines[0][:200]  # one line: it is shown in a check's detail
+        except (ValueError, AttributeError):
+            pass
+    return str(exc)
+
+
 def terminal_check(tool: str | None, result, agents=None) -> Check:
     """`tool`: where herdr was found (None = missing). `result`: how many panes one `pane list` parsed into, or the
     HerdrError it raised (None = not asked); `agents`: the same for `agent list` (None = not asked). herdr missing
@@ -544,6 +607,8 @@ def hands_free_check(status: dict, result: dict | None, problem: str | None = No
                      f"hands-free is {status.get('state')}: {status.get('detail') or 'no detail'}")
     if problem or result is None:
         return Check(name, "fail", problem or "no answer")
+    if status.get("silent"):  # the clip stands in for the microphone, so it passes even when the microphone is dead
+        return Check(name, "warn", status.get("error") or "the microphone delivers silence")
     if result.get("wake") and result.get("sentence"):
         return Check(name, "pass", f"a clip in place of the microphone gave the wake phrase and {result['sentence']!r}")
     return Check(name, "fail", f"the clip was heard as {result.get('heard')!r}: no wake phrase with a sentence")
@@ -559,7 +624,7 @@ async def _hands_free_probe(client: httpx.AsyncClient, base_url: str) -> Check:
         answer.raise_for_status()
         return hands_free_check(status, answer.json())
     except (httpx.HTTPError, ValueError) as exc:
-        return hands_free_check({**status, "state": "listening"}, None, f"hands-free request failed: {exc}")
+        return hands_free_check({**status, "state": "listening"}, None, f"hands-free request failed: {_failure(exc)}")
 
 
 def summary(checks: list[Check]) -> tuple[str, int]:
@@ -833,6 +898,9 @@ async def run_preflight(cfg: Config, base_url: str) -> tuple[list[Check], dict |
         checks.append(await _jev_probe(cfg))
         sorted_ = await client.post(f"{base_url}/api/commands/understand", json={"text": COMMAND_SENTENCE})
         checks.append(commands_check(sorted_.status_code, sorted_.json() if sorted_.status_code == 200 else {}))
+        checks.append(_voice_tools_probe())
+        if system.is_wsl():
+            checks.append(_keep_alive_probe())
         checks.append(await _voice_probe(client, base_url))
         checks.append(await _hands_free_probe(client, base_url))
         checks.append(await _player_probe(cfg))
@@ -908,7 +976,7 @@ async def _voice_probe(client: httpx.AsyncClient, base_url: str) -> Check:
         return Check(check.name, check.status,
                      f"{check.detail}; speak {(mid - start) * 1000:.0f} ms, hear {(done - mid) * 1000:.0f} ms")
     except (httpx.HTTPError, ValueError) as exc:
-        return voice_check({**status, "state": "ready"}, None, VOICE_SENTENCE, f"voice request failed: {exc}")
+        return voice_check({**status, "state": "ready"}, None, VOICE_SENTENCE, f"voice request failed: {_failure(exc)}")
 
 
 async def _runner_checks(client: httpx.AsyncClient, base_url: str, cfg: Config) -> list[Check]:

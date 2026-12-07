@@ -31,7 +31,7 @@ from collections import deque
 from datetime import date, datetime
 from pathlib import Path
 
-from . import chat, commands
+from . import chat, commands, system
 from .config import Config
 from .net import own_log
 from .player import child_env
@@ -53,6 +53,10 @@ MUSIC_POLL_S = 2   # how often the level that counts as speech follows the playe
 DUCK, DUCK_MIN = 0.2, 5  # the player's volume when it cannot be paused: a fifth, at least 5
 KEEP = 3           # utterances that may wait to be transcribed; older ones are dropped unheard
 BACKOFF_S = (2, 5, 15, 30)  # waits before listening is started again after it ended on its own
+SILENT_ERROR = "The microphone delivers silence: every sample is the same, so nothing can be heard."
+SILENT_WSL = (" On WSL this is WSLg's microphone after a recording was closed: run `wsl --shutdown` in Windows and "
+              "start the distro again. The wslg-mic-hold service in the README's Windows (WSL) section keeps it "
+              "from happening.")
 SETTLED_S = 60     # listening that lasted this long starts the waits from the first again
 SAME = 0.8         # how alike an utterance and NOVA's own sentence must be to count as its echo
 FINISH_MAX_S, FINISH_MAX_CHARS = 60, 600  # a sentence stops growing there and is acted on as it is
@@ -309,11 +313,12 @@ class _Events:
     """What the listening process sent and nobody has taken yet. At most KEEP utterances wait: when
     NOVA is busy, the oldest are dropped unheard. `note(outcome, event, ms)` hears of noises and drops."""
 
-    def __init__(self, note=None, ignored=None):
+    def __init__(self, note=None, ignored=None, silent=None):
         self._items: deque = deque()
         self._some = asyncio.Event()
         self._note = note
         self.ignored = ignored or (lambda event: None)  # the listener's ignored:below-bar, for diagnostics
+        self.silent = silent or (lambda flat: None)  # the listener's silent / live: the microphone went flat or came back
 
     def put(self, event: tuple, ms: int | None = None) -> None:
         if event[0] == "dropped" and self._note:
@@ -476,6 +481,7 @@ class HandsFree:
         self.phase = ""      # while listening: listening | heard | thinking | speaking
         self.heard = ""      # the sentence for NOVA being handled; never anything without the wake phrase
         self.error = ""      # why the last reply could not be spoken
+        self.silent = False  # the microphone delivers digital silence (every sample the same)
         self._task: asyncio.Task | None = None
         self._ready = asyncio.Event()
         self._proc: asyncio.subprocess.Process | None = None
@@ -515,7 +521,7 @@ class HandsFree:
         if task is not None:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
-        self.state, self.detail, self.error = "off", "", ""
+        self.state, self.detail, self.error, self.silent = "off", "", "", False
         self._ready.set()  # a start() still waiting (another client's "on") returns: it is off now
 
     def status(self) -> dict:
@@ -523,6 +529,7 @@ class HandsFree:
         last spoken turn connected to (they are kept out of the log `nova drill` reads)."""
         return {"enabled": self._task is not None and not self._task.done(), "state": self.state,
                 "detail": self.detail, "phase": self.phase, "heard": self.heard, "error": self.error,
+                "silent": self.silent,
                 "connections": [{"host": c["host"], "reason": c["reason"]} for c in self._connections],
                 "diag_text": self.diag.on() and self.diag.text}
 
@@ -573,6 +580,9 @@ class HandsFree:
                 if event["event"] == "ignored":
                     events.ignored(event)
                     continue
+                if event["event"] in ("silent", "live"):
+                    events.silent(event["event"] == "silent")
+                    continue
                 if event["event"] == "speech":
                     started = time.monotonic()
                 pcm = await proc.stdout.readexactly(event["bytes"]) if event["event"] == "utterance" else b""
@@ -587,7 +597,7 @@ class HandsFree:
         tries = 0
         self.state, self.detail = "starting", ""
         while True:  # while it tries again, the state stays "error" with the reason
-            self.error = ""
+            self.error, self.silent = "", False
             reader, began, why, retry = None, time.monotonic(), "", True
             try:
                 # first: the browser's mic button and spoken answers work even when listening cannot
@@ -599,7 +609,7 @@ class HandsFree:
                 self._ram.mkdir(parents=True, exist_ok=True, mode=0o700)
                 self._ram.parent.chmod(0o700)
                 self._proc = await self._listen(self._record, "wb")  # the log starts afresh each time
-                self._events = _Events(self._noted, self._ignored)
+                self._events = _Events(self._noted, self._ignored, self._silence)
                 self._as, self._kept, self._diag_told = "normal", None, False
                 self.tell_diag()
                 reader = asyncio.create_task(self._read(self._proc, self._events))
@@ -636,6 +646,15 @@ class HandsFree:
             await asyncio.sleep(wait)
 
     # -- diagnostics: counts and labels only ---------------------------------------------------
+
+    def _silence(self, flat: bool) -> None:
+        """The listener's `silent` (the microphone went flat) or `live` (it came back). The state stays listening;
+        the error says what is wrong, and is cleared only if it is still this message."""
+        self.silent = flat
+        if flat:
+            self.error = SILENT_ERROR + (SILENT_WSL if system.is_wsl() else "")
+        elif self.error.startswith(SILENT_ERROR):
+            self.error = ""
 
     def tell_diag(self) -> None:
         """Tells the listening process whether diagnostics are on (it reports ignored stretches only then)."""
