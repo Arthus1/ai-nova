@@ -287,6 +287,26 @@ def test_the_listening_process_hears_nothing_in_silence(tmp_path):
     assert [json.loads(line) for line in done.stdout.splitlines()] == [{"ready": True}, {"event": "end"}]
 
 
+def test_the_listening_process_reports_a_microphone_that_delivers_digital_silence():
+    """Flat frames (every sample the same) for SILENT_S seconds: one `silent`; one `live` when it varies again.
+    A quiet room is not flat: its samples differ."""
+    def events(script):  # stdin stays open until the end: closing it tells the process the core is gone
+        proc = subprocess.Popen([sys.executable, "-m", "nova.listenworker", "700", "--", sys.executable, "-c", script],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            found = [json.loads(line) for line in iter(proc.stdout.readline, b"")]
+        finally:
+            proc.stdin.close()
+            proc.wait(timeout=60)
+        return found
+
+    flat, quiet = "bytes(2 * 16000 * 4)", "bytes([1, 0, 255, 255]) * 8000"  # 4 s; 0.5 s of about -90 dBFS
+    assert events(f"import sys; w = sys.stdout.buffer.write; w({flat}); w({quiet}); w({flat})") == [
+        {"ready": True}, {"event": "silent"}, {"event": "live"}, {"event": "silent"}, {"event": "end"}]
+    assert events("import sys; sys.stdout.buffer.write(bytes([1, 0, 255, 255]) * 48000)") == [
+        {"ready": True}, {"event": "end"}]
+
+
 def test_the_microphone_is_recorded_raw():
     # without --raw, pw-record writes a Sun .au file to stdout: big-endian samples, which sound like noise
     assert handsfree.RECORD[:2] == ["pw-record", "--raw"] and handsfree.RECORD[-1] == "-"
@@ -452,7 +472,7 @@ async def room(corpus_cfg, tmp_path, monkeypatch):
 async def test_off_costs_nothing_and_on_starts_voice_and_one_process(room):
     r = room()
     assert r.hf.status() == {"enabled": False, "state": "off", "detail": "", "phase": "", "heard": "", "error": "",
-                             "connections": [], "diag_text": False}
+                             "silent": False, "connections": [], "diag_text": False}
     assert r.hf._proc is None and r.voice.state == "off"
     await r.start()
     assert r.hf.status()["state"] == "listening" and r.voice.state == "ready"  # Hands-free switched Voice on
@@ -2400,6 +2420,50 @@ async def test_ignored_stretches_are_reported_only_while_diagnostics_are_on(room
     r.hf.tell_diag()
     await r.until(lambda: told().count({"diag": False}) == 1)
     assert outcomes(r) == []
+
+
+async def test_a_silent_microphone_is_said_and_cleared_when_it_comes_back(room, monkeypatch):
+    r = room()
+    await r.start()
+    assert r.hf.status()["silent"] is False
+    monkeypatch.setattr(handsfree.system, "is_wsl", lambda: False)
+    r.say(silent=True)
+    await r.until(lambda: r.hf.status()["silent"])
+    got = r.hf.status()
+    assert got["state"] == "listening" and got["error"] == handsfree.SILENT_ERROR and "WSL" not in got["error"]
+    r.say(live=True)
+    await r.until(lambda: not r.hf.status()["silent"])
+    assert r.hf.status()["error"] == "" and r.hf.status()["state"] == "listening"
+    assert outcomes(r) == []  # neither is an utterance event
+    monkeypatch.setattr(handsfree.system, "is_wsl", lambda: True)
+    r.say(silent=True)
+    await r.until(lambda: r.hf.status()["silent"])
+    assert "wsl --shutdown" in r.hf.status()["error"] and "wslg-mic-hold" in r.hf.status()["error"]
+    r.hf.error = "The chime could not be played: boom"  # another error is not this one: `live` keeps it
+    r.say(live=True)
+    await r.until(lambda: not r.hf.status()["silent"])
+    assert r.hf.error == "The chime could not be played: boom"
+
+
+def test_voice_diag_says_when_the_microphone_delivered_silence(monkeypatch, capsys):
+    import httpx
+
+    from nova import cli
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/voice/handsfree":
+            return httpx.Response(200, json={"state": "listening", "silent": True})
+        return httpx.Response(200, json={"enabled": True, "total": 0, "records": []})
+
+    real = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    monkeypatch.setattr("nova.system.is_wsl", lambda: True)
+    assert cli._voice_diag("http://nova", 0.01) == 0
+    out = capsys.readouterr().out
+    assert "the microphone delivers silence (every sample is the same)" in out and "wsl --shutdown" in out
+    monkeypatch.setattr("nova.system.is_wsl", lambda: False)
+    cli._voice_diag("http://nova", 0.01)
+    assert "wsl --shutdown" not in capsys.readouterr().out
 
 
 def test_the_listener_reports_a_loud_stretch_that_started_no_utterance():

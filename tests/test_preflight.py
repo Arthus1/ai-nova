@@ -311,3 +311,86 @@ def test_the_review_queue_folder_is_made_at_startup(cfg):
 def test_a_personal_question_with_no_notes_invents_nothing(turn, status):
     from nova.preflight import invents_nothing
     assert invents_nothing(turn)[0] == status
+
+
+def test_voice_tools_check():
+    from nova.preflight import voice_tools_check
+
+    assert voice_tools_check({"ffmpeg": "/usr/bin/ffmpeg", "pw-record": "/a", "pw-play": "/b"}).status == "pass"
+    gone = voice_tools_check({"pw-record": "/a"})
+    assert gone.status == "warn"
+    assert "ffmpeg is not installed (needed for decoding speech" in gone.detail
+    assert "pw-play is not installed (needed for spoken answers" in gone.detail
+    assert "pw-record" not in gone.detail
+    assert gone.detail.endswith("sudo dnf install ffmpeg-free pipewire-utils")
+
+
+def test_the_keep_alive_check_reads_proc(tmp_path):
+    from nova.preflight import _keep_alive_probe, keep_alive_check
+
+    assert keep_alive_check(True).status == "pass"
+    warn = keep_alive_check(False)
+    assert warn.status == "warn" and "15 s" in warn.detail and "Startup shortcut" in warn.detail
+    for pid, argv in (("101", b"bash\0-l\0"), ("102", b"sleep\0infinity\0"), ("self", b"x")):
+        (tmp_path / pid).mkdir()
+        (tmp_path / pid / "cmdline").write_bytes(argv)
+    assert _keep_alive_probe(tmp_path).status == "pass"
+    (tmp_path / "102" / "cmdline").write_bytes(b"sleep\0100\0")
+    assert _keep_alive_probe(tmp_path).status == "warn"
+
+
+async def test_a_502_from_the_voice_endpoints_shows_its_own_message():
+    import httpx
+
+    from nova.preflight import _hands_free_probe, _voice_probe
+
+    error = {"error": "FileNotFoundError: [Errno 2] No such file or directory: 'ffmpeg'"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/api/voice":
+            return httpx.Response(200, json={"state": "ready"})
+        if path == "/api/voice/speak":
+            return httpx.Response(200, content=b"RIFF")
+        if path == "/api/voice/handsfree":
+            return httpx.Response(200, json={"state": "listening"})
+        return httpx.Response(502, json=error)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        for probe in (_voice_probe, _hands_free_probe):
+            found = await probe(client, "http://nova")
+            assert "No such file or directory: 'ffmpeg'" in found.detail and "502" not in found.detail
+    plain = httpx.Response(502, text="Bad Gateway", request=httpx.Request("POST", "http://nova/x"))
+    with pytest.raises(httpx.HTTPStatusError) as raised:
+        plain.raise_for_status()
+    from nova.preflight import _failure
+    assert "502 Bad Gateway" in _failure(raised.value)
+
+
+def test_a_long_voice_error_is_shown_as_one_short_line():
+    import httpx
+
+    from nova.preflight import _failure
+
+    response = httpx.Response(502, json={"error": "OSError: " + "x" * 500 + "\nffmpeg stderr line"},
+                              request=httpx.Request("POST", "http://nova/api/voice/hear"))
+    detail = _failure(httpx.HTTPStatusError("502", request=response.request, response=response))
+    assert "\n" not in detail and len(detail) == 200 and detail.startswith("OSError: ")
+
+
+def test_hands_free_warns_when_the_microphone_delivers_silence():
+    from nova.preflight import hands_free_check
+
+    status = {"state": "listening", "silent": True, "error": "The microphone delivers silence: every sample is the same."}
+    check = hands_free_check(status, {"wake": True, "sentence": "what time is it", "heard": "hey nova what time is it"})
+    assert check.status == "warn" and "delivers silence" in check.detail
+
+
+def test_an_empty_voice_error_falls_back_to_the_status_line():
+    import httpx
+
+    from nova.preflight import _failure
+
+    response = httpx.Response(502, json={"error": "  \n"}, request=httpx.Request("POST", "http://nova/api/voice/hear"))
+    detail = _failure(httpx.HTTPStatusError("502 Bad Gateway", request=response.request, response=response))
+    assert detail == "502 Bad Gateway"

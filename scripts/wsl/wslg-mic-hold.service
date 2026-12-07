@@ -1,0 +1,13 @@
+[Unit]
+Description=Keep the WSLg microphone stream running (what it records is discarded)
+After=pipewire.service wireplumber.service
+Wants=pipewire.service
+
+[Service]
+ExecStart=/usr/bin/pw-record --raw --rate 16000 --channels 1 --format s16 -
+StandardOutput=null
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target

@@ -73,7 +73,7 @@ def _voice_diag(base_url: str, minutes: float, text: bool = False) -> int:
     import httpx
 
     url = f"{base_url}/api/voice/handsfree/diag"
-    seen, records = 0, []
+    seen, records, silent = 0, [], False
     try:
         with httpx.Client(timeout=5, trust_env=False) as client:
             try:  # however it ends, Ctrl-C at any moment included, diagnostics are switched off
@@ -94,6 +94,7 @@ def _voice_diag(base_url: str, minutes: float, text: bool = False) -> int:
                         print(diag_line(rec), flush=True)
                         records.append(rec)
                     seen = got["total"]
+                    silent = silent or bool(client.get(url.removesuffix("/diag")).json().get("silent"))
                     time.sleep(0.5)
             except KeyboardInterrupt:
                 pass
@@ -108,6 +109,10 @@ def _voice_diag(base_url: str, minutes: float, text: bool = False) -> int:
         return 1
     print()
     print(diag_summary(records))
+    if silent:
+        from .handsfree import SILENT_WSL
+        from .system import is_wsl
+        print("\nthe microphone delivers silence (every sample is the same)" + (SILENT_WSL if is_wsl() else ""))
     return 0
 
 

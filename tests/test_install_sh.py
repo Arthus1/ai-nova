@@ -572,3 +572,120 @@ def test_an_existing_config_gets_only_the_module_with_its_own_flag(box):
     box.conf.write_text("[brain]\nboot = \"claude:haiku\"\n")
     box.run(*QUIET, "--home", "yes")
     assert box.toml()["home"] == {"enabled": True} and "kitchen" not in box.toml()
+
+
+# -- awk, Voice tools and WSL -----------------------------------------------------------
+
+def wsl_box(box, tmp_path, pid1="systemd"):
+    """Make the box look like WSL: the interop file exists and PID 1 is `pid1`."""
+    interop, comm = tmp_path / "WSLInterop", tmp_path / "pid1comm"
+    interop.write_text("")
+    comm.write_text(pid1 + "\n")
+    box.env.update(NOVA_INSTALL_WSLINTEROP=str(interop), NOVA_INSTALL_PID1=str(comm))
+    stub(box.bin / "powershell.exe", f'echo "$(basename "$0") $*" >> {box.log}\nexit 0\n')
+
+
+def powershell_calls(box):
+    return [c for c in box.calls() if c.startswith("powershell.exe")]
+
+
+def test_a_missing_awk_stops_and_names_gawk(box):
+    (box.bin / "awk").unlink()
+    done = box.run(*QUIET)
+    assert done.returncode == 1 and "Missing: awk" in done.stdout and "gawk" in done.stdout
+
+
+def test_missing_voice_tools_do_not_stop_the_install(box):
+    done = box.run(*QUIET)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "Voice (optional)" in done.stdout and "missing here: ffmpeg pw-record pw-play" in done.stdout
+    assert "sudo dnf install ffmpeg-free pipewire-utils" in done.stdout
+
+
+def test_not_on_wsl_nothing_about_windows_runs(box):
+    stub(box.bin / "powershell.exe", f'echo "$(basename "$0") $*" >> {box.log}\nexit 0\n')
+    done = box.run(*QUIET, "--wsl-keepalive", "yes", "--wsl-voice", "yes")
+    assert done.returncode == 0 and "Windows (WSL)" not in done.stdout
+    assert not powershell_calls(box) and not any(c.startswith(("sudo", "dnf")) for c in box.calls())
+
+
+def test_wsl_without_systemd_stops_with_the_way_to_switch_it_on(box, tmp_path):
+    wsl_box(box, tmp_path, pid1="init")
+    done = box.run(*QUIET)
+    assert done.returncode == 1 and "systemd=true" in done.stdout and "wsl --shutdown" in done.stdout
+    assert not any(c.startswith("uv") for c in box.calls())
+
+
+def test_the_keepalive_shortcut_is_made_for_the_distro(box, tmp_path):
+    wsl_box(box, tmp_path)
+    done = box.run(*QUIET, "--wsl-keepalive", "yes", WSL_DISTRO_NAME="FedoraLinux-45")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "--headless wsl.exe -d FedoraLinux-45 --exec sleep infinity" in done.stdout
+    calls = powershell_calls(box)
+    assert len(calls) == 2 and "CreateShortcut" in calls[0] and "-d FedoraLinux-45 --exec sleep infinity" in calls[0]
+    assert "Start-Process" in calls[1]
+
+
+def test_a_distro_name_with_odd_characters_makes_nothing(box, tmp_path):
+    wsl_box(box, tmp_path)
+    done = box.run(*QUIET, "--wsl-keepalive", "yes", WSL_DISTRO_NAME="Fed'ora")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not powershell_calls(box) and "<your distro name>" in done.stdout and "wsl -l" in done.stdout
+
+
+def test_wsl_voice_with_the_mic_hold_installs_both_files(box, tmp_path):
+    wsl_box(box, tmp_path)
+    done = box.run(*QUIET, "--wsl-keepalive", "no", "--wsl-voice", "yes", "--wsl-mic-hold", "yes")
+    assert done.returncode == 0, done.stdout + done.stderr
+    calls = box.calls()
+    assert "sudo dnf install -y pipewire pipewire-utils wireplumber pulseaudio-utils ffmpeg-free" in calls
+    assert (box.home / ".config/pipewire/pipewire.conf.d/50-wslg.conf").read_text() == (REPO / "scripts/wsl/50-wslg.conf").read_text()
+    assert (box.home / ".config/systemd/user/wslg-mic-hold.service").read_text() == (REPO / "scripts/wsl/wslg-mic-hold.service").read_text()
+    assert "systemctl --user enable --now pipewire.socket pipewire.service wireplumber.service" in calls
+    assert "systemctl --user enable --now wslg-mic-hold.service" in calls
+    assert not powershell_calls(box)
+
+
+def test_wsl_voice_without_the_mic_hold_says_how_to_add_it_later(box, tmp_path):
+    wsl_box(box, tmp_path)
+    done = box.run(*QUIET, "--wsl-keepalive", "no", "--wsl-voice", "yes", "--wsl-mic-hold", "no")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (box.home / ".config/pipewire/pipewire.conf.d/50-wslg.conf").is_file()
+    assert not (box.home / ".config/systemd/user/wslg-mic-hold.service").exists()
+    assert "systemctl --user enable --now wslg-mic-hold.service" not in box.calls()
+    assert "Later: copy scripts/wsl/wslg-mic-hold.service" in done.stdout
+
+
+def test_an_existing_different_pipewire_conf_is_left_alone(box, tmp_path):
+    wsl_box(box, tmp_path)
+    conf = box.home / ".config/pipewire/pipewire.conf.d/50-wslg.conf"
+    conf.parent.mkdir(parents=True)
+    conf.write_text("mine\n")
+    done = box.run(*QUIET, "--wsl-keepalive", "no", "--wsl-voice", "yes", "--wsl-mic-hold", "no")
+    assert conf.read_text() == "mine\n" and "left as it is" in done.stdout
+
+
+def test_without_a_terminal_or_yes_the_wsl_questions_default_to_no(box, tmp_path):
+    wsl_box(box, tmp_path)
+    done = box.run_asking(*QUIET, WSL_DISTRO_NAME="FedoraLinux-45")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not powershell_calls(box) and not any(c.startswith(("sudo", "dnf")) for c in box.calls())
+    assert not (box.home / ".config/pipewire").exists()
+
+
+def test_yes_alone_makes_no_windows_shortcut(box, tmp_path):
+    # --yes takes defaults; a Startup item on Windows needs its own --wsl-keepalive yes
+    wsl_box(box, tmp_path)
+    done = box.run(*QUIET, WSL_DISTRO_NAME="FedoraLinux-45")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not powershell_calls(box) and "--headless wsl.exe -d FedoraLinux-45" in done.stdout
+
+
+def test_an_existing_different_mic_hold_unit_is_left_alone(box, tmp_path):
+    wsl_box(box, tmp_path)
+    unit = box.home / ".config/systemd/user/wslg-mic-hold.service"
+    unit.parent.mkdir(parents=True)
+    unit.write_text("mine\n")
+    done = box.run(*QUIET, "--wsl-keepalive", "no", "--wsl-voice", "yes", "--wsl-mic-hold", "yes")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert unit.read_text() == "mine\n" and "left as it is" in done.stdout

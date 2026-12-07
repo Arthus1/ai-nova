@@ -7,7 +7,8 @@ arguments. It follows the file `feed`: each line the test appends is one JSON st
 bar and is not heard while the last {"mode"} line was "raised"; {"speech": true} -> only the start,
 {"utterance": "text"} -> only the end;
 {"dropped": true} -> a noise ("ms": its length); {"ignored": ms} -> a loud stretch that started no utterance,
-sent only while the last {"diag"} line was true; {"end": true} -> the recorder stopped.
+sent only while the last {"diag"} line was true; {"silent": true} / {"live": true} -> the microphone went flat / came back;
+{"end": true} -> the recorder stopped.
 Every line it gets on stdin goes to the file `log`. `fail` -> not ready.
 When the record command is ffmpeg (the preflight clip), it "hears" `clip` and ends.
 """
@@ -88,6 +89,8 @@ while True:
             if diag[0]:
                 send({"event": "ignored", "ms": step["ignored"], "mode": mode[0], "mean": -38.5, "peak": -20.0,
                       "clipped": 0.0, "chance": 0.31, "bar": {"chance": 0.5, "level": -60.0}})
+        elif "silent" in step or "live" in step:
+            send({"event": "silent" if "silent" in step else "live"})
         elif step.get("end"):
             send({"event": "end"})
             sys.exit(0)

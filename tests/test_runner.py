@@ -344,6 +344,22 @@ async def test_heartbeat_written(cfg, db, agents):
     await asyncio.wait_for(task, 10)
 
 
+async def test_the_first_heartbeat_does_not_wait_for_the_model_listing(cfg, db):
+    """opencode's first `models` starts its service and takes seconds: the page must not say "never started"."""
+    runner = make_runner(cfg, list_models=True)
+    seen = []
+    runner._probe = lambda: {"opencode": True}
+
+    def slow_listing():
+        seen.append(runs.read_heartbeat(db) is not None)
+        return ["opencode/free"]
+
+    runner._opencode_models = slow_listing
+    await runner._heartbeat()
+    assert seen == [True]
+    assert runs.read_heartbeat(db)["info"]["models"]["opencode"] == ["opencode/free"]
+
+
 async def test_single_instance_lock(cfg, db):
     first = make_runner(cfg)
     task = asyncio.create_task(first.run_forever())

@@ -7,6 +7,8 @@ then {"event": "utterance", "bytes": N} followed by N bytes of 16 kHz mono s16 P
 for a noise too short to be speech (M: how long it was in ms, measured as an utterance's PCM would be); {"event": "end"} when the recorder stops. A {"mode": "normal" | "music" |
 "raised"} line on stdin sets what counts as speech (music plays; NOVA is speaking). While a {"diag": true} line
 is in force (until {"diag": false}) it also sends {"event": "ignored", ...}: counts only (`Ignored`), never audio.
+After SILENT_S seconds of frames whose samples are all the same (a dead microphone, not a quiet room) it sends
+{"event": "silent"} once, and {"event": "live"} once when a frame is not flat again.
 Usage: python -m nova.listenworker <silence_ms> [<sensitivity>] -- <record command ...>
 (`sensitivity`: the detector's chance a frame needs to start speech while listening normally, [voice] sensitivity)
 """
@@ -39,6 +41,7 @@ MODES = {"normal": NORMAL, "music": MUSIC, "raised": RAISED}
 STAY = 0.15  # once speech has started, a frame this much below the bar still counts, at any level
 # diagnostics only: a stretch this loud and long that started no utterance is reported, at most once a second
 LOUD_DB, IGNORED_MS, IGNORED_GAP_S = -45.0, 300, 1.0
+SILENT_S = 3  # of frames with every sample the same: the microphone delivers digital silence
 CLIP = 10 ** (-0.5 / 20)  # a sample at or above -0.5 dBFS is clipped
 
 
@@ -167,6 +170,7 @@ def main(argv: list[str]) -> int:
 
     threading.Thread(target=control, daemon=True).start()
     segmenter = Segmenter(int(head[0]))
+    flat, silent = 0, False  # frames in a row whose samples are all the same; whether "silent" was sent
     h = c = numpy.zeros((1, 1, 128), numpy.float32)
     context = numpy.zeros(CONTEXT, numpy.float32)
     try:
@@ -174,6 +178,13 @@ def main(argv: list[str]) -> int:
             samples = numpy.frombuffer(frame, numpy.int16).astype(numpy.float32) / 32768
             out, h, c = detector.run(None, {"input": numpy.concatenate([context, samples])[None, :], "h": h, "c": c})
             context = samples[-CONTEXT:]
+            flat = flat + 1 if samples.min() == samples.max() else 0
+            if flat * FRAME >= SILENT_S * RATE and not silent:
+                silent = True
+                send({"event": "silent"})
+            elif flat == 0 and silent:
+                silent = False
+                send({"event": "live"})
             chance, level = modes[mode[0]]
             segmenter.music = mode[0] == "music"
             inside = segmenter.frames is not None

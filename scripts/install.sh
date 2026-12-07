@@ -3,6 +3,7 @@
 #   scripts/install.sh [--yes] [--notes existing:PATH|starter:PATH|none] [--ollama yes|no]
 #                      [--services yes|no] [--linger yes|no] [--agents opencode,claude,codex,cursor|none]
 #                      [--home yes|no] [--kitchen yes|no]
+#                      [--wsl-keepalive yes|no] [--wsl-voice yes|no] [--wsl-mic-hold yes|no]   (only asked on WSL)
 # Every question shows what it is for and a default. A flag answers its question without asking;
 # --yes takes the default for every question left. A re-run skips what is done and only fills
 # nova.toml keys that are unset. git, uv and node are the user's to install, never installed here. Coding
@@ -15,6 +16,7 @@ conf="$conf_dir/nova.toml"
 helper="$repo/scripts/install_config.py"
 
 yes=0 notes="" ollama_answer="" services="" linger="" agents_answer="" home_answer="" kitchen_answer=""
+wsl_keepalive="" wsl_voice="" wsl_mic_hold=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --yes) yes=1 ;;
@@ -24,6 +26,9 @@ while [ $# -gt 0 ]; do
     --linger) linger="${2:?--linger needs yes or no}"; shift ;;
     --home) home_answer="${2:?--home needs yes or no}"; shift ;;
     --kitchen) kitchen_answer="${2:?--kitchen needs yes or no}"; shift ;;
+    --wsl-keepalive) wsl_keepalive="${2:?--wsl-keepalive needs yes or no}"; shift ;;
+    --wsl-voice) wsl_voice="${2:?--wsl-voice needs yes or no}"; shift ;;
+    --wsl-mic-hold) wsl_mic_hold="${2:?--wsl-mic-hold needs yes or no}"; shift ;;
     --agents) agents_answer="${2:?--agents needs a list (opencode,claude,codex,cursor) or none}"; shift ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
@@ -66,22 +71,125 @@ systemctl --user is-active --quiet nova 2>/dev/null && was_running=1
 # 1. prerequisites -----------------------------------------------------------------------------------
 step "Prerequisites"
 missing=()
-for tool in git uv node npm curl; do command -v "$tool" >/dev/null 2>&1 || missing+=("$tool"); done
+# awk is checked too: the Fedora WSL image has none, and the memory read below would fall back to 0 GB and
+# silently pick the smallest model.
+for tool in git uv node npm curl awk; do command -v "$tool" >/dev/null 2>&1 || missing+=("$tool"); done
 if [ ${#missing[@]} -gt 0 ]; then
   say "Missing: ${missing[*]}"
   if command -v dnf >/dev/null 2>&1; then
-    say "Install them with: sudo dnf install git uv nodejs-npm curl"
+    say "Install them with: sudo dnf install git uv nodejs-npm curl gawk"
   elif command -v apt-get >/dev/null 2>&1; then
-    say "Install them with: sudo apt install git curl npm"
+    say "Install them with: sudo apt install git curl npm gawk"
     say "uv is not packaged there: see https://docs.astral.sh/uv/ (its installer: curl -LsSf https://astral.sh/uv/install.sh | sh)"
   elif command -v pacman >/dev/null 2>&1; then
-    say "Install them with: sudo pacman -S git uv nodejs npm curl"
+    say "Install them with: sudo pacman -S git uv nodejs npm curl gawk"
   else
-    say "Install them with your package manager (git, uv, Node.js with npm, curl), then run this again."
+    say "Install them with your package manager (git, uv, Node.js with npm, curl, awk), then run this again."
   fi
   exit 1
 fi
-say "git, uv, node, npm and curl found."
+say "git, uv, node, npm, curl and awk found."
+# Voice's tools do not stop the install: Voice is optional and stays off until they are there.
+voice_missing=()
+for tool in ffmpeg pw-record pw-play; do command -v "$tool" >/dev/null 2>&1 || voice_missing+=("$tool"); done
+if [ ${#voice_missing[@]} -gt 0 ]; then
+  if command -v dnf >/dev/null 2>&1; then voice_line="sudo dnf install ffmpeg-free pipewire-utils"
+  elif command -v apt-get >/dev/null 2>&1; then voice_line="sudo apt install ffmpeg pipewire-bin"
+  elif command -v pacman >/dev/null 2>&1; then voice_line="sudo pacman -S ffmpeg pipewire"
+  else voice_line="your package manager's packages for ffmpeg, pw-record and pw-play"; fi
+  say "Voice (optional) needs ffmpeg, pw-record and pw-play; missing here: ${voice_missing[*]}. To use Voice: $voice_line"
+fi
+
+# 1b. Windows (WSL) ----------------------------------------------------------------------------------
+# NOVA_INSTALL_WSLINTEROP and NOVA_INSTALL_PID1 exist only so tests can fake a WSL machine.
+if [ -n "${WSL_DISTRO_NAME:-}" ] || [ -e "${NOVA_INSTALL_WSLINTEROP:-/proc/sys/fs/binfmt_misc/WSLInterop}" ]; then
+  step "Windows (WSL)"
+  if [ "$(cat "${NOVA_INSTALL_PID1:-/proc/1/comm}" 2>/dev/null || true)" != systemd ]; then
+    say "NOVA's services need systemd, and this WSL distro does not run it. Switch it on: add this to /etc/wsl.conf"
+    say "  [boot]"
+    say "  systemd=true"
+    say "then in Windows PowerShell run: wsl --shutdown, open the distro again and run scripts/install.sh again."
+    exit 1
+  fi
+
+  # WSL stops a distro about 15 s after its last terminal closes; running services and linger do not count.
+  say "WSL stops this distro, and NOVA with it, about 15 s after the last terminal closes (systemd services and"
+  say "linger do not count). The fix is a shortcut in your Windows Startup folder that keeps one session open"
+  say "without a window:"
+  distro="${WSL_DISTRO_NAME:-}"
+  case "$distro" in ''|*[!A-Za-z0-9._-]*) distro_ok=""; shown="<your distro name>" ;; *) distro_ok=1; shown="$distro" ;; esac
+  say "  Target:    %SystemRoot%\\System32\\conhost.exe"
+  say "  Arguments: --headless wsl.exe -d $shown --exec sleep infinity"
+  [ -n "$distro_ok" ] || say "Run wsl -l in Windows to list your distro names; nothing is created here without one."
+  say "wsl --shutdown also ends it; signing in to Windows again or running the shortcut starts it."
+  if [ -n "$distro_ok" ]; then
+    ask wsl_keepalive "The shortcut can be made for you with powershell.exe (file: NOVA keep-alive (WSL).lnk; a re-run overwrites it)." \
+      "Create that shortcut in your Windows Startup folder now?" no sudo
+    if yesno "$wsl_keepalive"; then
+      if ! command -v powershell.exe >/dev/null 2>&1; then
+        say "powershell.exe is not on PATH: make the shortcut yourself with the target and arguments above."
+      else
+        ps_make="\$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Startup')+'\\NOVA keep-alive (WSL).lnk'); \$s.TargetPath=\$env:SystemRoot+'\\System32\\conhost.exe'; \$s.Arguments='--headless wsl.exe -d $distro --exec sleep infinity'; \$s.WindowStyle=7; \$s.Save()"
+        ps_start="Start-Process -FilePath (Join-Path ([Environment]::GetFolderPath('Startup')) 'NOVA keep-alive (WSL).lnk')"
+        if powershell.exe -NoProfile -NonInteractive -Command "$ps_make"; then
+          say "Shortcut made. Starting it once, so NOVA keeps running after this terminal closes."
+          powershell.exe -NoProfile -NonInteractive -Command "$ps_start" \
+            || say "Could not start it: open your Startup folder (Win+R, shell:startup) and run NOVA keep-alive (WSL)."
+        else
+          say "Could not make the shortcut: make it yourself with the target and arguments above."
+        fi
+      fi
+    else
+      say "Not created. Make the shortcut yourself with the target and arguments above."
+    fi
+  fi
+
+  # Voice: WSL has no sound card, only WSLg's PulseAudio server, so PipeWire is bridged to it.
+  ask wsl_voice "Voice on WSL: WSL has no sound card; sound goes through WSLg's audio server. This installs PipeWire
+and bridges it to WSLg (~/.config/pipewire/pipewire.conf.d/50-wslg.conf)." \
+    "Set up Voice for WSL now?" no sudo
+  if yesno "$wsl_voice"; then
+    if command -v dnf >/dev/null 2>&1; then
+      sudo dnf install -y pipewire pipewire-utils wireplumber pulseaudio-utils ffmpeg-free \
+        || say "dnf did not finish: install those packages yourself, then run this again."
+    else
+      say "Only Fedora was tested. Fedora's line: sudo dnf install -y pipewire pipewire-utils wireplumber pulseaudio-utils ffmpeg-free"
+      say "  apt:    sudo apt install pipewire pipewire-bin wireplumber pulseaudio-utils ffmpeg"
+      say "  pacman: sudo pacman -S pipewire wireplumber libpulse ffmpeg"
+      say "Not installed here: install the closest names for your system yourself."
+    fi
+    pw_dir="$HOME/.config/pipewire/pipewire.conf.d"
+    mkdir -p "$pw_dir"
+    if [ -e "$pw_dir/50-wslg.conf" ] && [ "$(cksum < "$pw_dir/50-wslg.conf")" != "$(cksum < scripts/wsl/50-wslg.conf)" ]; then
+      say "$pw_dir/50-wslg.conf already exists and differs: left as it is (ours: scripts/wsl/50-wslg.conf)."
+    else
+      cp scripts/wsl/50-wslg.conf "$pw_dir/50-wslg.conf"
+    fi
+    systemctl --user enable --now pipewire.socket pipewire.service wireplumber.service \
+      || say "Could not start PipeWire. Later: systemctl --user enable --now pipewire.socket pipewire.service wireplumber.service"
+
+    ask wsl_mic_hold "WSLg's microphone stops delivering sound the first time a recording is closed (Voice switched off
+and on, or nova preflight), and only wsl --shutdown brings it back. The fix is a service that keeps one recording
+open and throws it away: nothing is kept, but Windows shows the microphone in use whenever this distro runs,
+also while NOVA's Voice is off." \
+      "Install that service?" no sudo
+    if yesno "$wsl_mic_hold"; then
+      unit="$HOME/.config/systemd/user/wslg-mic-hold.service"
+      mkdir -p "$HOME/.config/systemd/user"
+      if [ -e "$unit" ] && [ "$(cksum < "$unit")" != "$(cksum < scripts/wsl/wslg-mic-hold.service)" ]; then
+        say "$unit already exists and differs: left as it is (ours: scripts/wsl/wslg-mic-hold.service)."
+      else
+        cp scripts/wsl/wslg-mic-hold.service "$unit"
+      fi
+      systemctl --user daemon-reload
+      systemctl --user enable --now wslg-mic-hold.service
+    else
+      say "Later: copy scripts/wsl/wslg-mic-hold.service to ~/.config/systemd/user/, then run:"
+      say "  systemctl --user daemon-reload && systemctl --user enable --now wslg-mic-hold.service"
+    fi
+    say "Run wsl --shutdown from Windows once so the microphone starts clean, then start the distro again."
+  fi
+fi
 
 # 2. python ------------------------------------------------------------------------------------------
 step "Python 3.13"
