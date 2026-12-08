@@ -200,6 +200,21 @@ export function modelsFor(runner: Pick<RunnerInfo, 'models' | 'pin'> | null, bac
   if (choice === 'claude' || choice === 'cursor' || choice === 'codex') return listed(choice)
   return [...listed('claude'), ...listed('opencode')]
 }
+/** The agent and model a reply or resume asks for; left out when the owner kept the last run's. */
+export type FollowUpChoice = { backend?: string; model?: string | null }
+
+/** What the reply bar starts with: the last run's agent and model ('' is the agent's default). */
+export function lastChoice(run: Pick<Run, 'backend' | 'backend_choice' | 'model' | 'model_choice'>): { backend: string; model: string } {
+  return { backend: run.backend ?? run.backend_choice, model: run.model ?? run.model_choice ?? '' }
+}
+
+/** What to send with a reply: nothing when the picks are the defaults, only the model when just it changed. */
+export function followUpChoice(start: { backend: string; model: string }, picked: { backend: string; model: string }): FollowUpChoice | undefined {
+  if (picked.backend !== start.backend) return { backend: picked.backend, model: picked.model || null }
+  if (picked.model !== start.model) return { model: picked.model || null }
+  return undefined
+}
+
 export type NewRun = {
   prompt: string
   skill?: string | null
@@ -331,8 +346,8 @@ export const runsApi = {
   get: (id: string) => call<{ run: Run; events: RunEvent[] }>(`/api/runs/${id}`),
   create: (run: NewRun) => call<Run>('/api/runs', run),
   stop: (id: string) => call<Run>(`/api/runs/${id}/stop`, {}),
-  reply: (id: string, text: string) => call<Run>(`/api/runs/${id}/reply`, { text }),
-  resume: (id: string, text = '') => call<Run>(`/api/runs/${id}/resume`, { text }),
+  reply: (id: string, text: string, choice?: FollowUpChoice) => call<Run>(`/api/runs/${id}/reply`, { text, ...choice }),
+  resume: (id: string, text = '', choice?: FollowUpChoice) => call<Run>(`/api/runs/${id}/resume`, { text, ...choice }),
   restart: (id: string) => call<Run>(`/api/runs/${id}/restart`, {}),
   runner: () => call<RunnerInfo>('/api/runner'),
   skills: () => call<{ name: string; description: string }[]>('/api/skills'),

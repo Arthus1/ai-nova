@@ -542,6 +542,10 @@ button.link { background: none; border: 0; padding: 0; color: var(--gold); text-
 .run-reply input, .new-run input, .new-run textarea, .new-run select {
   width: 100%; background: var(--dusk); border: 1px solid var(--rim-strong); border-radius: var(--radius); padding: 0.5rem 0.75rem;
 }
+.run-model { font-size: var(--text-s); color: var(--haze); }
+.run-model summary { cursor: pointer; width: fit-content; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-model-pick { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.4rem; }
+.run-model select { max-width: 100%; background: var(--dusk); border: 1px solid var(--rim-strong); border-radius: var(--radius); padding: 0.35rem 0.5rem; }
 .run-reply input:focus-visible, .new-run input:focus-visible, .new-run textarea:focus-visible, .new-run select:focus-visible { outline: none; border-color: var(--gold); }
 
 .new-run { overflow-y: auto; padding: 1.3rem 2.2rem 2rem; display: grid; gap: 0.9rem; align-content: start; max-width: 44rem; }

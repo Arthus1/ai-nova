@@ -93,6 +93,8 @@ def resume_id(run: Run, backend: str) -> tuple[str | None, str | None]:
         owner = "opencode" if sid.startswith("ses_") else "claude"
     if owner != backend and not {owner, backend} <= {"claude", "ollama"}:
         return None, f"that session belongs to {owner}, not {backend}"
+    if backend in ("claude", "ollama") and sid.startswith("ses_"):
+        return None, "that is an opencode session"
     if backend == "opencode" and not sid.startswith("ses_"):
         return None, "that is not an opencode session"
     if backend == "codex" and run.mode == "ask":

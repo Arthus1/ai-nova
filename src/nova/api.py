@@ -717,12 +717,41 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
             record_receipt(db, run)  # tell a chat that its run never started
         return run_json(run)  # final or already cancelling: nothing to do
 
-    def follow_up(run: runs.Run, prompt: str) -> JSONResponse:
-        """A new run in the same agent session, on the backend that owns the session."""
-        return queue(prompt=prompt, mode=run.mode, backend_choice=run.backend or run.backend_choice,
-                     model_choice=run.model or run.model_choice, workspace=run.workspace,
-                     session_id=run.session_id, parent_run_id=run.id, conversation_id=run.conversation_id, source=run.source,
-                     change_id=run.change_id)
+    def switches(run: runs.Run, backend: str | None) -> bool:
+        """Does `backend` move the conversation to an agent that cannot resume this run's session?
+        Automatic never does (the runner reads the session's owner); claude and ollama share sessions."""
+        prev = run.backend or run.backend_choice
+        return bool(backend) and "auto" not in (backend, prev) and backend != prev and {backend, prev} != {"claude", "ollama"}
+
+    def follow_up(run: runs.Run, prompt: str, backend: str | None = None, model: str | None = None) -> JSONResponse:
+        """A new run in the same agent session, on the backend that owns the session (or the one picked)."""
+        prev = run.backend or run.backend_choice
+        if backend and backend != prev:
+            backend_choice, model_choice = backend, model
+        else:
+            backend_choice = prev
+            model_choice = model or run.model or run.model_choice
+        # another agent cannot resume this session: the runner passes the conversation along as text instead
+        session_id = None if switches(run, backend) else run.session_id
+        return queue(prompt=prompt, mode=run.mode, backend_choice=backend_choice,
+                     model_choice=model_choice, workspace=run.workspace,
+                     session_id=session_id, parent_run_id=run.id, conversation_id=run.conversation_id, source=run.source,
+                     change_id=run.change_id, follow_up=True)
+
+    def picked(body: dict) -> tuple[str | None, str | None] | JSONResponse:
+        """The backend and model a reply or resume asks for (None, None when it asks for neither)."""
+        backend = body.get("backend") or None
+        if backend is not None:
+            if backend not in CHOICES:
+                return _error(400, "backend must be " + ", ".join(CHOICES[:-1]) + " or " + CHOICES[-1])
+            try:
+                check_pin(cfg, backend)
+            except RunRefused as exc:
+                return _error(400, str(exc))
+        model = body.get("model") or None
+        if model is not None and not (isinstance(model, str) and valid_model(model)):
+            return _error(400, "that model name is not allowed")
+        return backend, model
 
     @app.post("/api/runs/{run_id}/reply")
     async def reply_run(run_id: str, request: Request):
@@ -733,11 +762,14 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
         text = body.get("text")
         if not isinstance(text, str) or not text.strip():
             return _error(400, "text is required")
+        choice = picked(body)
+        if isinstance(choice, JSONResponse):
+            return choice
         if run.status not in runs.FINAL:
             return _error(409, "Wait for the run to finish, or stop it first.")
-        if not run.session_id:
+        if not run.session_id and not switches(run, choice[0]):
             return _error(409, NO_SESSION)
-        return follow_up(run, text.strip())
+        return follow_up(run, text.strip(), *choice)
 
     @app.post("/api/runs/{run_id}/resume")
     async def resume_run(run_id: str, request: Request):
@@ -746,14 +778,17 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
             return _error(404, "no such run")
         if run.status not in ("error", "cancelled"):
             return _error(409, "Only a run that failed or was stopped can be resumed.")
-        if not run.session_id:
-            return _error(409, NO_SESSION)
         body = await _body(request) or {}
+        choice = picked(body)
+        if isinstance(choice, JSONResponse):
+            return choice
+        if not run.session_id and not switches(run, choice[0]):
+            return _error(409, NO_SESSION)
         extra = body.get("text") if isinstance(body.get("text"), str) else ""
         why = run.error or "it was stopped."
         prompt = (f"The previous attempt stopped: {why} Continue from where it stopped; "
                   "do not repeat finished steps.")
-        return follow_up(run, prompt + (f"\n\n{extra.strip()}" if extra.strip() else ""))
+        return follow_up(run, prompt + (f"\n\n{extra.strip()}" if extra.strip() else ""), *choice)
 
     @app.post("/api/runs/{run_id}/restart")
     async def restart_run(run_id: str):

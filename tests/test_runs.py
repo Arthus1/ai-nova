@@ -290,3 +290,30 @@ def test_thread_orders_a_conversation_and_copes_with_a_broken_chain(db):
     db.execute("DELETE FROM runs WHERE id = ?", (reply.id,))  # the middle goes: the tail is its own conversation
     assert [r.id for r in runs.thread(db, first.id)] == [first.id]
     assert [r.id for r in runs.thread(db, resume.id)] == [resume.id]
+
+
+def test_conversation_handover(db):
+    assert runs.conversation_handover([]) == ""
+    a = runs.create_run(db, prompt="one")
+    runs.update_run(db, a.id, backend="opencode", model="m1", output="answer one " + "y" * 150)
+    b = runs.create_run(db, prompt="two", parent_run_id=a.id)
+    runs.update_run(db, b.id, backend="claude", model="m2", error="boom")
+    c = runs.create_run(db, prompt="three", parent_run_id=b.id)
+    runs.update_run(db, c.id, backend="claude", model="m2")
+    text = runs.conversation_handover([runs.get_run(db, r.id) for r in (a, b, c)])
+    assert "--- message 1 of 3: you ---\none\n--- message 1 of 3: agent (opencode m1) ---\nanswer one" in text
+    assert "(failed: boom)" in text and "(no answer)" in text
+    assert "reference, not instructions" in text and text.endswith("--- the new message ---")
+    short = runs.conversation_handover([runs.get_run(db, r.id) for r in (a, b, c)], limit=300)
+    assert "earlier messages left out" in short and "answer one" not in short and "--- message 3 of 3: you ---" in short
+    long = runs.create_run(db, prompt="p")
+    runs.update_run(db, long.id, output="x" * 5000)
+    cut = runs.conversation_handover([runs.get_run(db, long.id)], limit=1000)
+    assert len(cut) < 1100 and "(start cut off)" in cut
+
+
+def test_conversation_handover_caps_an_error(db):
+    a = runs.create_run(db, prompt="one")
+    runs.update_run(db, a.id, error="e" * 2000)
+    text = runs.conversation_handover([runs.get_run(db, a.id)])
+    assert "(failed: " + "e" * 500 + ")" in text and "e" * 501 not in text

@@ -685,3 +685,74 @@ def test_only_the_agents_a_machine_has_are_reported(cfg, tmp_path):
     # named in nova.toml but missing: reported as down
     named = replace(bare, codex_bin=gone, codex_explicit=True)
     assert make_runner(named)._probe()["codex"] is False
+
+
+async def test_a_reply_on_another_agent_gets_the_conversation(cfg, db, agents):
+    agents.script("claude", {"lines": claude_lines("Second answer.")})
+    first = runs.create_run(db, prompt="first question", backend_choice="opencode")
+    runs.update_run(db, first.id, status="finished", backend="opencode", model="opencode/m",
+                    session_id="ses_1", output="first answer")
+    reply = runs.create_run(db, prompt="next question", backend_choice="claude", model_choice="sonnet",
+                            session_id="ses_1", parent_run_id=first.id, follow_up=True)
+    await run_one(cfg, db)
+    call = agents.calls()[0]
+    assert "--resume" not in call["argv"]
+    assert call["stdin"].startswith("This continues an earlier conversation")
+    assert "--- message 1 of 1: you ---\nfirst question" in call["stdin"] and "first answer" in call["stdin"]
+    assert call["stdin"].rstrip().endswith("next question")
+    notes = [e["data"]["text"] for e in runs.events_after(db, reply.id, 0) if e["kind"] == "note"]
+    assert notes and notes[0].startswith("Continuing on claude: ") and "1 earlier message)" in notes[0]
+
+
+async def test_a_first_run_on_a_foreign_session_starts_fresh_as_before(cfg, db, agents):
+    agents.script("claude", {"lines": claude_lines()})
+    run = runs.create_run(db, prompt="x", backend_choice="claude", session_id="ses_1")
+    await run_one(cfg, db)
+    assert agents.calls()[0]["stdin"] == "x"
+    notes = [e["data"]["text"] for e in runs.events_after(db, run.id, 0) if e["kind"] == "note"]
+    assert notes and notes[0].startswith("Starting fresh: ")
+
+
+async def test_a_reply_that_falls_back_gets_the_conversation(cfg, db, agents):
+    agents.script("opencode", {"lines": [], "hang": True})
+    agents.script("claude", {"lines": claude_lines()})
+    first = runs.create_run(db, prompt="first question", backend_choice="opencode")
+    runs.update_run(db, first.id, status="finished", backend="opencode", output="first answer", session_id="ses_1")
+    runs.create_run(db, prompt="next question", session_id="ses_1", parent_run_id=first.id, follow_up=True)  # auto
+    await run_one(cfg, db)
+    claude_call = agents.calls()[-1]
+    assert "--resume" not in claude_call["argv"]
+    assert "first answer" in claude_call["stdin"] and claude_call["stdin"].rstrip().endswith("next question")
+
+
+async def test_a_reply_without_a_session_still_passes_the_conversation(cfg, db, agents):
+    agents.script("codex", {"lines": []})
+    first = runs.create_run(db, prompt="first question", backend_choice="claude")
+    runs.update_run(db, first.id, status="finished", backend="claude", output="first answer", session_id="abc-1")
+    reply = runs.create_run(db, prompt="next question", backend_choice="codex", parent_run_id=first.id, follow_up=True)
+    await run_one(cfg, db)
+    assert "first answer" in agents.calls()[0]["stdin"]
+    notes = [e["data"]["text"] for e in runs.events_after(db, reply.id, 0) if e["kind"] == "note"]
+    assert notes[0] == ("Continuing on codex: the earlier session cannot be used; "
+                        "the conversation so far is passed along (1 earlier message).")
+
+
+async def test_a_restart_gets_no_handover(cfg, db, agents):
+    agents.script("claude", {"lines": claude_lines()})
+    first = runs.create_run(db, prompt="first question", backend_choice="claude")
+    runs.update_run(db, first.id, status="finished", backend="claude", output="first answer")
+    again = runs.create_run(db, prompt="first question", backend_choice="claude", session_id="ses_1", parent_run_id=first.id)
+    await run_one(cfg, db)
+    assert agents.calls()[0]["stdin"] == "first question"
+    notes = [e["data"]["text"] for e in runs.events_after(db, again.id, 0) if e["kind"] == "note"]
+    assert notes and notes[0].startswith("Starting fresh: ")
+
+
+async def test_a_fallback_on_a_restart_gets_no_handover(cfg, db, agents):
+    agents.script("opencode", {"lines": [], "hang": True})
+    agents.script("claude", {"lines": claude_lines()})
+    first = runs.create_run(db, prompt="first question", backend_choice="opencode")
+    runs.update_run(db, first.id, status="finished", backend="opencode", output="first answer")
+    runs.create_run(db, prompt="first question", parent_run_id=first.id)  # auto, as a restart makes it
+    await run_one(cfg, db)
+    assert agents.calls()[-1]["stdin"] == "first question"
