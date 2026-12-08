@@ -36,7 +36,7 @@ and listen for "hey NOVA". Everything runs on your machine unless you pick a clo
   model, executed by NOVA's own runner. Start one with the **Run** button (Ctrl+Enter), with
   "start a run: …", "/run …" or "/<skill> …" (these ask once before starting), or from the Runs
   room. Each run shows its steps ticking off, elapsed time, tokens and cost; Stop, Reply (same
-  agent session), Resume after a failure, Restart. A run that fails on opencode is retried once
+  agent session; the next message can use another model, or another agent that gets the conversation so far as text), Resume after a failure, Restart. A run that fails on opencode is retried once
   on Claude; a Claude run that hits its usage limit is retried once on opencode.
   The list can be dragged wider (the width is kept in the browser). Each run records who started it
   (`source`: you, schedule, review, script, check); **Clean up** deletes all automated runs, all finished runs or

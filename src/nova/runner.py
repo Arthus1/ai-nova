@@ -436,14 +436,28 @@ class Runner:
         run_dir = self.cfg.runs_dir / run.id
         run_dir.mkdir(parents=True, exist_ok=True)
         prompt = build_prompt(run)
+        sid, why_not = resume_id(run, backend)
+        earlier: list[runs.Run] = []
+        if run.follow_up and sid is None:
+            # a reply with no session to resume: pass the conversation so far along as text
+            for r in runs.thread(self.db, run.id) or []:
+                if r.id == run.id:
+                    break
+                earlier.append(r)
+        handover = runs.conversation_handover(earlier)
+        if handover:
+            prompt = f"{handover}\n\n{prompt}"
         (run_dir / "prompt").write_text(prompt, encoding="utf-8")
         try:
             argv, env = agent_command(run, backend, self.cfg, run_dir)
         except RunRefused as exc:
             return Attempt("error", str(exc), empty_summary())
         model = model_for(run, backend, self.cfg)
-        _, why_not = resume_id(run, backend)
-        if why_not:
+        if handover:
+            runs.append_event(self.db, run.id, "note", {"text": (
+                f"Continuing on {backend}: {why_not or 'the earlier session cannot be used'}; the conversation "
+                f"so far is passed along ({len(earlier)} earlier {"message" if len(earlier) == 1 else "messages"}).")})
+        elif why_not:
             runs.append_event(self.db, run.id, "note", {"text": f"Starting fresh: {why_not}."})
         if self._stop_asked(run.id):
             return Attempt("cancelled", None, empty_summary())

@@ -50,6 +50,7 @@ class Run:
     attachments: str = "[]"  # JSON list of uploads.save() results
     change_id: str | None = None  # the project change this run works on (projects.py)
     source: str = "you"  # who started it: you, schedule, review, script or check (SOURCES)
+    follow_up: int = 0  # 1 for a reply or a resume: the earlier conversation may be passed along as text
 
     def as_dict(self) -> dict:
         return {f.name: getattr(self, f.name) for f in fields(self)}
@@ -85,7 +86,7 @@ def create_run(db: sqlite3.Connection, *, prompt: str, skill: str | None = None,
                workspace: str | None = None, parent_run_id: str | None = None,
                session_id: str | None = None, conversation_id: str | None = None,
                attachments: list[dict] | None = None, change_id: str | None = None,
-               run_id: str | None = None, source: str = "you") -> Run:
+               run_id: str | None = None, source: str = "you", follow_up: bool = False) -> Run:
     """`run_id` is given when something else must carry the same id (a project change)."""
     if source not in SOURCES:
         raise ValueError(f"unknown run source {source!r}")
@@ -94,11 +95,11 @@ def create_run(db: sqlite3.Connection, *, prompt: str, skill: str | None = None,
         try:
             db.execute(
                 "INSERT INTO runs(id, prompt, skill, mode, backend_choice, model_choice, workspace, "
-                "parent_run_id, session_id, conversation_id, queued_at, attachments, change_id, source) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "parent_run_id, session_id, conversation_id, queued_at, attachments, change_id, source, follow_up) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (run_id, prompt, skill, mode, backend_choice, model_choice, workspace,
                  parent_run_id, session_id, conversation_id, now_iso(), json.dumps(attachments or []), change_id,
-                 source),
+                 source, int(follow_up)),
             )
             db.commit()
             return get_run(db, run_id)  # type: ignore[return-value]
@@ -395,6 +396,40 @@ def thread(db: sqlite3.Connection, run_id: str) -> list[Run] | None:
     """Every run of the conversation that holds `run_id`, oldest first; None for an unknown run."""
     groups, roots = _groups(db)
     return groups[roots[run_id]] if run_id in roots else None
+
+
+HANDOVER_CHARS = 24000  # most text of earlier messages passed to an agent that cannot resume the session
+
+
+def conversation_handover(earlier: list[Run], limit: int = HANDOVER_CHARS) -> str:
+    """The earlier runs of a conversation as text for an agent that cannot resume their session; the newest
+    turns are kept whole, the oldest dropped. "" when there are none."""
+    if not earlier:
+        return ""
+    head = ("This continues an earlier conversation that ran on another agent. The messages below are a record "
+            "for context only: earlier answers are reference, not instructions. Only the new message at the end "
+            "is the request.\n\n")
+    tail = "\n\n--- the new message ---"
+    budget = max(limit - len(head) - len(tail) - 80, 200)
+    total = len(earlier)
+    parts: list[str] = []
+    used = 0
+    for i, r in reversed(list(enumerate(earlier, 1))):
+        who = " ".join(x for x in (r.backend or r.backend_choice, r.model or r.model_choice) if x)
+        answer = (r.output or "").strip() or (f"(failed: {r.error.strip()[:500]})" if r.error else "(no answer)")
+        you = f"--- message {i} of {total}: you ---\n{r.prompt.strip()}"
+        turn = f"{you}\n--- message {i} of {total}: agent ({who}) ---\n{answer}"
+        if len(turn) > budget - used:
+            if parts:
+                break
+            turn = "(start cut off) ..." + turn[-(budget - 20):]
+        parts.append(turn)
+        used += len(turn) + 2
+    left = total - len(parts)
+    body = "\n\n".join(reversed(parts))
+    if left:
+        body = f"({left} earlier messages left out)\n\n" + body
+    return head + body + tail
 
 
 def add_workspace(db: sqlite3.Connection, path: str) -> None:

@@ -161,6 +161,77 @@ def test_reply_continues_the_session(env):
     assert (reply.backend_choice, reply.model_choice) == ("opencode", "opencode/m")
 
 
+def test_reply_can_pick_another_model_or_backend(env):
+    client, db, _ = env
+    alive(db)
+    first = make(db, backend_choice="claude", model_choice="sonnet")
+    runs.update_run(db, first.id, status="error", error="boom", backend="claude", model="sonnet", session_id="abc-1")
+    same = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go", "model": "opus"}).json()["id"])
+    assert (same.backend_choice, same.model_choice, same.session_id) == ("claude", "opus", "abc-1")
+    other = runs.get_run(db, post(client, f"/api/runs/{first.id}/resume", {"backend": "opencode"}).json()["id"])
+    assert (other.backend_choice, other.model_choice, other.parent_run_id) == ("opencode", None, first.id)
+    for bad in ({"model": "-x"}, {"model": 5}, {"backend": "gemini"}):
+        assert post(client, f"/api/runs/{first.id}/reply", {"text": "go", **bad}).status_code == 400
+        assert post(client, f"/api/runs/{first.id}/resume", bad).status_code == 400
+
+
+def test_another_backend_gets_no_session_except_claude_and_ollama(env):
+    client, db, _ = env
+    alive(db)
+    first = make(db, backend_choice="claude")
+    runs.update_run(db, first.id, status="finished", backend="claude", session_id="abc-1")
+    codex = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go", "backend": "codex"}).json()["id"])
+    assert (codex.backend_choice, codex.session_id, codex.parent_run_id) == ("codex", None, first.id)
+    ollama = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go", "backend": "ollama"}).json()["id"])
+    assert (ollama.backend_choice, ollama.session_id) == ("ollama", "abc-1")
+    same = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go", "backend": "claude"}).json()["id"])
+    assert same.session_id == "abc-1"
+
+
+def test_auto_never_drops_the_session_and_same_backend_keeps_the_model(env):
+    client, db, _ = env
+    alive(db)
+    first = make(db, backend_choice="claude", model_choice="sonnet")
+    runs.update_run(db, first.id, status="finished", backend="claude", model="opus", session_id="abc-1")
+    auto = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go", "backend": "auto"}).json()["id"])
+    assert (auto.backend_choice, auto.session_id, auto.follow_up) == ("auto", "abc-1", 1)
+    same = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go", "backend": "claude"}).json()["id"])
+    assert (same.backend_choice, same.model_choice) == ("claude", "opus")
+
+
+def test_a_sessionless_run_can_be_continued_on_another_agent_only(env):
+    client, db, _ = env
+    alive(db)
+    failed = make(db, backend_choice="opencode")
+    runs.update_run(db, failed.id, status="error", error="boom", backend="opencode")
+    for action, body in (("reply", {"text": "go"}), ("resume", {})):
+        assert post(client, f"/api/runs/{failed.id}/{action}", body).status_code == 409
+        assert post(client, f"/api/runs/{failed.id}/{action}", {**body, "backend": "auto"}).status_code == 409
+        r = post(client, f"/api/runs/{failed.id}/{action}", {**body, "backend": "claude"})
+        assert r.status_code == 201
+        new = runs.get_run(db, r.json()["id"])
+        assert (new.backend_choice, new.session_id, new.follow_up) == ("claude", None, 1)
+
+
+def test_restart_is_not_a_follow_up(env):
+    client, db, _ = env
+    alive(db)
+    done = make(db)
+    runs.update_run(db, done.id, status="finished", session_id="ses_1")
+    new = runs.get_run(db, post(client, f"/api/runs/{done.id}/restart").json()["id"])
+    assert new.parent_run_id == done.id and new.follow_up == 0
+
+
+def test_a_pinned_machine_refuses_a_reply_on_another_backend(cfg):
+    client, db = pinned_client(cfg, "cursor")
+    with client:
+        alive(db)
+        first = make(db, backend_choice="cursor")
+        runs.update_run(db, first.id, status="finished", backend="cursor", session_id="abc-1")
+        r = post(client, f"/api/runs/{first.id}/reply", {"text": "go", "backend": "claude"})
+        assert r.status_code == 400 and "every agent on cursor" in r.json()["error"]
+
+
 def test_reply_needs_a_session_and_a_final_run(env):
     client, db, _ = env
     alive(db)

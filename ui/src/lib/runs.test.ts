@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MAX_ATTACH, MAX_ATTACH_BYTES, attachProblem, backendOptions, modelsFor, elapsed, fileSize, needsALook, timelineFrom, toBase64, sessionMeta, isAutomated, isFolded, loadFolded, saveFolded, lastRunActions, whenLabel, conversationMeta, threadCost, type Run, type RunEvent, type RunnerInfo } from './runs'
+import { MAX_ATTACH, MAX_ATTACH_BYTES, attachProblem, backendOptions, modelsFor, elapsed, fileSize, needsALook, timelineFrom, toBase64, sessionMeta, isAutomated, isFolded, loadFolded, saveFolded, lastRunActions, lastChoice, followUpChoice, runsApi, whenLabel, conversationMeta, threadCost, type Run, type RunEvent, type RunnerInfo } from './runs'
 import { clampListWidth, LIST_MIN } from './listWidth'
 
 const ev = (seq: number, kind: string, data: any): RunEvent => ({ seq, at: '2026-11-17T10:00:00Z', kind, data })
@@ -208,5 +208,31 @@ describe('threadCost', () => {
     expect(threadCost([{ cost_usd: 0.1 }, { cost_usd: null }, { cost_usd: 0.05 }])).toBeCloseTo(0.15)
     expect(threadCost([{ cost_usd: null }])).toBeNull()
     expect(threadCost([{ cost_usd: 0 }])).toBe(0)
+  })
+})
+
+
+describe('picking the model for the next message', () => {
+  const run = { backend: 'claude', backend_choice: 'auto', model: 'sonnet', model_choice: null }
+  it('starts from the last run: what ran, else what was asked for', () => {
+    expect(lastChoice(run)).toEqual({ backend: 'claude', model: 'sonnet' })
+    expect(lastChoice({ backend: null, backend_choice: 'opencode', model: null, model_choice: 'opencode/m' })).toEqual({ backend: 'opencode', model: 'opencode/m' })
+    expect(lastChoice({ backend: 'claude', backend_choice: 'claude', model: null, model_choice: null }).model).toBe('')
+  })
+  it('sends nothing for the defaults, the model alone when only it changed, both for another agent', () => {
+    const start = { backend: 'claude', model: 'sonnet' }
+    expect(followUpChoice(start, start)).toBeUndefined()
+    expect(followUpChoice(start, { backend: 'claude', model: 'opus' })).toEqual({ model: 'opus' })
+    expect(followUpChoice(start, { backend: 'claude', model: '' })).toEqual({ model: null })
+    expect(followUpChoice(start, { backend: 'opencode', model: '' })).toEqual({ backend: 'opencode', model: null })
+  })
+  it('puts backend and model in the reply and resume bodies only when given', async () => {
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    await runsApi.reply('r-1', 'hi')
+    await runsApi.reply('r-1', 'hi', { backend: 'opencode', model: null })
+    await runsApi.resume('r-1', '', { model: 'opus' })
+    const bodies = fetchMock.mock.calls.map((c) => JSON.parse((c as unknown as [string, RequestInit])[1].body as string))
+    expect(bodies).toEqual([{ text: 'hi' }, { text: 'hi', backend: 'opencode', model: null }, { text: '', model: 'opus' }])
   })
 })

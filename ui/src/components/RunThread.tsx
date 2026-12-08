@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { skillsLabel } from '../lib/skillpick'
-import { cost, isFinal, lastRunActions, runsApi, threadCost, type Run, type Thread, type Workspace } from '../lib/runs'
+import { backendOptions, cost, followUpChoice, isFinal, lastChoice, lastRunActions, modelsFor, runsApi, threadCost, type Run, type RunnerInfo, type Thread, type Workspace } from '../lib/runs'
 import { ChangesSection } from './ChangesSection'
 import { RunTurn } from './RunTurn'
 
 type Props = {
   runId: string
+  runner: RunnerInfo | null
+  ollamaModels: string[]
   workspaces: Workspace[]
   onOpen(id: string): void
   onChanged(): void
@@ -14,11 +16,13 @@ type Props = {
 const FOLLOW_PX = 80
 
 /** One conversation as one thread: every run oldest first, and one bar at the bottom that acts on the last. */
-export function RunThread({ runId, workspaces, onOpen, onChanged }: Props) {
+export function RunThread({ runId, runner, ollamaModels, workspaces, onOpen, onChanged }: Props) {
   const [thread, setThread] = useState<Thread | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
+  const [pickedBackend, setPickedBackend] = useState<string | null>(null) // null: the last run's
+  const [pickedModel, setPickedModel] = useState<string | null>(null)
   const [copied, setCopied] = useState<string | null>(null)
   const scrollRef = useRef<HTMLElement>(null)
   const columnRef = useRef<HTMLDivElement>(null)
@@ -30,6 +34,8 @@ export function RunThread({ runId, workspaces, onOpen, onChanged }: Props) {
     let gone = false
     follow.current = true
     setError(null)
+    setPickedBackend(null)
+    setPickedModel(null)
     setThread((now) => (now?.runs.some((r) => r.id === runId) ? now : null))
     runsApi.thread(runId).then(
       (next) => {
@@ -68,6 +74,15 @@ export function RunThread({ runId, workspaces, onOpen, onChanged }: Props) {
     if (status) onChanged()
   }, [status, onChanged])
 
+  // the agent and model the next message starts with: the last run's, until the owner picks others
+  const start = last ? lastChoice(last) : { backend: '', model: '' }
+  const picked = { backend: pickedBackend ?? start.backend, model: pickedModel ?? start.model }
+  const agents = useMemo(() => backendOptions(runner), [runner])
+  const models = useMemo(() => {
+    const offered = modelsFor(runner, picked.backend, ollamaModels)
+    return picked.model && !offered.includes(picked.model) ? [picked.model, ...offered] : offered
+  }, [runner, picked.backend, picked.model, ollamaModels])
+  const choice = followUpChoice(start, picked)
   const act = async (action: () => Promise<Run>, sameThread: boolean): Promise<boolean> => {
     setBusy(true)
     setError(null)
@@ -134,6 +149,35 @@ export function RunThread({ runId, workspaces, onOpen, onChanged }: Props) {
 
       {last && actions && (actions.reply || actions.resume || actions.restart) && (
         <footer className="thread-bar">
+          {(actions.reply || actions.resume) && (
+              <details className="run-model">
+                <summary>{`Next message: ${agents.find((a) => a.id === picked.backend)?.label ?? picked.backend} · ${picked.model || 'default model'}`}</summary>
+                <div className="run-model-pick">
+                  <label className="visually-hidden" htmlFor="thread-agent">Agent for the next message</label>
+                  <select
+                    id="thread-agent"
+                    value={picked.backend}
+                    disabled={!!runner?.pin}
+                    onChange={(e) => {
+                      setPickedBackend(e.target.value)
+                      setPickedModel('')
+                    }}
+                  >
+                    {agents.some((a) => a.id === picked.backend) ? null : <option value={picked.backend}>{picked.backend}</option>}
+                    {agents.map((a) => (
+                      <option key={a.id} value={a.id}>{a.label}</option>
+                    ))}
+                  </select>
+                  <label className="visually-hidden" htmlFor="thread-model">Model for the next message</label>
+                  <select id="thread-model" value={picked.model} onChange={(e) => setPickedModel(e.target.value)}>
+                    <option value="">Default</option>
+                    {models.map((m) => (
+                      <option key={m} value={m}>{m}</option>
+                    ))}
+                  </select>
+                </div>
+              </details>
+          )}
           <div className="run-actions">
             {(actions.reply || actions.resume) && (
               <form
@@ -142,8 +186,12 @@ export function RunThread({ runId, workspaces, onOpen, onChanged }: Props) {
                   event.preventDefault()
                   const words = text.trim()
                   if (actions.reply && !words) return
-                  act(() => (actions.reply ? runsApi.reply(last.id, words) : runsApi.resume(last.id, words)), true).then((ok) => {
-                    if (ok) setText('')
+                  act(() => (actions.reply ? runsApi.reply(last.id, words, choice) : runsApi.resume(last.id, words, choice)), true).then((ok) => {
+                    if (ok) {
+                      setText('')
+                      setPickedBackend(null)
+                      setPickedModel(null)
+                    }
                   })
                 }}
               >
@@ -158,6 +206,9 @@ export function RunThread({ runId, workspaces, onOpen, onChanged }: Props) {
                   {actions.reply ? 'Send' : 'Resume'}
                 </button>
               </form>
+            )}
+            {choice?.backend && last && choice.backend !== start.backend && (
+              <p className="run-note">Another agent: the conversation so far is passed along as text.</p>
             )}
             {actions.restart && (
               <button type="button" className="quiet" disabled={busy} onClick={() => act(() => runsApi.restart(last.id), false)}>

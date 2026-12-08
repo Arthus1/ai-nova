@@ -83,6 +83,15 @@ def test_opencode_argv_and_session(cfg, db, tmp_path):
                     "-m", "opencode/other", "--agent", "plan", "--session", "ses_9"]
 
 
+def test_a_new_model_keeps_the_session(cfg, db, tmp_path):
+    argv, _ = agent_command(make(db, backend_choice="claude", model_choice="opus", session_id="abc-123"),
+                            "claude", cfg, tmp_path)
+    assert after(argv, "--model") == "opus" and after(argv, "--resume") == "abc-123"
+    argv, _ = agent_command(make(db, backend_choice="opencode", model_choice="opencode/other", session_id="ses_7"),
+                            "opencode", cfg, tmp_path)
+    assert after(argv, "-m") == "opencode/other" and after(argv, "--session") == "ses_7"
+
+
 def test_claude_session_is_not_passed_to_opencode(cfg, db, tmp_path):
     argv, _ = agent_command(make(db, session_id="b68390b4"), "opencode", cfg, tmp_path)
     assert "--session" not in argv
