@@ -45,6 +45,13 @@ def test_write_into_skills_is_denied():
     assert denied(h.skill_write_gate(f"bash {SK}/x/scripts/../../y/evil.sh"))
 
 
+def test_the_lifecycle_planner_runs_and_inline_file_reads_do_not():
+    # skill-lifecycle must use its own script: inline Python that opens files is refused
+    assert h.skill_write_gate(f"python3 {SK}/skill-lifecycle/scripts/lifecycle.py") is None
+    assert h.skill_write_gate(f"python3 {SK}/skill-lifecycle/scripts/lifecycle.py", os.path.expanduser("~")) is None
+    assert denied(h.skill_write_gate(f"python3 -c 'print(open(\"x\").read())' {SK}/x/SKILL.md"))
+
+
 def test_parent_folder_reads_pass_but_relative_writes_into_skills_dont():
     # from home (a parent of the skills folder) only a path naming skills, a glob or a variable can reach it
     assert h.skill_write_gate(f"cd ~ && python3 -m json.tool ~/.claude/settings.json && ls {SK}") is None

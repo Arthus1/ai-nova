@@ -668,7 +668,8 @@ def transition(folders: Folders, skill_path: str, status: str) -> tuple[int, dic
         data, body = parse_frontmatter(read_text(target))
         stats = data.get("execution_stats") if isinstance(data.get("execution_stats"), dict) else {}
         stats["status"] = status
-        stats["last_used"] = _date.today().isoformat()
+        if status == "active" or not stats.get("last_used"):  # retiring a skill is not a use
+            stats["last_used"] = _date.today().isoformat()
         data["execution_stats"] = stats
         if data.get("status") == "draft":
             del data["status"]
