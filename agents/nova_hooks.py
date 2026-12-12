@@ -15,6 +15,7 @@ from NOVA's config (nova_settings.py).
 from __future__ import annotations
 
 import datetime as _dt
+import fnmatch
 import json
 import os
 import re
@@ -397,6 +398,38 @@ def skill_write_gate(command: str, cwd: str = "", _place: str = "") -> dict | No
     return None
 
 
+# ── restart guard ──────────────────────────────────────────────────────────────
+
+RESTART_GUARD_MSG = (
+    "Blocked: this is a NOVA run, and its agent is a child of nova-runner, so stopping or restarting "
+    "NOVA's services from here would end this run. Finish the work and ask the owner to restart them."
+)
+SERVICE_STOPPERS = {"restart", "try-restart", "reload-or-restart", "try-reload-or-restart", "stop", "kill"}
+NOVA_UNITS = ("nova", "nova.service", "nova-runner", "nova-runner.service")
+SHELLS = {"bash", "sh", "fish", "zsh"}
+
+
+def restart_guard(command: str) -> dict | None:
+    """Inside a NOVA run, deny `systemctl restart|stop|kill` of NOVA's own services."""
+    if not headless():
+        return None
+    outer, inner = _substitutions(command)
+    for seg in _segments(outer):
+        for i, tok in enumerate(seg):
+            if i and seg[i - 1] == "-c" and {os.path.basename(w) for w in seg[:i]} & SHELLS:
+                inner.append(tok)  # bash -c "systemctl …"
+            if os.path.basename(tok) != "systemctl":
+                continue
+            rest = seg[i + 1:]
+            if SERVICE_STOPPERS.intersection(rest) and any(
+                    fnmatch.fnmatchcase(unit, word) for word in rest for unit in NOVA_UNITS):
+                return deny(RESTART_GUARD_MSG)
+    for sub in inner:
+        if restart_guard(sub):
+            return deny(RESTART_GUARD_MSG)
+    return None
+
+
 def skill_path_gate(tool_input: dict) -> dict | None:
     if nova_settings.setting("NOVA_SKILL_GATE", "1").lower() in ("0", "off", "false"):
         return None
@@ -629,7 +662,8 @@ def main(argv: list[str]) -> int:
             out(prompt_submit(data))
         elif hook == "pre-bash":
             command = str(tool_input.get("command") or "")
-            out(skill_write_gate(command, str(data.get("cwd") or "")) or jev_command_check(data, command))
+            out(skill_write_gate(command, str(data.get("cwd") or "")) or restart_guard(command)
+                or jev_command_check(data, command))
         elif hook == "pre-edit":
             out(skill_path_gate(tool_input))
         elif hook == "pre-tool":

@@ -184,3 +184,31 @@ def test_a_web_address_is_not_a_path_into_skills():
     assert denied(h.skill_write_gate(f'curl -s "{link}" -o x/SKILL.md', cwd=inside))
     assert denied(h.skill_write_gate(f'curl -s "{link}" -o {inside}/x/SKILL.md', cwd=home))
     assert denied(h.skill_write_gate("cp /tmp/a sk*lls/x", cwd=str(h.CLAUDE_HOME)))
+
+
+def test_restart_guard_blocks_novas_services_inside_a_run(monkeypatch):
+    monkeypatch.setenv("NOVA_RUN_ID", "r-1")
+    for cmd in ("systemctl --user restart nova nova-runner",
+                "systemctl --user stop nova-runner.service",
+                "cd /x && uv run pytest -q; /usr/bin/systemctl --user try-restart nova",
+                "systemctl --user kill nova-runner",
+                "systemctl --user restart 'nova*'",
+                "sudo systemctl restart nova",
+                'bash -c "systemctl --user restart nova-runner"',
+                "echo $(systemctl --user restart nova)"):
+        assert denied(h.restart_guard(cmd)), cmd
+
+
+def test_restart_guard_leaves_everything_else_alone(monkeypatch):
+    monkeypatch.setenv("NOVA_RUN_ID", "r-1")
+    for cmd in ("systemctl --user status nova nova-runner",
+                "systemctl --user restart headroom-proxy",
+                "systemctl --user start nova",
+                "journalctl --user -u nova-runner -n 50",
+                "echo 'systemctl --user restart nova'",
+                "grep -rn 'restart nova' docs"):
+        assert h.restart_guard(cmd) is None, cmd
+
+
+def test_restart_guard_is_off_outside_a_run():
+    assert h.restart_guard("systemctl --user restart nova nova-runner") is None
