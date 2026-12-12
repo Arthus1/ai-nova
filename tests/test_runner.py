@@ -11,7 +11,7 @@ import pytest
 
 from nova import runs
 from nova.config import Config
-from nova.runner import RESTART_ERROR, Runner, RunnerBusy, sweep_orphans
+from nova.runner import ASK_RULE, RESTART_ERROR, Runner, RunnerBusy, sweep_orphans
 from nova.store import open_db
 
 FAKE = Path(__file__).parent / "fake_agent.py"
@@ -139,7 +139,7 @@ async def test_stdin_is_the_prompt_and_env_and_cwd(cfg, db, agents):
                           backend_choice="claude")
     await run_one(cfg, db)
     call = agents.calls()[0]
-    assert call["stdin"] == "Use the `health-check` skill.\n\n--looks-like-a-flag\nsecond line"
+    assert call["stdin"] == f"Use the `health-check` skill.\n\n--looks-like-a-flag\nsecond line\n\n{ASK_RULE}"
     assert call["env"]["NOVA_RUN_ID"] == run.id
     assert Path(call["env"]["PROMPT_FILE"]).read_text() == call["stdin"]
     assert call["cwd"] == str(cfg.runs_workspace)
@@ -604,7 +604,7 @@ async def test_cursor_run_from_the_recorded_stream(cfg, db, agents):
     assert done.output == "Let me look.All done." and done.tool_count == 3
     assert done.session_id == "c1b2f3a4-0000-4000-8000-00000000cafe"
     call = agents.calls()[0]
-    assert call["stdin"] == "do it" and "--force" in call["argv"]
+    assert call["stdin"] == f"do it\n\n{ASK_RULE}" and "--force" in call["argv"]
 
 
 async def test_codex_run_from_the_recorded_stream(cfg, db, agents):
@@ -699,7 +699,7 @@ async def test_a_reply_on_another_agent_gets_the_conversation(cfg, db, agents):
     assert "--resume" not in call["argv"]
     assert call["stdin"].startswith("This continues an earlier conversation")
     assert "--- message 1 of 1: you ---\nfirst question" in call["stdin"] and "first answer" in call["stdin"]
-    assert call["stdin"].rstrip().endswith("next question")
+    assert call["stdin"].endswith(f"next question\n\n{ASK_RULE}")
     notes = [e["data"]["text"] for e in runs.events_after(db, reply.id, 0) if e["kind"] == "note"]
     assert notes and notes[0].startswith("Continuing on claude: ") and "1 earlier message)" in notes[0]
 
@@ -708,7 +708,7 @@ async def test_a_first_run_on_a_foreign_session_starts_fresh_as_before(cfg, db, 
     agents.script("claude", {"lines": claude_lines()})
     run = runs.create_run(db, prompt="x", backend_choice="claude", session_id="ses_1")
     await run_one(cfg, db)
-    assert agents.calls()[0]["stdin"] == "x"
+    assert agents.calls()[0]["stdin"] == f"x\n\n{ASK_RULE}"
     notes = [e["data"]["text"] for e in runs.events_after(db, run.id, 0) if e["kind"] == "note"]
     assert notes and notes[0].startswith("Starting fresh: ")
 
@@ -722,7 +722,7 @@ async def test_a_reply_that_falls_back_gets_the_conversation(cfg, db, agents):
     await run_one(cfg, db)
     claude_call = agents.calls()[-1]
     assert "--resume" not in claude_call["argv"]
-    assert "first answer" in claude_call["stdin"] and claude_call["stdin"].rstrip().endswith("next question")
+    assert "first answer" in claude_call["stdin"] and claude_call["stdin"].endswith(f"next question\n\n{ASK_RULE}")
 
 
 async def test_a_reply_without_a_session_still_passes_the_conversation(cfg, db, agents):
@@ -743,7 +743,7 @@ async def test_a_restart_gets_no_handover(cfg, db, agents):
     runs.update_run(db, first.id, status="finished", backend="claude", output="first answer")
     again = runs.create_run(db, prompt="first question", backend_choice="claude", session_id="ses_1", parent_run_id=first.id)
     await run_one(cfg, db)
-    assert agents.calls()[0]["stdin"] == "first question"
+    assert agents.calls()[0]["stdin"] == f"first question\n\n{ASK_RULE}"
     notes = [e["data"]["text"] for e in runs.events_after(db, again.id, 0) if e["kind"] == "note"]
     assert notes and notes[0].startswith("Starting fresh: ")
 
@@ -755,4 +755,33 @@ async def test_a_fallback_on_a_restart_gets_no_handover(cfg, db, agents):
     runs.update_run(db, first.id, status="finished", backend="opencode", output="first answer")
     runs.create_run(db, prompt="first question", parent_run_id=first.id)  # auto, as a restart makes it
     await run_one(cfg, db)
-    assert agents.calls()[-1]["stdin"] == "first question"
+    assert agents.calls()[-1]["stdin"] == f"first question\n\n{ASK_RULE}"
+
+
+async def test_a_new_session_gets_the_ask_rule_but_the_stored_prompt_does_not(cfg, db, agents):
+    agents.script("claude", {"lines": claude_lines()})
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    await run_one(cfg, db)
+    call = agents.calls()[0]
+    assert call["stdin"] == f"x\n\n{ASK_RULE}"
+    assert Path(call["env"]["PROMPT_FILE"]).read_text() == call["stdin"]
+    assert runs.get_run(db, run.id).prompt == "x"
+
+
+async def test_a_reply_that_resumes_its_session_gets_no_ask_rule(cfg, db, agents):
+    agents.script("claude", {"lines": claude_lines()})
+    first = runs.create_run(db, prompt="first question", backend_choice="claude")
+    runs.update_run(db, first.id, status="finished", backend="claude", output="first answer", session_id="abc-1")
+    runs.create_run(db, prompt="next question", backend_choice="claude", session_id="abc-1",
+                    parent_run_id=first.id, follow_up=True)
+    await run_one(cfg, db)
+    call = agents.calls()[0]
+    assert "--resume" in call["argv"] and call["stdin"] == "next question"
+
+
+async def test_the_local_backend_gets_no_ask_rule(cfg, db, agents):
+    agents.script("claude", {"lines": []})
+    cfg = replace(cfg, runs_local_agent=agents.bins["claude"])
+    run = runs.create_run(db, prompt="x", model_choice="local/ollama")
+    await run_one(cfg, db)
+    assert (cfg.runs_dir / run.id / "prompt").read_text() == "x"

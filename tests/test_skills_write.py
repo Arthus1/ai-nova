@@ -200,3 +200,19 @@ def test_usage(ctx):
     assert skills.toggle_pin(db, "alpha") == 1 and skills.toggle_pin(db, "alpha") == 0
     skills.absorb(db, "alpha", "beta")
     assert skills.usage_row(cfg, db, "alpha")["absorbed_into"] == "beta"
+
+
+def test_only_a_return_to_active_counts_as_a_use(ctx):
+    """Retiring a skill must not restart its idle clock, or the archive threshold counts from the transition."""
+    _, folders, _, claude = ctx
+    write_skill(claude / "skills", "alpha", "execution_stats:\n  last_used: '2026-01-01'\n  use_count: 1\n")
+    path = str(claude / "skills" / "alpha" / "SKILL.md")
+
+    def last_used(p):
+        return skills.parse_frontmatter(skills.read_text(p))[0]["execution_stats"]["last_used"]
+    for status in ("inactive", "archived"):
+        code, out = skills.transition(folders, path, status)
+        assert code == 200 and last_used(skills.Path(out["path"])) == "2026-01-01"
+        path = out["path"]
+    code, out = skills.transition(folders, path, "active")
+    assert code == 200 and last_used(skills.Path(out["path"])) == skills._date.today().isoformat()

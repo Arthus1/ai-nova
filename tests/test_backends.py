@@ -107,6 +107,20 @@ def test_ollama_env(cfg, db, tmp_path, monkeypatch):
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in env
 
 
+def test_opencode_denies_the_question_tool(cfg, db, tmp_path):
+    _, env = agent_command(make(db, backend_choice="opencode", model_choice="opencode/deepseek-v4.1-flash-free"),
+                           "opencode", cfg, tmp_path)
+    assert json.loads(env["OPENCODE_CONFIG_CONTENT"]) == {"permission": {"question": "deny"}}
+
+
+def test_opencode_ollama_config_has_the_provider_and_the_denied_question(cfg, db, tmp_path):
+    _, env = agent_command(make(db, backend_choice="opencode", model_choice="ollama/qwen3.5:9b"),
+                           "opencode", cfg, tmp_path, ollama_ctx=lambda name: 8192)
+    conf = json.loads(env["OPENCODE_CONFIG_CONTENT"])
+    assert conf["permission"] == {"question": "deny"}
+    assert conf["provider"]["ollama"]["models"]["qwen3.5:9b"]["limit"] == {"context": 8192, "output": 2048}
+
+
 def test_claude_env_drops_redirects(cfg, db, tmp_path, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:11434")
     monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "ollama")
