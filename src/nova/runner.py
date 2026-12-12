@@ -43,6 +43,9 @@ CHORES_EVERY_S = 30  # schedules and the review queue are looked at twice a minu
 SWEEP_EVERY_S = 3600
 ERR_CHECK_S = 0.5  # how often a running opencode's stderr is looked at
 ERR_TAIL_CHARS = 4000
+ASK_RULE = ("Nobody is watching this run live, and it has no question tool. If a decision is hard to undo, or changes "
+            "what gets done, stop and ask it at the end of your final message: the owner's reply continues this "
+            "conversation. For anything else, choose and state your assumption.")
 OPENCODE_LIMIT = "opencode's free usage limit is reached."  # attached files no run needs any more
 
 
@@ -447,6 +450,8 @@ class Runner:
         handover = runs.conversation_handover(earlier)
         if handover:
             prompt = f"{handover}\n\n{prompt}"
+        if sid is None and backend != "local":
+            prompt = f"{prompt}\n\n{ASK_RULE}"
         (run_dir / "prompt").write_text(prompt, encoding="utf-8")
         try:
             argv, env = agent_command(run, backend, self.cfg, run_dir)
