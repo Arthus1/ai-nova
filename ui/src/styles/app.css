@@ -29,6 +29,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 .side-mark svg { width: 1.6rem; height: 1.6rem; fill: var(--gold); stroke: none; }
 .side-name { display: grid; line-height: 1.15; min-width: 0; }
 .side-name b { font-family: var(--font-display); font-weight: 700; font-size: var(--text-l); letter-spacing: 0.14em; }
+.side-name b small { margin-left: 0.5em; color: var(--haze); font-size: 0.6875rem; font-weight: 400; letter-spacing: 0.04em; }
 .side-name span { color: var(--haze); font-size: 0.6875rem; letter-spacing: 0.12em; text-transform: uppercase; white-space: nowrap; }
 
 .side-new {
