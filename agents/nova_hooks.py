@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import fnmatch
+import functools
 import json
 import os
 import re
@@ -134,8 +135,24 @@ def skill_gate_msg() -> str:
     return SKILL_GATE_MSG.format(url=skills_url())
 
 
+@functools.cache  # one hook call checks many words; the folders are listed once per process
+def _linked(dirs: tuple[Path, ...]) -> tuple[Path, ...]:
+    found: list[Path] = []
+    for d in dirs:
+        try:
+            found += [e.resolve() for e in d.iterdir() if e.is_symlink()]
+        except OSError:
+            pass
+    return tuple(found)
+
+
+def _gated_dirs() -> list[Path]:
+    """The skills folders, and the real folder of every linked skill in them: a write there changes a skill too."""
+    return [*SKILL_DIRS, *_linked(tuple(SKILL_DIRS))]
+
+
 def _mentions_skill_dir(text: str) -> bool:
-    for d in SKILL_DIRS:
+    for d in _gated_dirs():
         for form in (str(d), "~/" + str(d.relative_to(HOME)) if d.is_relative_to(HOME) else str(d),
                      "$HOME/" + str(d.relative_to(HOME)) if d.is_relative_to(HOME) else str(d)):
             if re.search(re.escape(form) + r"(/|\b|$)", text):
@@ -208,9 +225,10 @@ def _where(path: Path | None) -> str:
     if path is None:
         return "within"  # unknown folder: assume the worst
     p = Path(os.path.normpath(path))
-    if any(p == d or d in p.parents for d in SKILL_DIRS):
+    gated = _gated_dirs()
+    if any(p == d or d in p.parents for d in gated):
         return "within"
-    if any(p in d.parents for d in SKILL_DIRS):
+    if any(p in d.parents for d in gated):
         return "above"
     return ""
 
@@ -436,8 +454,10 @@ def skill_path_gate(tool_input: dict) -> dict | None:
     raw = tool_input.get("file_path") or tool_input.get("notebook_path") or tool_input.get("path") or ""
     if not raw:
         return None
-    path = Path(os.path.expanduser(str(raw))).resolve()
-    if any(path == d or d in path.parents for d in (s.resolve() for s in SKILL_DIRS)):
+    named = Path(os.path.normpath(os.path.expanduser(str(raw))))  # a linked skill is gated by its name too
+    gated = _gated_dirs()
+    gated += [d.resolve() for d in gated]
+    if any(p == d or d in p.parents for p in (named, named.resolve()) for d in gated):
         return deny(skill_gate_msg())
     return None
 

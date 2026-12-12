@@ -168,6 +168,42 @@ def test_edit_gate():
 
 # ── where the skills API lives: NOVA, at the address its config gives ──────────
 
+def _linked_skill(tmp_path, monkeypatch):
+    """A skills folder with one linked skill: (the link, the real folder it leads to)."""
+    skills = tmp_path / "claude" / "skills"
+    real = tmp_path / "elsewhere" / "linked"
+    skills.mkdir(parents=True)
+    real.mkdir(parents=True)
+    (skills / "linked").symlink_to(real)
+    monkeypatch.setattr(h, "SKILL_DIRS", [skills])
+    return skills / "linked", real
+
+
+def test_a_linked_skills_real_folder_is_gated_for_shell_writes(tmp_path, monkeypatch):
+    link, real = _linked_skill(tmp_path, monkeypatch)
+    assert denied(h.skill_write_gate(f"echo x >> {real}/SKILL.md"))
+    assert denied(h.skill_write_gate(f"rm -rf {real}"))
+    assert denied(h.skill_write_gate(f"cd {real} && echo x > SKILL.md"))
+    assert denied(h.skill_write_gate("echo x > SKILL.md", str(real)))
+    assert denied(h.skill_write_gate(f"echo x >> {link}/SKILL.md"))
+    assert h.skill_write_gate(f"cat {real}/SKILL.md") is None
+    assert h.skill_write_gate(f"echo x > {real.parent}/other/notes.md") is None
+
+
+def test_a_linked_skill_is_gated_for_edits_by_its_name_and_its_real_folder(tmp_path, monkeypatch):
+    link, real = _linked_skill(tmp_path, monkeypatch)
+    assert denied(h.skill_path_gate({"file_path": f"{link}/SKILL.md"}))
+    assert denied(h.skill_path_gate({"file_path": f"{real}/SKILL.md"}))
+    assert denied(h.skill_path_gate({"file_path": f"{real}/scripts/run.sh"}))
+    assert h.skill_path_gate({"file_path": f"{real.parent}/other/notes.md"}) is None
+
+
+def test_a_missing_skills_folder_does_not_break_the_gate(tmp_path, monkeypatch):
+    monkeypatch.setattr(h, "SKILL_DIRS", [tmp_path / "none" / "skills"])
+    assert h.skill_write_gate("echo x > /tmp/notes.md") is None
+    assert h.skill_path_gate({"file_path": "/tmp/notes.md"}) is None
+
+
 def test_skills_url_is_novas(tmp_path, monkeypatch):
     assert h.skills_url() == "http://127.0.0.1:4700"
     config = tmp_path / "nova.toml"
