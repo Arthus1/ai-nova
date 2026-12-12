@@ -144,3 +144,17 @@ def test_container_paths_map_to_the_host(folders, home):
 def test_a_block_description_at_the_end_keeps_its_newline():
     data, _ = skills.parse_frontmatter("---\nname: a\ndescription: >\n  Folded text.\n---\nbody\n")
     assert data["description"] == "Folded text.\n"
+
+
+def test_listing_scans_a_skill_once_until_its_text_changes(tmp_path, monkeypatch):
+    calls = []
+    real = skills.scan
+    monkeypatch.setattr(skills, "scan", lambda text: calls.append(text) or real(text))
+    skills._listing_scan.cache_clear()
+    folder = write_skill(tmp_path, "cached-skill")
+    first = skills.parse_skill(folder, "user")
+    assert skills.parse_skill(folder, "user") == first
+    assert len(calls) == 1
+    (folder / "SKILL.md").write_text((folder / "SKILL.md").read_text() + "\nMore text.\n")
+    skills.parse_skill(folder, "user")
+    assert len(calls) == 2
