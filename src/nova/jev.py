@@ -129,7 +129,7 @@ def plan(lane: str) -> tuple[str | None, str | None]:
 
 def stronger(model: str) -> str | None:
     name = (model or "").lower()
-    if "opus" in name:
+    if "opus" in name or "fable" in name:
         return None
     if "sonnet" in name:
         return "opus"

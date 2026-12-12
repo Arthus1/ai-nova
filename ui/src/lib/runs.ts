@@ -182,7 +182,7 @@ const BACKEND_LABELS: Record<BackendId, string> = {
   codex: 'Codex',
   ollama: 'Claude Code on a local Ollama model',
 }
-const CLAUDE_MODELS = ['haiku', 'sonnet', 'opus']
+const CLAUDE_MODELS = ['haiku', 'sonnet', 'opus', 'fable']
 
 /** What the backend picker offers: only the pin when pinned, else Automatic and the installed backends. */
 export function backendOptions(runner: Pick<RunnerInfo, 'backends' | 'pin'> | null, autoLabel = 'Automatic'): { id: string; label: string }[] {
