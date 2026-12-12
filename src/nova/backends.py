@@ -196,17 +196,19 @@ def agent_command(run: Run, backend: str, cfg: Config, run_dir: Path,
         argv += ["--agent", "plan"] if run.mode == "ask" else ["--auto"]
         if session:
             argv += ["--session", session]
+        # a headless run has nobody to answer opencode's question tool: it cancels the question and the
+        # agent guesses, so the tool is denied and the prompt tells the agent to ask in its final message
+        config: dict = {"permission": {"question": "deny"}}
         if model.startswith("ollama/"):
             name = model.removeprefix("ollama/")
             ctx = (ollama_ctx or default_ollama_ctx(cfg))(name) or 4096
             # Ollama's /v1 ignores per-request num_ctx: declare the real window so opencode
             # compacts before Ollama silently truncates; slim mode keeps the prompt small
-            env["OPENCODE_CONFIG_CONTENT"] = json.dumps({
-                "provider": {"ollama": {"models": {name: {
-                    "name": name, "limit": {"context": ctx, "output": min(ctx // 4, 4096)}}}}},
-            })
+            config["provider"] = {"ollama": {"models": {name: {
+                "name": name, "limit": {"context": ctx, "output": min(ctx // 4, 4096)}}}}}
             env["OPENCODE_DISABLE_CLAUDE_CODE_SKILLS"] = "1"
             env["OPENCODE_DISABLE_EXTERNAL_SKILLS"] = "1"
+        env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)
         return argv, env
 
     if backend == "cursor":
