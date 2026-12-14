@@ -733,6 +733,17 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
             model_choice = model or run.model or run.model_choice
         # another agent cannot resume this session: the runner passes the conversation along as text instead
         session_id = None if switches(run, backend) else run.session_id
+        change = projects.get_change(db, run.change_id) if run.change_id else None
+        if change is not None and change.state != "open":
+            # merged or discarded: its worktrees are gone, so the reply gets a fresh change (and no session:
+            # a session belongs to its folder; the runner hands the conversation over as text)
+            project = projects.get_project(db, change.project_id)
+            if project is None:
+                return _error(409, "This run's project no longer exists.")
+            return project_run(project, change.in_place, prompt=prompt, mode=run.mode,
+                               backend_choice=backend_choice, model_choice=model_choice, session_id=None,
+                               parent_run_id=run.id, conversation_id=run.conversation_id, source=run.source,
+                               follow_up=True)
         return queue(prompt=prompt, mode=run.mode, backend_choice=backend_choice,
                      model_choice=model_choice, workspace=run.workspace,
                      session_id=session_id, parent_run_id=run.id, conversation_id=run.conversation_id, source=run.source,

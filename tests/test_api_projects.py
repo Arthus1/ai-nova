@@ -70,6 +70,29 @@ def test_reply_keeps_the_change(env, two):
     assert db.execute("SELECT count(*) FROM changes").fetchone()[0] == 1
 
 
+@pytest.mark.parametrize("closing,status", [("merge", "finished"), ("discard", "finished"), ("discard", "error")])
+def test_reply_after_the_change_closed_opens_a_fresh_one(env, two, closing, status):
+    client, db, _ = env
+    alive(db)
+    make_project(client, *two)
+    first = post(client, "/api/runs", {"prompt": "x", "project_id": "telemetry", "in_place": closing == "discard"}).json()
+    runs.update_run(db, first["id"], status=status, session_id="s1", backend="claude")
+    projects.prepare(db, projects.get_change(db, first["id"]), projects.get_project(db, "telemetry"))
+    assert post(client, f"/api/changes/{first['id']}/{closing}").status_code == 200
+    old = projects.get_change(db, first["id"])
+    assert old.state != "open"
+    route = "resume" if status == "error" else "reply"
+    again = post(client, f"/api/runs/{first['id']}/{route}", {"text": "and the docs"}).json()
+    assert again["change_id"] == again["id"] != first["id"]
+    assert again["workspace"] == str(projects.get_change(db, again["id"]).folder) != first["workspace"]
+    new = projects.get_change(db, again["id"])
+    assert new.state == "open" and new.in_place is old.in_place
+    run = runs.get_run(db, again["id"])
+    assert run.session_id is None and run.follow_up and run.parent_run_id == first["id"]
+    after = projects.get_change(db, first["id"])
+    assert after.state == old.state and after.repos == old.repos
+
+
 def test_restart_opens_a_new_change(env, two):
     client, db, _ = env
     alive(db)

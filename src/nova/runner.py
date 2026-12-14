@@ -627,6 +627,8 @@ class Runner:
         project = projects.get_project(self.db, change.project_id) if change else None
         if change is None or project is None:
             raise projects.ProjectError("This run's project or change no longer exists.")
+        if change.state != "open":
+            raise projects.ProjectError(f"This run's change was already {change.state}.")
         if not change.folder.exists():
             self._notes(run.id, await self._in_thread(projects.prepare, change, project))
             change = projects.get_change(self.db, run.change_id)
