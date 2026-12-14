@@ -139,7 +139,7 @@ export function RunTurn({ run, last, onRun }: Props) {
       {alerts.length > 0 && (
         <div className="run-alert" role="status">
           {alerts.map((e) => <p key={e.seq}>{e.data.text}</p>)}
-          <p className="run-why">Jev only advises: the run keeps going until you stop it or reply.</p>
+          <p className="run-why">Jev only advises: the run keeps going until you stop it or reply. What the agent asks is at the end of its last message, above; a reply below stops this run and continues the conversation.</p>
         </div>
       )}
 

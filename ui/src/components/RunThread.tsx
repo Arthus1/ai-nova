@@ -199,7 +199,7 @@ export function RunThread({ runId, runner, ollamaModels, workspaces, onOpen, onC
                 <input
                   id="thread-message"
                   value={text}
-                  placeholder={actions.reply ? 'Message this conversation' : 'Anything to add when it resumes (optional)'}
+                  placeholder={actions.stop ? 'Reply now: this stops the run and continues the conversation' : actions.reply ? 'Message this conversation' : 'Anything to add when it resumes (optional)'}
                   onChange={(e) => setText(e.target.value)}
                 />
                 <button type="submit" className="composer-send" disabled={busy || (actions.reply && !text.trim())}>
