@@ -15,7 +15,7 @@ A periodic health pass over the agent setup: skills, plugins, rules, hooks and t
 - **Plugins:** `GET http://127.0.0.1:4700/api/plugins` (answer `{"plugins": [...]}`; each entry has `key`, `version`, `enabled`, `skills`, `hasHooks`, `hasMcp`, `dir`). Fallback: `~/.claude/plugins/installed_plugins.json` and `enabledPlugins` in `settings.json`.
 - **Memory layer:** NOVA's memory API, the vault, MCP registration.
 
-NOVA's token goes on every call: `T=$(cat ~/.local/share/nova/secret)` and `-H "X-Nova-Token: $T"`.
+NOVA's token goes on every call: `H=@$HOME/.local/share/nova/token-header` and `-H "$H"`. That file holds the token header, so the token never shows up in a command line (which process monitoring records); never put the token itself, or a `cat` of the token file, into a command.
 
 ## Skill checks (per file)
 1. A leading `---` YAML block exists.
@@ -47,7 +47,7 @@ Plugins installed with `claude plugin install` skip NOVA's security scan, so aud
 2. **Plugin skills:** run the per-file skill checks, read-only, on each `<dir>/skills/*/SKILL.md`.
 3. **Security** of user and plugin skills: `GET /api/skills` (a bare array) gives each skill's `securityVerdict` and `securityFindings`; `GET /api/skills/detail?id=<id>` adds `trusted` and the findings. Grade by verdict and trust: `dangerous` or `caution` and `trusted` is **info** ("trusted by you"); `dangerous` and not trusted is **error**; `caution` and not trusted is **warning**. Trusting or archiving is the user's call; never do either yourself. Plugins synced from claude.ai cannot be archived from NOVA; they are turned off on claude.ai.
    ```bash
-   T=$(cat ~/.local/share/nova/secret); curl -s -H "X-Nova-Token: $T" http://127.0.0.1:4700/api/skills | jq -r '.[] | select(.securityVerdict=="dangerous" or .securityVerdict=="caution") | "\(.securityVerdict) \(.source) \(.id) findings=\(.securityFindings)"'
+   H=@$HOME/.local/share/nova/token-header; curl -s -H "$H" http://127.0.0.1:4700/api/skills | jq -r '.[] | select(.securityVerdict=="dangerous" or .securityVerdict=="caution") | "\(.securityVerdict) \(.source) \(.id) findings=\(.securityFindings)"'
    ```
 4. **Code that runs:** plugins with `hasHooks` or `hasMcp` are **REVIEW**: read their `hooks/hooks.json` or `.mcp.json` and say what they execute.
 5. **Name clashes:** a plugin skill whose `name` equals a skill in `~/.claude/skills/` is **info** (usage counts are keyed by the short name, so they merge). Report the count, nothing more.
@@ -57,7 +57,7 @@ If a rules file keeps an inventory of skills and plugins, compare it with disk: 
 
 ## Memory layer
 Failures here are **warnings**; memory is optional but degraded without it.
-1. NOVA memory answers: `curl -s --max-time 3 -H "X-Nova-Token: $T" http://127.0.0.1:4700/api/memory/user-model | jq -r 'if .user_model then "OK" else "EMPTY" end'` (no answer is UNREACHABLE) and a search (`http://127.0.0.1:4700/api/memory/search?q=test&limit=2` returns `results`). UNREACHABLE or EMPTY usually means the memory pass is not running.
+1. NOVA memory answers: `curl -s --max-time 3 -H @"$HOME/.local/share/nova/token-header" http://127.0.0.1:4700/api/memory/user-model | jq -r 'if .user_model then "OK" else "EMPTY" end'` (no answer is UNREACHABLE) and a search (`http://127.0.0.1:4700/api/memory/search?q=test&limit=2` returns `results`). UNREACHABLE or EMPTY usually means the memory pass is not running.
 2. Vault: if `[vault] dir` is set in `~/.config/nova/nova.toml`, the folder exists.
 3. MCP: `grep -q '"nova"' ~/.claude.json` (the `nova` server is registered).
 

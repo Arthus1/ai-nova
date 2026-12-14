@@ -36,7 +36,7 @@ Take action ONLY when one of these holds:
 **Do nothing** when the session was routine, a one-off with no reuse value, or too short.
 
 ### 3. Act
-NOVA owns skills and memory at `http://127.0.0.1:4700`. Send `-H "X-Nova-Token: $(cat ~/.local/share/nova/secret)"` on every call. Never write skill files directly under `~/.claude/skills/` (NOVA's hook blocks it and the security scan would be skipped). If NOVA does not answer, report that nothing was written.
+NOVA owns skills and memory at `http://127.0.0.1:4700`. Send `-H @"$HOME/.local/share/nova/token-header"` on every call (the token header in a file: never put the token itself, or a `cat` of the token file, into a command, and not into a skill you create either; command lines are recorded by process monitoring). Never write skill files directly under `~/.claude/skills/` (NOVA's hook blocks it and the security scan would be skipped). If NOVA does not answer, report that nothing was written.
 
 - **Create:** `POST http://127.0.0.1:4700/api/skills/manage` with `{"action":"create","name":"<name>","domain":"<domain>","content":"<full SKILL.md>"}`. The result is a **draft** that waits for approval on NOVA's Skills page (or activate it with `POST /api/skills/transition` and `{"skill_path":"<absolute path>","status":"active"}`).
 - **Patch:** the same endpoint with `{"action":"patch","name":"<name>","old_string":"...","new_string":"..."}` (`old_string` must occur exactly once). A patch drops the skill back to draft, so activate it again.

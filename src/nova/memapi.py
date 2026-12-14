@@ -101,12 +101,34 @@ def _tags(raw: object) -> list[str]:
 def ensure_token(cfg: Config) -> None:
     """NOVA's token exists: made once (random, mode 600) when the file is missing."""
     path = cfg.token_path
-    if path.exists():
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(secrets.token_urlsafe(32) + "\n")
+    _write_token_header(cfg)
+
+
+def _write_token_header(cfg: Config) -> None:
+    """The token as a header line in its own file (mode 600), kept equal to the token file. Shell callers
+    pass it with `curl -H @<file>`: a token written into the command itself lands in the process's
+    arguments, which endpoint monitoring records."""
+    try:
+        token = cfg.token_path.read_text(encoding="utf-8").strip()
+    except OSError:
         return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    path, line = cfg.token_header_path, f"{cfg.auth_headers[0]}: {token}\n"
+    try:
+        if path.read_text(encoding="utf-8") == line and path.stat().st_mode & 0o777 == 0o600:
+            return
+    except OSError:
+        pass
+    fresh = path.with_name(path.name + ".new")  # written apart and moved in: a reader never sees half a file
+    fresh.unlink(missing_ok=True)
+    fd = os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(secrets.token_urlsafe(32) + "\n")
+        handle.write(line)
+    os.replace(fresh, path)
 
 
 def given_token(cfg: Config, request: Request) -> str:

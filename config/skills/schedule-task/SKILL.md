@@ -29,7 +29,7 @@ NOVA owns the scheduled chores: the `nova-runner` service fires due schedules an
 2. Common crons: `0 9 * * 1-5` weekdays 09:00, `0 * * * *` hourly, `30 7 * * *` daily 07:30.
 3. Create it:
    ```bash
-   curl -s -X POST http://127.0.0.1:4700/api/schedules -H "X-Nova-Token: $(cat ~/.local/share/nova/secret)" \
+   curl -s -X POST http://127.0.0.1:4700/api/schedules -H @"$HOME/.local/share/nova/token-header" \
      -H 'Content-Type: application/json' \
      -d '{"label":"...","skill":"...","cron":"0 9 * * 1-5"}'
    ```
@@ -38,12 +38,12 @@ NOVA owns the scheduled chores: the `nova-runner` service fires due schedules an
 ## Managing schedules
 
 ```bash
-T=$(cat ~/.local/share/nova/secret)
-curl -s -H "X-Nova-Token: $T" http://127.0.0.1:4700/api/schedules                                    # {"schedules": [...]}
-curl -s -X POST http://127.0.0.1:4700/api/schedules/<id>/pause -H "X-Nova-Token: $T"  -H 'Content-Type: application/json' -d '{}'
-curl -s -X POST http://127.0.0.1:4700/api/schedules/<id>/resume -H "X-Nova-Token: $T" -H 'Content-Type: application/json' -d '{}'
-curl -s -X POST http://127.0.0.1:4700/api/schedules/<id>/run -H "X-Nova-Token: $T"    -H 'Content-Type: application/json' -d '{}'
-curl -s -X DELETE http://127.0.0.1:4700/api/schedules/<id> -H "X-Nova-Token: $T"
+H=@$HOME/.local/share/nova/token-header
+curl -s -H "$H" http://127.0.0.1:4700/api/schedules                                    # {"schedules": [...]}
+curl -s -X POST http://127.0.0.1:4700/api/schedules/<id>/pause -H "$H"  -H 'Content-Type: application/json' -d '{}'
+curl -s -X POST http://127.0.0.1:4700/api/schedules/<id>/resume -H "$H" -H 'Content-Type: application/json' -d '{}'
+curl -s -X POST http://127.0.0.1:4700/api/schedules/<id>/run -H "$H"    -H 'Content-Type: application/json' -d '{}'
+curl -s -X DELETE http://127.0.0.1:4700/api/schedules/<id> -H "$H"
 ```
 
 ## Notes

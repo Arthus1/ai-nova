@@ -150,6 +150,11 @@ class Config:
         return self.data_dir / "secret"
 
     @property
+    def token_header_path(self) -> Path:
+        """The token as a ready header line, for `curl -H @file` (keeps the token off command lines)."""
+        return self.data_dir / "token-header"
+
+    @property
     def auth_headers(self) -> tuple[str, ...]:
         return ("X-Nova-Token",)
 

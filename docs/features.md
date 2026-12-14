@@ -212,7 +212,10 @@ An agent in a run has no question tool, since nobody is watching live: when a de
 - Using it from the LAN is opt-in (`[remote]`): HTTPS with a certificate NOVA makes, and a password you set with
   `uv run nova password`. Everything on the LAN listener except the login page requires a session.
 - Agents and hooks call NOVA with a token (`X-Nova-Token`), made on the first start in
-  `~/.local/share/nova/secret`.
+  `~/.local/share/nova/secret`. The token stays off command lines, which endpoint monitoring records: NOVA's own
+  programs set the header themselves, and shell callers pass the header file NOVA keeps next to the token
+  (`curl -H @"$HOME/.local/share/nova/token-header"`). The skill scan warns (`token_on_command_line`) when a skill
+  writes the token's value into a command.
 - Every outbound HTTP call goes through one gate with a registered reason. `uv run nova drill` runs one turn
   and lists every connection it opened and what needs the network.
 - Skills are scanned before anything is written, and agents write them only through NOVA's `skill_*` tools.

@@ -2,7 +2,7 @@
 
 Everything comes from NOVA's config ($NOVA_CONFIG, else ~/.config/nova/nova.toml):
   [server]  host, port, data_dir          NOVA's address and data folder
-  NOVA's token is <data_dir>/secret (sent as X-Nova-Token); review signals go to <data_dir>/review-queue.
+  NOVA's token is <data_dir>/secret (sent as X-Nova-Token; <data_dir>/token-header is the same as a header line for curl -H @file); review signals go to <data_dir>/review-queue.
   [hooks]   brain_gate, skill_gate, brain_dir, repo_names
   [jev]     turn, gate, memory, review, *_daily_max, env_file
 A setting is looked up in the process environment first, then nova.toml, then the KEY=value file named by
@@ -62,6 +62,11 @@ def nova_url() -> str:
 
 def token_file() -> Path:
     return data_dir() / "secret"
+
+
+def token_header_file() -> Path:
+    """The token as a header line, for `curl -H @file` (NOVA writes it when it starts)."""
+    return data_dir() / "token-header"
 
 
 def token() -> str:
