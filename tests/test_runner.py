@@ -566,6 +566,21 @@ async def test_prepare_failure_fails_the_run(cfg, db, agents, tmp_path):
     assert agents.calls() == []
 
 
+async def test_closed_change_is_not_prepared_again(cfg, db, agents, tmp_path):
+    from nova import projects
+    agents.script("claude", {"lines": claude_lines()})
+    run, change, cli = project_run(cfg, db, tmp_path)
+    projects.discard(db, change, projects.get_project(db, change.project_id))
+    await run_one(cfg, db)
+    done = runs.get_run(db, run.id)
+    assert done.status == "error" and "already discarded" in done.error
+    assert agents.calls() == []
+    assert not change.folder.exists()
+    branches = subprocess.run(["git", "-C", cli, "branch", "--list", f"nova/{run.id}"],
+                              capture_output=True, text=True, check=True).stdout
+    assert branches.strip() == ""
+
+
 async def test_cancelled_run_commits_but_does_not_test(cfg, db, agents, tmp_path):
     from nova import projects
     agents.script("claude", {"lines": [claude_lines()[0]], "write": {"cli/half.txt": "half\n"}, "hang": True})
