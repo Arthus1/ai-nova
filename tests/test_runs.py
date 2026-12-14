@@ -38,6 +38,17 @@ def test_claim_is_oldest_first_and_once(db):
     assert runs.claim_next(db, 111) is None
 
 
+def test_a_follow_up_waits_for_the_run_it_follows(db):
+    first = runs.claim_next(db, 111) if runs.create_run(db, prompt="a") else None
+    reply = runs.create_run(db, prompt="b", parent_run_id=first.id, session_id="s", follow_up=True)
+    other = runs.create_run(db, prompt="c")
+    assert runs.claim_next(db, 111).id == other.id  # the reply does not hold the queue up
+    runs.update_run(db, first.id, status="cancelling")
+    assert runs.claim_next(db, 111) is None
+    runs.update_run(db, first.id, status="cancelled")
+    assert runs.claim_next(db, 111).id == reply.id
+
+
 def test_claim_is_atomic_across_connections(tmp_path):
     path = tmp_path / "nova.db"
     setup = open_db(path)

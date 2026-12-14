@@ -126,7 +126,8 @@ export function lastRunActions(run: Pick<Run, 'status' | 'session_id'>) {
   const final = isFinal(run)
   return {
     stop: run.status === 'queued' || run.status === 'running',
-    reply: run.status === 'finished' && !!run.session_id,
+    // also while it runs: an agent that asked its question can stay alive, and a reply stops that run first
+    reply: (run.status === 'finished' || run.status === 'running') && !!run.session_id,
     resume: (run.status === 'error' || run.status === 'cancelled') && !!run.session_id,
     restart: final,
   }

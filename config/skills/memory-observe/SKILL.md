@@ -13,10 +13,10 @@ Lightweight fact extractor for one transcript. It is fast and conservative: stor
 NOVA owns memory at `http://127.0.0.1:4700` (use the address, not `localhost`: IPv6 resolution can reset connections). Every call needs NOVA's token header; the MCP tools `memory_search`, `memory_store` and `memory_get_user_model` (server `nova`) do the same without curl.
 
 ```bash
-T=$(cat ~/.local/share/nova/secret)
-curl -s -H "X-Nova-Token: $T" "http://127.0.0.1:4700/api/memory/search?q=<term>&limit=5"
-curl -s -H "X-Nova-Token: $T" http://127.0.0.1:4700/api/memory/user-model
-curl -s -X POST http://127.0.0.1:4700/api/memory/store -H "X-Nova-Token: $T" \
+H=@$HOME/.local/share/nova/token-header
+curl -s -H "$H" "http://127.0.0.1:4700/api/memory/search?q=<term>&limit=5"
+curl -s -H "$H" http://127.0.0.1:4700/api/memory/user-model
+curl -s -X POST http://127.0.0.1:4700/api/memory/store -H "$H" \
   -H "Content-Type: application/json" -d '{"content":"<fact>","tags":["<tag>"]}'
 ```
 

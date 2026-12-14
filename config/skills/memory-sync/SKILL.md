@@ -25,7 +25,7 @@ If the count is above 0, say "skipped: another memory-sync run started within 4 
 
 ### 1. List missed sessions and clear the noise
 ```bash
-TOK=$(cat ~/.local/share/nova/secret)
+H=@$HOME/.local/share/nova/token-header
 sqlite3 -readonly ~/.local/share/nova/memory.db "SELECT DISTINCT ms.cursor_session_id FROM memory_sessions ms JOIN memory_conclusions mc ON mc.session_id = ms.id, json_each(mc.tags) j WHERE j.value = 'consolidated'" | sort > /tmp/consolidated-ids
 ls -tr "${CLAUDE_PROJECTS_DIR:-$HOME/.claude/projects}"/*/*.jsonl | grep -v /subagents/ | while read -r f; do
   id=$(basename "$f" .jsonl); grep -qx "$id" /tmp/consolidated-ids || echo "$id $f"; done
@@ -33,7 +33,7 @@ ls -tr "${CLAUDE_PROJECTS_DIR:-$HOME/.claude/projects}"/*/*.jsonl | grep -v /sub
 For each missed session read the first user message of its transcript (`jq -r 'select(.type=="user" or .role=="user") | .message.content // .content' <file> | head -c 2000`, taking the first). It is **routine noise** when it contains `Observe transcript:`, `Run scheduled routine:`, `Consolidate session:` or `you are a task decomposer`. Mark each noise session directly:
 
 ```bash
-curl -s -X POST http://127.0.0.1:4700/api/memory/store -H "Content-Type: application/json" -H "X-Nova-Token: $TOK" \
+curl -s -X POST http://127.0.0.1:4700/api/memory/store -H "Content-Type: application/json" -H "$H" \
   -d '{"content":"Auto-marked: session started by a routine, not a conversation","tags":["consolidated"],"session_id":"<UUID>"}'
 ```
 If a call fails, leave that session unmarked: the next run retries it. Take the **genuine** sessions (the rest), oldest first, at most **50**; the remainder waits for the next weekly run. Report `total missed / cleared / genuine / deferred`.

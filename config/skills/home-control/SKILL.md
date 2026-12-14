@@ -39,10 +39,10 @@ Never call the Home Assistant API directly, never use its token with `curl`, and
 When the user says the link between NOVA and Home Assistant "isn't working", diagnose **read-only**. This is the one place `curl` against NOVA's Home API is allowed (NOVA's own token, never Home Assistant's):
 
 ```bash
-T=$(cat ~/.local/share/nova/secret)
-curl -s -H "X-Nova-Token: $T" http://127.0.0.1:4700/api/home/status
-curl -s -H "X-Nova-Token: $T" http://127.0.0.1:4700/api/home/entities
-curl -s -H "X-Nova-Token: $T" "http://127.0.0.1:4700/api/home/actions?limit=10"
+H=@$HOME/.local/share/nova/token-header
+curl -s -H "$H" http://127.0.0.1:4700/api/home/status
+curl -s -H "$H" http://127.0.0.1:4700/api/home/entities
+curl -s -H "$H" "http://127.0.0.1:4700/api/home/actions?limit=10"
 ```
 
 - `status` answers `{"configured": true, "connected": true, ...}`; that is the verdict for the link. `actions` lists recent page and agent calls with `ok` set (proof that control works).

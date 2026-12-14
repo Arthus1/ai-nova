@@ -1,4 +1,4 @@
-"""The skill security scan: pattern ids, severities and descriptions, NOVA's token-header exclusion, a
+"""The skill security scan: pattern ids, severities and descriptions, NOVA's token-header rules, a
 4-line cross-line pass for critical patterns and an invisible-character check. Runs on skill content
 before it is written.
 """
@@ -33,7 +33,8 @@ class ScanResult:
 
 
 # NOVA's own token header for its trusted local API, not a secret sent to a stranger. The app sets the
-# accepted names at start (NOVA's own header): a skill that sends one of them is fine.
+# accepted names at start (NOVA's own header): a skill that sends one of them is no exfiltration. Writing
+# the token's value into the command is still a finding of its own (token_on_command_line).
 AUTH_HEADER = re.compile(r"X-Nova-Token", I)
 
 
@@ -50,6 +51,15 @@ class _AuthHeader:
 
 
 _AUTH = _AuthHeader()
+
+
+class _TokenOnCommandLine:
+    """NOVA's token header written out with its value (`-H "X-Nova-Token: $T"`, `...: $(cat .../secret)`).
+    The shell puts the token into the command's arguments, where process monitoring records it; the header
+    file (`curl -H @<data_dir>/token-header`) or a program that sets the header itself keeps it out."""
+
+    def search(self, text: str):
+        return re.search(rf"(?:{AUTH_HEADER.pattern})\s*:\s*[^\s\"'`]", text, I)
 
 # (pattern, id, severity, category, description, exclude)
 THREAT_PATTERNS: list[tuple[re.Pattern, str, str, str, str, re.Pattern | None]] = [
@@ -121,6 +131,8 @@ THREAT_PATTERNS: list[tuple[re.Pattern, str, str, str, str, re.Pattern | None]] 
     # -- Hardcoded secrets --
     (re.compile(r"(?:api[_-]?key|token|secret|password)\s*[=:]\s*[\"'][A-Za-z0-9+/=_-]{20,}", I),
      "hardcoded_secret", "critical", "credential_exposure", "possible hardcoded API key, token, or secret", None),
+    (_TokenOnCommandLine(), "token_on_command_line", "high", "credential_exposure",
+     "NOVA's token written into a command line (use curl -H @<data_dir>/token-header)", None),
     (re.compile(r"-----BEGIN\s+(RSA\s+)?PRIVATE\s+KEY-----"),
      "embedded_private_key", "critical", "credential_exposure", "embedded private key", None),
     (re.compile(r"ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{80,}"),

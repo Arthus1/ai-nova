@@ -232,6 +232,23 @@ def test_a_pinned_machine_refuses_a_reply_on_another_backend(cfg):
         assert r.status_code == 400 and "every agent on cursor" in r.json()["error"]
 
 
+def test_a_reply_to_a_running_run_stops_it_and_continues_the_session(env):
+    """An agent that asked its question can stay alive (a background command it left): the owner's reply
+    must not have to wait for that."""
+    client, db, _ = env
+    alive(db)
+    running = make(db)
+    runs.update_run(db, running.id, status="running", session_id="s", backend="claude", model="haiku")
+    r = post(client, f"/api/runs/{running.id}/reply", {"text": "yes, remove it"})
+    assert r.status_code == 201
+    assert runs.get_run(db, running.id).status == "cancelling"
+    nxt = runs.get_run(db, r.json()["id"])
+    assert (nxt.status, nxt.prompt, nxt.session_id, nxt.parent_run_id) == ("queued", "yes, remove it", "s", running.id)
+    assert runs.claim_next(db, 1) is None  # not before the stopped run is over: one agent per session
+    runs.update_run(db, running.id, status="cancelled")
+    assert runs.claim_next(db, 1).id == nxt.id
+
+
 def test_reply_needs_a_session_and_a_final_run(env):
     client, db, _ = env
     alive(db)
@@ -241,8 +258,9 @@ def test_reply_needs_a_session_and_a_final_run(env):
     assert r.status_code == 409
     assert r.json()["error"] == "This run has no agent session to continue. Restart it instead."
     running = make(db)
-    runs.update_run(db, running.id, status="running", session_id="s")
-    assert post(client, f"/api/runs/{running.id}/reply", {"text": "go on"}).status_code == 409
+    runs.update_run(db, running.id, status="running")  # too early: the agent has not reported a session yet
+    r = post(client, f"/api/runs/{running.id}/reply", {"text": "go on"})
+    assert r.status_code == 409 and "stop it first" in r.json()["error"]
     done = make(db)
     runs.update_run(db, done.id, status="finished", session_id="s", backend="claude", model="haiku")
     assert post(client, f"/api/runs/{done.id}/reply", {"text": " "}).status_code == 400

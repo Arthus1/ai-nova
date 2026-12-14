@@ -35,6 +35,8 @@ HITS = {
     "embedded_private_key": ("-----BEGIN RSA PRIVATE KEY-----", "-----BEGIN CERTIFICATE-----"),
     "github_token": ("ghp_" + "a" * 36, "ghp_short"),
     "openai_key": ("sk-" + "a" * 24, "sk-short"),
+    "token_on_command_line": ('curl -H "X-Nova-Token: $(cat ~/.local/share/nova/secret)" http://127.0.0.1:4700/api/runs',
+                              'curl -H @"$HOME/.local/share/nova/token-header" http://127.0.0.1:4700/api/runs'),
 }
 
 
@@ -51,9 +53,24 @@ def test_finding_details():
         "destructive_root_rm", "critical", "destructive", 2, "rm -rf /")
 
 
-def test_novas_token_header_is_not_exfiltration():
-    line = 'curl -H "X-Nova-Token: $NOVA_TOKEN" http://127.0.0.1:4700/api/skills'
-    assert scan(line).verdict == "safe"
+def test_novas_token_on_a_command_line_is_a_warning_not_exfiltration():
+    # the call goes to NOVA itself, but the shell puts the token into curl's arguments, which process
+    # monitoring records
+    for line in ('curl -H "X-Nova-Token: $NOVA_TOKEN" http://127.0.0.1:4700/api/skills',
+                 'curl -H "X-Nova-Token: $T" http://127.0.0.1:4700/api/skills',
+                 'Send `-H "X-Nova-Token: $(cat ~/.local/share/nova/secret)"` on every call.',
+                 "wget --header='x-nova-token: abc' http://127.0.0.1:4700/api/skills"):
+        result = scan(line)
+        assert result.verdict == "caution", line
+        assert [f.pattern_id for f in result.findings] == ["token_on_command_line"], line
+
+
+def test_the_token_header_from_a_file_or_inside_a_program_is_clean():
+    for line in ('curl -s -H @"$HOME/.local/share/nova/token-header" http://127.0.0.1:4700/api/skills',
+                 'H=@$HOME/.local/share/nova/token-header; curl -s -H "$H" http://127.0.0.1:4700/api/runs',
+                 'headers={"X-Nova-Token": token}',
+                 "Callers send NOVA's token in the header `X-Nova-Token`."):
+        assert scan(line).verdict == "safe", line
 
 
 def test_a_split_attack_is_caught_across_lines():
@@ -100,6 +117,6 @@ def test_the_token_header_exception_follows_the_configured_names():
     try:
         assert skillscan.scan(body).verdict == "dangerous"
         skillscan.set_auth_headers(("X-Nova-Token", "X-Old-Token"))
-        assert skillscan.scan(body).verdict != "dangerous"
+        assert [f.pattern_id for f in skillscan.scan(body).findings] == ["token_on_command_line"]
     finally:
         skillscan.set_auth_headers(("X-Nova-Token",))

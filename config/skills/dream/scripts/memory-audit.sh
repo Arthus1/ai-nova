@@ -1,23 +1,24 @@
 #!/usr/bin/env bash
 # Memory health for dream (phase 0.5). Memory lives in NOVA: the API and memory.db in NOVA's data folder.
 # Read-only: the database is opened with -readonly and only queried. Override with
-# NOVA_URL / NOVA_MEMORY_DB / NOVA_DATA_DIR (where the token lives).
+# NOVA_URL / NOVA_MEMORY_DB / NOVA_DATA_DIR (where the token header file lives).
 
 set -o pipefail  # a failed curl must reach the || fallbacks below
 
 NOVA_URL="${NOVA_URL:-http://127.0.0.1:4700}"
 DATA_DIR="${NOVA_DATA_DIR:-$HOME/.local/share/nova}"
 DB="${NOVA_MEMORY_DB:-$DATA_DIR/memory.db}"
-SECRET=$(cat "$DATA_DIR/secret" 2>/dev/null)
-[[ -z "$SECRET" ]] && echo "WARNING: no token at $DATA_DIR/secret; NOVA will answer 401" >&2
+# The token goes to curl as a header file, never inside the command: process monitoring records arguments.
+HEADER="$DATA_DIR/token-header"
+[[ -r "$HEADER" ]] || echo "WARNING: no token header file at $HEADER (NOVA writes it when it starts); NOVA will answer 401" >&2
 
 q() { sqlite3 -readonly "$DB" "$1" 2>/dev/null; }
 
 echo "=== NOVA memory API ==="
-curl -sf --max-time 5 -H "X-Nova-Token: $SECRET" "$NOVA_URL/api/memory/user-model" \
+curl -sf --max-time 5 -H @"$HEADER" "$NOVA_URL/api/memory/user-model" \
   | jq -r 'if .user_model then "user model: OK" else "user model: EMPTY" end' \
   || echo "user model: UNREACHABLE ($NOVA_URL)"
-curl -sf --max-time 5 -H "X-Nova-Token: $SECRET" "$NOVA_URL/api/memory/search?q=nova&limit=2" \
+curl -sf --max-time 5 -H @"$HEADER" "$NOVA_URL/api/memory/search?q=nova&limit=2" \
   | jq -r 'if (.results | length) > 0 then "search: OK" else "search: NO RESULTS" end' \
   || echo "search: UNREACHABLE"
 

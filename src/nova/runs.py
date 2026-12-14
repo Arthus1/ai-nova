@@ -121,12 +121,15 @@ def list_runs(db: sqlite3.Connection, limit: int = 100) -> list[Run]:
 
 
 def claim_next(db: sqlite3.Connection, runner_pid: int) -> Run | None:
-    """Move the oldest queued run to running. Safe with several connections at once."""
+    """Move the oldest queued run to running. Safe with several connections at once.
+    A reply to a run that is still being stopped waits for it: one agent per session and worktree."""
     db.execute("BEGIN IMMEDIATE")
     try:
         row = db.execute(
             "UPDATE runs SET status = 'running', started_at = ?, runner_pid = ? WHERE id = ("
-            "SELECT id FROM runs WHERE status = 'queued' ORDER BY queued_at, rowid LIMIT 1) "
+            "SELECT id FROM runs WHERE status = 'queued' AND NOT EXISTS ("
+            "SELECT 1 FROM runs AS p WHERE p.id = runs.parent_run_id AND p.status IN ('queued', 'running', 'cancelling')) "
+            "ORDER BY queued_at, rowid LIMIT 1) "
             "RETURNING *",
             (now_iso(), runner_pid),
         ).fetchone()

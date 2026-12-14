@@ -765,10 +765,15 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
         choice = picked(body)
         if isinstance(choice, JSONResponse):
             return choice
-        if run.status not in runs.FINAL:
+        active = run.status not in runs.FINAL
+        if active and (run.status == "queued" or not run.session_id):
             return _error(409, "Wait for the run to finish, or stop it first.")
         if not run.session_id and not switches(run, choice[0]):
             return _error(409, NO_SESSION)
+        if active:
+            # an agent that asked its question can stay alive for minutes (a background command it left):
+            # the reply stops that run, and the runner starts the reply only once it is over
+            run = runs.request_stop(db, run_id)
         return follow_up(run, text.strip(), *choice)
 
     @app.post("/api/runs/{run_id}/resume")

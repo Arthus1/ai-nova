@@ -17,7 +17,7 @@ One pass over the whole setup: memory, notes, skills, rules, hooks and the revie
 ## Where things live
 - **Memory** is NOVA's: API `http://127.0.0.1:4700/api/memory/search`, `/api/memory/store`, `/api/memory/user-model`; data `~/.local/share/nova/memory.db`.
 - **Skills and plugins** are NOVA's: `GET /api/skills`, `GET /api/plugins`.
-- Every NOVA call needs `-H "X-Nova-Token: $(cat ~/.local/share/nova/secret)"`.
+- Every NOVA call needs `-H @"$HOME/.local/share/nova/token-header"`. That file holds the token header, so the token never shows up in a command line (which process monitoring records); never put the token itself, or a `cat` of the token file, into a command.
 - Shell commands that mention a skills folder may be checked by NOVA's write guard; follow the **Shell notes** of the `health-check` skill (no `python3` heredocs, no `find -exec`; use `jq`, `awk`, `sed -n` and Read).
 
 ## Phases

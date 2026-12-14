@@ -166,9 +166,12 @@ describe('folded workspaces', () => {
 
 describe('lastRunActions', () => {
   it('offers Stop while it waits or runs, and nothing else', () => {
-    expect(lastRunActions({ status: 'running', session_id: 's' })).toEqual({ stop: true, reply: false, resume: false, restart: false })
+    expect(lastRunActions({ status: 'running', session_id: null })).toEqual({ stop: true, reply: false, resume: false, restart: false })
     expect(lastRunActions({ status: 'queued', session_id: null }).stop).toBe(true)
     expect(lastRunActions({ status: 'cancelling', session_id: 's' })).toEqual({ stop: false, reply: false, resume: false, restart: false })
+  })
+  it('offers a reply while it runs, once the agent has a session: an agent that asked can still be alive', () => {
+    expect(lastRunActions({ status: 'running', session_id: 's' })).toEqual({ stop: true, reply: true, resume: false, restart: false })
   })
   it('offers a reply on a finished run with a session, Resume on a failed or stopped one, Restart on any final', () => {
     expect(lastRunActions({ status: 'finished', session_id: 's' })).toEqual({ stop: false, reply: true, resume: false, restart: true })

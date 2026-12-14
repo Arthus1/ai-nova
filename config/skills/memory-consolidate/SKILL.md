@@ -13,11 +13,11 @@ Reads a completed session transcript (or the output of a finished NOVA run), ext
 NOVA owns memory at `http://127.0.0.1:4700` (not `localhost`: IPv6 can reset connections). Every call needs the token, or NOVA answers `{"error":"Unauthorized"}`:
 
 ```bash
-TOK=$(cat ~/.local/share/nova/secret)
-curl -s -X POST http://127.0.0.1:4700/api/memory/store -H "Content-Type: application/json" -H "X-Nova-Token: $TOK" \
+H=@$HOME/.local/share/nova/token-header
+curl -s -X POST http://127.0.0.1:4700/api/memory/store -H "Content-Type: application/json" -H "$H" \
   -d '{"content":"<fact>","tags":["<kind>","<domain>"],"session_id":"<SESSION_UUID>"}'      # {"id": "..."}, 409 = budget used up
-curl -s -H "X-Nova-Token: $TOK" "http://127.0.0.1:4700/api/memory/search?q=<term>&limit=10"
-curl -s -H "X-Nova-Token: $TOK" http://127.0.0.1:4700/api/memory/user-model
+curl -s -H "$H" "http://127.0.0.1:4700/api/memory/search?q=<term>&limit=10"
+curl -s -H "$H" http://127.0.0.1:4700/api/memory/user-model
 ```
 
 The MCP tools (server `nova`) are preferred when present: `memory_store`, `memory_search`, `memory_get_user_model`, `memory_batch`, `memory_delete`. There is no delete route; delete only with `memory_delete` or `memory_batch` (or `POST http://127.0.0.1:4700/api/memory/mcp`), never with raw SQL, which leaves stale search rows. Pass the session UUID (or the NOVA run id) as `session_id`; NOVA registers it. For 3 or more facts use one `memory_batch` of `{action: "store", content, tags, session_id}` operations.
@@ -59,9 +59,9 @@ Atomic preferences, constants, tool quirks, errors and learnings go to memory. D
 7. **Write the marker, always, even with 0 facts:** content `Session consolidated: N facts stored` (or `(0 net-new facts)`), tag `consolidated`, the `session_id`.
 8. **Self-mark this run's own session** when `NOVA_RUN_ID` is set. This agent runs in a session of its own, which would otherwise be rediscovered as a "missed" session forever:
    ```bash
-   TOK=$(cat ~/.local/share/nova/secret)
-   OWN=$(curl -s -H "X-Nova-Token: $TOK" "http://127.0.0.1:4700/api/runs/${NOVA_RUN_ID}" | jq -r '.run.session_id // empty')
-   [ -n "$OWN" ] && curl -s -X POST http://127.0.0.1:4700/api/memory/store -H "Content-Type: application/json" -H "X-Nova-Token: $TOK" \
+   H=@$HOME/.local/share/nova/token-header
+   OWN=$(curl -s -H "$H" "http://127.0.0.1:4700/api/runs/${NOVA_RUN_ID}" | jq -r '.run.session_id // empty')
+   [ -n "$OWN" ] && curl -s -X POST http://127.0.0.1:4700/api/memory/store -H "Content-Type: application/json" -H "$H" \
      -d "{\"content\":\"Consolidator run self-marked\",\"tags\":[\"consolidated\"],\"session_id\":\"$OWN\"}"
    ```
    Skip this step when there is no `NOVA_RUN_ID` (an interactive chat).
