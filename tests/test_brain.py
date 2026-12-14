@@ -358,6 +358,7 @@ async def test_shelf_options_come_from_both_endpoints(tmp_path):
         {"id": "claude:haiku", "provider": "claude", "model": "haiku", "where": "cloud"},
         {"id": "claude:sonnet", "provider": "claude", "model": "sonnet", "where": "cloud"},
         {"id": "claude:opus", "provider": "claude", "model": "opus", "where": "cloud"},
+        {"id": "claude:fable", "provider": "claude", "model": "fable", "where": "cloud"},
     ]
 
 
@@ -376,7 +377,7 @@ async def test_shelf_switch(tmp_path):
     assert shelf.live == "claude:haiku" and shelf.get().where == "cloud"
 
 
-@pytest.mark.parametrize("brain_id", ["ollama:not-installed", "claude:fable", "nope", "claude:--help", ""])
+@pytest.mark.parametrize("brain_id", ["ollama:not-installed", "claude:nope", "nope", "claude:--help", ""])
 async def test_shelf_switch_refuses_what_is_not_on_offer(tmp_path, brain_id):
     shelf = shelf_with(tmp_path)
     with pytest.raises(KeyError):
@@ -389,4 +390,4 @@ async def test_shelf_describe(tmp_path):
     assert info["live"] == "ollama:qwen3.5:9b"
     assert (info["provider"], info["model"], info["where"]) == ("ollama", "qwen3.5:9b", "local")
     assert (info["reachable"], info["present"], info["loaded"]) == (True, True, True)
-    assert [o["id"] for o in info["options"]][:1] == ["ollama:qwen3.5:9b"] and len(info["options"]) == 5
+    assert [o["id"] for o in info["options"]][:1] == ["ollama:qwen3.5:9b"] and len(info["options"]) == 6

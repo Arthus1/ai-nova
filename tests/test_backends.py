@@ -287,7 +287,7 @@ def test_other_agents_get_no_claude_or_jev_secrets(cfg, db, tmp_path, monkeypatc
     assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "secret" and "ANTHROPIC_API_KEY" not in env
 
 
-@pytest.mark.parametrize("model", ["haiku", "sonnet", "opus", "claude-sonnet-5-5"])
+@pytest.mark.parametrize("model", ["haiku", "sonnet", "opus", "fable", "claude-sonnet-5-5"])
 def test_cursor_and_codex_do_not_get_a_claude_model(cfg, db, model):
     run = make(db, model_choice=model)
     assert model_for(run, "cursor", cfg) == "auto" and model_for(run, "codex", cfg) == ""
@@ -298,3 +298,10 @@ def test_cursor_and_codex_do_not_get_a_claude_model(cfg, db, model):
                                      ("--x/y", False), ("plain", False), ("a b/c", False)])
 def test_opencode_model_lines(line, ok):
     assert listed_model(line) is ok
+
+
+def test_fable_is_a_claude_model(cfg, db):
+    run = make(db, model_choice="fable")
+    assert pick_backend(run, cfg) == "claude" and model_for(run, "claude", cfg) == "fable"
+    argv, _ = agent_command(run, "claude", cfg, cfg.runs_dir)
+    assert argv[argv.index("--model") + 1] == "fable"

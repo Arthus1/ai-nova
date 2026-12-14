@@ -35,7 +35,7 @@
 
 [claude]
 # bin = "claude"                   # the Claude Code CLI; uses your subscription login, no API key
-# models = ["haiku", "sonnet", "opus"]
+# models = ["haiku", "sonnet", "opus", "fable"]
 #                                  # A Claude brain sends the question and the note excerpts to Anthropic.
 
 [connections]

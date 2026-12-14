@@ -338,7 +338,7 @@ async def test_heartbeat_written(cfg, db, agents):
     assert set(beat["info"]["backends"]) == {"claude", "opencode", "ollama", "cursor", "codex"}
     assert beat["info"]["max_parallel"] == 2
     assert beat["info"]["pin"] is None
-    assert beat["info"]["models"] == {"claude": ["haiku", "sonnet", "opus"], "opencode": [],
+    assert beat["info"]["models"] == {"claude": ["haiku", "sonnet", "opus", "fable"], "opencode": [],
                                       "cursor": ["auto"], "codex": []}
     runner.request_stop()
     await asyncio.wait_for(task, 10)

@@ -13,7 +13,7 @@ def test_defaults(tmp_path):
     assert cfg.ollama_url == "http://127.0.0.1:11434"
     assert cfg.num_predict == 300
     assert cfg.claude_bin == "claude"
-    assert cfg.claude_models == ("haiku", "sonnet", "opus")
+    assert cfg.claude_models == ("haiku", "sonnet", "opus", "fable")
     assert cfg.prompt_budget == 2500
     assert cfg.vault_include == ("AI Brain",)
     assert cfg.vault_dir is None
@@ -54,7 +54,7 @@ num_predict = 200
     assert cfg.num_predict == 200
 
 
-@pytest.mark.parametrize("boot", ["nope", "openai:gpt", "claude:fable", "ollama:", "ollama:--flag", "ollama:a b"])
+@pytest.mark.parametrize("boot", ["nope", "openai:gpt", "claude:nope", "ollama:", "ollama:--flag", "ollama:a b"])
 def test_bad_boot_brain_raises(tmp_path, boot):
     f = tmp_path / "nova.toml"
     f.write_text(f'[brain]\nboot = "{boot}"\n')

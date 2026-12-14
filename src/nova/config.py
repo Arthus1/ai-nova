@@ -73,7 +73,7 @@ class Config:
     # the two endpoints a brain can live on, and the brain NOVA starts with
     ollama_url: str = OLLAMA_URL
     claude_bin: str = "claude"
-    claude_models: tuple[str, ...] = ("haiku", "sonnet", "opus")
+    claude_models: tuple[str, ...] = ("haiku", "sonnet", "opus", "fable")
     boot_brain: str = "ollama:qwen3.5:9b"
     num_predict: int = 300
     prompt_budget: int = 2500

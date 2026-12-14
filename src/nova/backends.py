@@ -20,7 +20,7 @@ from .config import Config
 from .runs import Run
 
 _MODEL = re.compile(r"^[A-Za-z0-9._:/@+-]+$")
-_CLAUDE_MODEL = re.compile(r"^(haiku|sonnet|opus|claude-)", re.IGNORECASE)
+_CLAUDE_MODEL = re.compile(r"^(haiku|sonnet|opus|fable|claude-)", re.IGNORECASE)
 # what Claude Code prints when its usage limit is reached
 _LIMIT = re.compile(r"hit your [\w -]*limit|usage limit reached|limit reached\|\d{9,}|rate_limit_error.*?usage",
                     re.IGNORECASE)
