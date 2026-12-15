@@ -253,5 +253,39 @@ def test_restart_guard_leaves_everything_else_alone(monkeypatch):
         assert h.restart_guard(cmd) is None, cmd
 
 
+def test_restart_guard_reads_a_here_document_as_text_unless_a_shell_runs_it(monkeypatch):
+    monkeypatch.setenv("NOVA_RUN_ID", "r-1")
+    stop = "systemctl --user restart nova"
+    notes = f"Then restart:\n\n{stop} nova-runner\n"
+    for cmd in (f"cat > /tmp/notes.md <<'EOF'\n{notes}EOF\ncd /x && gh release create v1 --notes-file /tmp/notes.md",
+                f"cat > /tmp/notes.md <<EOF\n{notes}EOF\ncat /tmp/notes.md",
+                f'cat <<-"END" > /tmp/notes.md\n\t{notes}\tEND\necho done',
+                f"git commit -F - <<EOF\n{notes}EOF",
+                f"cat > /tmp/n.md <<'EOF'\nRun $({stop}) by hand\nEOF",  # quoted end word: nothing is filled in
+                f"cat > /tmp/notes.md <<'EOF'\n{notes}EOF\nbash scripts/release.sh",  # another script, a later line
+                f"cat > /tmp/notes.md <<'EOF'\n{notes}EOF\nsource venv/bin/activate\n. ./env.sh",
+                f"cat > /tmp/notes.md <<'EOF'\nuse eval with care\n{notes}EOF\ngrep eval /tmp/notes.md"):
+        assert h.restart_guard(cmd) is None, cmd
+    for cmd in (f"bash <<'EOF'\n{notes}EOF",
+                f"cat <<EOF | sh\n{notes}EOF",
+                f"sudo /bin/bash -s <<EOF\n{notes}EOF",
+                f"dash <<EOF\n{notes}EOF",
+                f"source /dev/stdin <<EOF\n{notes}EOF",
+                f"bash \\\n<<EOF\n{notes}EOF",  # the opening line is continued
+                f"x=$(cat <<EOF\n{notes}EOF\n); eval \"$x\"",
+                f"cat > /tmp/x <<'EOF'\n{stop}\nEOF\neval \"$(cat /tmp/x)\"",
+                f"cat > /tmp/notes.md <<EOF\n{notes}EOF\n{stop}",  # after the text
+                f"echo '<<EOF'\n{stop}\nEOF",  # no here-document: the << is quoted
+                f"echo \\<<EOF\n{stop}\nEOF",  # nor here: the < is escaped
+                f"ls # see <<EOF\n{stop}\nEOF",  # nor in a comment
+                f"x=$((1<<2))\n{stop}",  # a shift, and a body that never ends is no here-document
+                f"cat <<EOF\n{notes}",
+                f"cat <<EOF\n$({stop})\nEOF",  # unquoted end word: the shell runs what is in $(…)
+                f"git commit -F - <<EOF\ndon't `{stop}`\nEOF",
+                f"cat > /tmp/x.sh <<EOF\n{stop}\nEOF\nbash /tmp/x.sh",  # written, then run
+                f"cat > x.sh <<'EOF'\n{stop}\nEOF\nchmod +x x.sh && ./x.sh"):
+        assert h.restart_guard(cmd), cmd
+
+
 def test_restart_guard_is_off_outside_a_run():
     assert h.restart_guard("systemctl --user restart nova nova-runner") is None

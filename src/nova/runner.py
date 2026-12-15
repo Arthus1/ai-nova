@@ -243,7 +243,8 @@ class Runner:
     def _done(self, run_id: str) -> None:
         self.active.pop(run_id, None)
         self._watch_at.pop(run_id, None)
-        self._guards.pop(run_id, None)
+        _guard, seq = self._guards.pop(run_id, None) or (None, 0)
+        self._gate_blocks(run_id, runs.events_after(self.db, run_id, seq))  # a block in the run's last seconds
 
     # -- Jev ------------------------------------------------------------------
 
@@ -280,8 +281,6 @@ class Runner:
     def _loop_guard(self) -> None:
         """Alert (once per kind) when a running agent repeats a failing or polling call; never acts on the run."""
         self._guards = {run_id: g for run_id, g in self._guards.items() if run_id in self.active}
-        if self.cfg.runs_loop_repeat <= 0:
-            return
         for run_id in list(self.active):
             guard, seq = self._guards.get(run_id) or (loopguard.Guard(self.cfg.runs_loop_repeat), 0)
             if not seq:  # first look, maybe after a restart: what was already alerted stays quiet
@@ -290,12 +289,27 @@ class Runner:
             if events:
                 seq = events[-1]["seq"]
             self._guards[run_id] = (guard, seq)
+            self._gate_blocks(run_id, events)
             for kind in guard.feed(events):
                 what = (f"made the same failing call {guard.repeat} times in a row" if kind == "loop_fail"
                         else "keeps repeating the same call with only waits in between")
                 tool = re.sub(r"[^\w.:-]", "", guard.tool[kind])[:60]  # the agent names it: keep markup out of the notification
                 text = f"Loop guard: this run {what} (`{tool}`)."
                 runs.append_event(self.db, run_id, "note", {"text": text, "jev": kind, "alert": True})
+                self.notify("A NOVA run needs a look", f"Run {run_id}: {text} Open Runs in NOVA to check.")
+
+    def _gate_blocks(self, run_id: str, events: list[dict]) -> None:
+        """Alert when a gate refused a call of this run (once per reason): the owner may have to do that step."""
+        reasons = dict.fromkeys(r for r in map(loopguard.gate_block, events) if r)
+        if not reasons:
+            return
+        told = {a["text"] for a in runs.alerts(self.db, [run_id]).get(run_id, []) if a["kind"] == "gate_block"}
+        for reason in reasons:
+            reason = re.sub(r"[<>`]", "", reason)[:300]  # it comes through the agent: keep markup out
+            text = f"A gate blocked a command of this run, so that step was not done: {reason}"
+            if text not in told:
+                told.add(text)
+                runs.append_event(self.db, run_id, "note", {"text": text, "jev": "gate_block", "alert": True})
                 self.notify("A NOVA run needs a look", f"Run {run_id}: {text} Open Runs in NOVA to check.")
 
     def _supervise(self) -> None:

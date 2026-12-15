@@ -88,8 +88,9 @@ export function RunTurn({ run, last, onRun }: Props) {
   }, [final])
 
   const timeline = timelineFrom(events, final)
-  // Jev's alerts arrive as notes while the run works; they matter only while it still runs
-  const alerts = final ? [] : events.filter((e) => e.kind === 'note' && e.data?.alert)
+  // Alerts arrive as notes while the run works; Jev's matter only while it still runs, but a step a gate
+  // blocked was never done, so that one stays
+  const alerts = events.filter((e) => e.kind === 'note' && e.data?.alert && (!final || e.data.jev === 'gate_block'))
   const toolCount = timeline.filter((i) => i.kind === 'tool').length
   const live = run.status === 'running' || run.status === 'cancelling'
   const explanation = last ? why(run) : null
@@ -140,7 +141,9 @@ export function RunTurn({ run, last, onRun }: Props) {
       {alerts.length > 0 && (
         <div className="run-alert" role="status">
           {alerts.map((e) => <p key={e.seq}>{e.data.text}</p>)}
-          <p className="run-why">Jev only advises: the run keeps going until you stop it or reply. What the agent asks is at the end of its last message, above; a reply below stops this run and continues the conversation.</p>
+          {final
+            ? <p className="run-why">The run went on without that step. Do it yourself, or reply below to have the agent try another way.</p>
+            : <p className="run-why">Jev only advises: the run keeps going until you stop it or reply. What the agent asks is at the end of its last message, above; a reply below stops this run and continues the conversation.</p>}
         </div>
       )}
 
