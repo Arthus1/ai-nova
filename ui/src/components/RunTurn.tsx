@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { cost, elapsed, isFinal, runsApi, STATUS_WORDS, streamRun, timelineFrom, type Run, type RunEvent, type TimelineItem } from '../lib/runs'
+import { skillsLabel } from '../lib/skillpick'
 import { Markdown } from './Markdown'
 
 const STEP_MARK: Record<string, string> = { running: '◌', ok: '✓', failed: '✗', stopped: '–' }
@@ -150,6 +151,7 @@ export function RunTurn({ run, last, onRun }: Props) {
         {run.backend && <span className="data">{run.backend} · {run.model}</span>}
         {run.cost_usd != null && <span className="data">{cost(run.cost_usd)}</span>}
         {run.input_tokens > 0 && <span className="data">{(run.input_tokens + run.output_tokens).toLocaleString()} tokens</span>}
+        {run.skill && <span>{skillsLabel(run.skill)}</span>}
         {run.mode === 'ask' && <span>plan only</span>}
         <span className="data">{run.id}</span>
       </p>

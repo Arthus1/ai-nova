@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from nova import runs
+from nova.backends import agent_command
 from nova.api import create_app
 from nova.chat import run_request
 from nova.net import Outbound
@@ -114,6 +115,39 @@ def test_skills_list(env):
 
 # -- events stream ----------------------------------------------------------------
 
+def test_outcome_of_a_finished_run(env):
+    client, db, _ = env
+    alive(db)
+    run_id = post(client, "/api/runs", {"prompt": "a"}).json()["id"]
+    for n, (ok, result) in enumerate([(True, "a"), (False, "boom"), (False, "boom")]):
+        runs.append_event(db, run_id, "tool_start", {"id": f"t{n}", "tool": "Bash", "arg": "make"})
+        runs.append_event(db, run_id, "tool_end", {"id": f"t{n}", "tool": "Bash", "ok": ok, "result": result})
+    runs.append_event(db, run_id, "note", {"text": "Loop guard: x", "jev": "loop_fail", "alert": True})
+    runs.update_run(db, run_id, status="finished", skill="brain,dream", backend="claude", model="haiku", cost_usd=0.02, input_tokens=10,
+                    output_tokens=5, turns=2, started_at="2026-12-15T10:00:00.000000Z",
+                    finished_at="2026-12-15T10:01:30.500000Z")
+    body = client.get(f"/api/runs/{run_id}/outcome").json()
+    assert body == {"id": run_id, "status": "finished", "duration_s": 90.5, "backend": "claude", "model": "haiku",
+                    "cost_usd": 0.02, "input_tokens": 10, "output_tokens": 5, "turns": 2, "tool_calls": 3,
+                    "tool_failures": 2, "alerts": [{"kind": "loop_fail", "text": "Loop guard: x"}],
+                    "skills": ["brain", "dream"], "mode": "agent", "fallback_from": None, "change": None}
+
+
+def test_outcome_of_a_failed_run_without_times(env):
+    client, db, _ = env
+    alive(db)
+    run_id = post(client, "/api/runs", {"prompt": "a"}).json()["id"]
+    runs.update_run(db, run_id, status="error", error="it broke")
+    body = client.get(f"/api/runs/{run_id}/outcome").json()
+    assert body["status"] == "error" and body["duration_s"] is None and body["tool_calls"] == 0
+    assert body["skills"] == [] and body["alerts"] == []
+
+
+def test_outcome_of_an_unknown_run(env):
+    client, _, _ = env
+    assert client.get("/api/runs/r-000000/outcome").status_code == 404
+
+
 def test_events_stream_of_a_finished_run(env):
     client, db, _ = env
     alive(db)
@@ -211,6 +245,47 @@ def test_a_sessionless_run_can_be_continued_on_another_agent_only(env):
         assert r.status_code == 201
         new = runs.get_run(db, r.json()["id"])
         assert (new.backend_choice, new.session_id, new.follow_up) == ("claude", None, 1)
+
+
+def test_reply_and_resume_carry_skills(env):
+    client, db, _ = env
+    alive(db)
+    first = make(db, backend_choice="claude", skill="graft")
+    runs.update_run(db, first.id, status="finished", backend="claude", session_id="abc-1")
+    plain = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go"}).json()["id"])
+    assert plain.skill is None  # the first run's skills are not repeated
+    two = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go", "skills": [" graft ", "graft"]}).json()["id"])
+    assert two.skill == "graft"
+    runs.update_run(db, first.id, status="error", error="boom")
+    again = runs.get_run(db, post(client, f"/api/runs/{first.id}/resume", {"skills": ["graft"]}).json()["id"])
+    assert again.skill == "graft"
+    for bad in ({"skills": ["no-such-skill"]}, {"skills": ["graft"] * 2 + [f"s{i}" for i in range(5)]}, {"skills": "graft"}):
+        assert post(client, f"/api/runs/{first.id}/reply", {"text": "go", **bad}).status_code == 400
+        assert post(client, f"/api/runs/{first.id}/resume", bad).status_code == 400
+    unknown = post(client, f"/api/runs/{first.id}/resume", {"skills": ["no-such-skill"]}).json()["error"]
+    assert unknown == "there is no skill called 'no-such-skill'"
+
+
+def test_reply_and_resume_can_switch_the_mode(env, tmp_path):
+    client, db, cfg = env
+    alive(db)
+    first = make(db, backend_choice="claude", mode="ask")
+    runs.update_run(db, first.id, status="finished", backend="claude", session_id="abc-1")
+    kept = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go"}).json()["id"])
+    assert kept.mode == "ask"
+    work = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go", "mode": "agent"}).json()["id"])
+    assert work.mode == "agent"
+    argv, _ = agent_command(work, "claude", cfg, tmp_path)
+    assert argv[argv.index("--permission-mode") + 1] == "bypassPermissions"
+    runs.update_run(db, first.id, status="error", error="boom")
+    again = runs.get_run(db, post(client, f"/api/runs/{first.id}/resume", {"mode": "agent"}).json()["id"])
+    assert again.mode == "agent"
+    runs.update_run(db, work.id, status="finished", backend="claude", session_id="abc-2")
+    ask = runs.get_run(db, post(client, f"/api/runs/{work.id}/reply", {"text": "go", "mode": "ask"}).json()["id"])
+    assert ask.mode == "ask"
+    assert post(client, f"/api/runs/{first.id}/reply", {"text": "go", "mode": "plan"}).status_code == 400
+    bad = post(client, f"/api/runs/{first.id}/resume", {"mode": "plan"})
+    assert (bad.status_code, bad.json()["error"]) == (400, "mode must be agent or ask")
 
 
 def test_restart_is_not_a_follow_up(env):

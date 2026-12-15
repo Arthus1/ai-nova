@@ -12,6 +12,7 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -24,7 +25,7 @@ from pathlib import Path
 import httpx
 
 from . import jev as jevmod
-from . import projects, reviewq, runs, schedules, uploads
+from . import loopguard, projects, reviewq, runs, schedules, uploads
 from .agentstream import StreamParser, Summary
 from .backends import (RunRefused, agent_command, auth_error, build_prompt, listed_model, model_for, pick_backend,
                        resume_id, usage_limit)
@@ -162,6 +163,7 @@ class Runner:
         self.notify = notify or desktop_notify
         self._watch_at: dict[str, float] = {}
         self._watching: set[str] = set()
+        self._guards: dict[str, tuple[loopguard.Guard, int]] = {}  # run id -> guard, last event seq
         self.poll_s = poll_s
         self.stall_s = stall_s or {"opencode": 90.0, "ollama": 600.0}
         self.kill_grace_s = kill_grace_s
@@ -235,11 +237,13 @@ class Runner:
             task = asyncio.create_task(self.execute(run))
             self.active[run.id] = task
             task.add_done_callback(lambda _t, run_id=run.id: self._done(run_id))
+        self._loop_guard()
         self._supervise()
 
     def _done(self, run_id: str) -> None:
         self.active.pop(run_id, None)
         self._watch_at.pop(run_id, None)
+        self._guards.pop(run_id, None)
 
     # -- Jev ------------------------------------------------------------------
 
@@ -272,6 +276,27 @@ class Runner:
             text = f"{said}, free opencode as usual."
         runs.append_event(self.db, run.id, "note", {"text": text, "jev": decision.lane})
         return result, fallback
+
+    def _loop_guard(self) -> None:
+        """Alert (once per kind) when a running agent repeats a failing or polling call; never acts on the run."""
+        self._guards = {run_id: g for run_id, g in self._guards.items() if run_id in self.active}
+        if self.cfg.runs_loop_repeat <= 0:
+            return
+        for run_id in list(self.active):
+            guard, seq = self._guards.get(run_id) or (loopguard.Guard(self.cfg.runs_loop_repeat), 0)
+            if not seq:  # first look, maybe after a restart: what was already alerted stays quiet
+                guard.hit = {a["kind"] for a in runs.alerts(self.db, [run_id]).get(run_id, [])}
+            events = runs.events_after(self.db, run_id, seq)
+            if events:
+                seq = events[-1]["seq"]
+            self._guards[run_id] = (guard, seq)
+            for kind in guard.feed(events):
+                what = (f"made the same failing call {guard.repeat} times in a row" if kind == "loop_fail"
+                        else "keeps repeating the same call with only waits in between")
+                tool = re.sub(r"[^\w.:-]", "", guard.tool[kind])[:60]  # the agent names it: keep markup out of the notification
+                text = f"Loop guard: this run {what} (`{tool}`)."
+                runs.append_event(self.db, run_id, "note", {"text": text, "jev": kind, "alert": True})
+                self.notify("A NOVA run needs a look", f"Run {run_id}: {text} Open Runs in NOVA to check.")
 
     def _supervise(self) -> None:
         """Every few minutes, ask Jev whether a running run needs the owner (never acts on it)."""

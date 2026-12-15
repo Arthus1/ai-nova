@@ -800,3 +800,61 @@ async def test_the_local_backend_gets_no_ask_rule(cfg, db, agents):
     run = runs.create_run(db, prompt="x", model_choice="local/ollama")
     await run_one(cfg, db)
     assert (cfg.runs_dir / run.id / "prompt").read_text() == "x"
+
+
+def add_call(db, run_id, n, tool, arg, ok=True, result=""):
+    runs.append_event(db, run_id, "tool_start", {"id": f"c{n}", "tool": tool, "arg": arg, "input": ""})
+    runs.append_event(db, run_id, "tool_end", {"id": f"c{n}", "tool": tool, "ok": ok, "result": result})
+
+
+def loop_alerts(db, run_id):
+    return [a["kind"] for a in runs.alerts(db, [run_id]).get(run_id, [])]
+
+
+def test_loop_guard_alerts_once_per_kind_without_jev(cfg, db):
+    told = []
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    runner = make_runner(cfg, notify=lambda title, body: told.append(body))  # jev=None
+    runner.active[run.id] = None
+    for n in range(3):
+        add_call(db, run.id, n, "Bash", "make", False, "boom")
+    runner._loop_guard()
+    runner._loop_guard()
+    for n in range(3, 8):
+        add_call(db, run.id, n, "Bash", "gh run view 1" if n % 2 else "sleep 30")
+    runner._loop_guard()
+    for n in range(8, 12):
+        add_call(db, run.id, n, "Bash", "gh run view 1" if n % 2 else "sleep 30")
+    runner._loop_guard()
+    runner._loop_guard()
+    assert loop_alerts(db, run.id) == ["loop_fail", "loop_poll"]
+    assert len(told) == 2 and "same failing call 3 times" in runs.alerts(db, [run.id])[run.id][0]["text"]
+    assert runs.get_run(db, run.id).status == "queued"  # alert only
+
+
+def test_loop_guard_does_not_repeat_after_a_restart(cfg, db):
+    told = []
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    for n in range(3):
+        add_call(db, run.id, n, "Bash", "make", False, "boom")
+    for _ in range(2):  # a second runner starts from the events already there
+        runner = make_runner(cfg, notify=lambda title, body: told.append(body))
+        runner.active[run.id] = None
+        runner._loop_guard()
+    assert loop_alerts(db, run.id) == ["loop_fail"] and len(told) == 1
+
+
+def test_loop_guard_off_and_forgets_finished_runs(cfg, db):
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    for n in range(5):
+        add_call(db, run.id, n, "Bash", "make", False, "boom")
+    runner = make_runner(replace(cfg, runs_loop_repeat=0))
+    runner.active[run.id] = None
+    runner._loop_guard()
+    assert loop_alerts(db, run.id) == []
+    runner = make_runner(cfg)
+    runner.active[run.id] = None
+    runner._loop_guard()
+    del runner.active[run.id]
+    runner._loop_guard()
+    assert runner._guards == {}

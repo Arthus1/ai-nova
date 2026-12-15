@@ -61,7 +61,7 @@ INFRA_PATTERNS = (
 PROMPT = """You extract long-term memory about THE USER from an AI coding-agent session.
 Return JSON only, with this shape:
 {"substantive": bool, "needs_synthesis": bool, "digest": str,
- "facts": [{"content": str, "kind": "preference|environment|tool|error|learning", "domain": str, "confidence": number}]}
+ "facts": [{"content": str, "kind": "preference|environment|tool|error|learning", "domain": str, "confidence": number, "quote": str}]}
 
 A fact must be about the user, their machines, or how their tools behave for them. Only extract:
 - preference: something the USER explicitly asked for or corrected ("use uv, not pip").
@@ -76,6 +76,7 @@ NEVER extract:
 Write each fact as one standalone sentence. If unsure, leave it out: most sessions have 0-2 facts.
 - domain: short project/component name (e.g. "nova", "python"), or "general".
 - confidence: 0-1.
+- quote: the exact words copied from the session that support the fact (at least 12 characters, no rewording).
 - substantive: false for trivial Q&A, smoke tests, automated checks, or no real work.
 - needs_synthesis: true only for design decisions, multi-step debugging with a lesson,
   or architecture knowledge worth a wiki page.
@@ -289,8 +290,13 @@ def is_duplicate(content: str) -> bool:
     return False
 
 
-def clean_facts(raw: object) -> list[dict]:
-    facts = []
+def _squash(s: str) -> str:
+    return " ".join(s.split()).casefold()
+
+
+def clean_facts(raw: object, text: str) -> tuple[list[dict], int]:
+    """The usable facts, and how many were dropped because their quote is not in `text` (the transcript)."""
+    facts, dropped, squashed = [], 0, _squash(text)
     for f in raw if isinstance(raw, list) else []:
         if not isinstance(f, dict):
             continue
@@ -303,9 +309,13 @@ def clean_facts(raw: object) -> list[dict]:
         if (len(content) < 15 or len(content) > 400 or kind not in KINDS
                 or conf < MIN_CONFIDENCE or _EPHEMERAL.search(content)):
             continue
+        quote = f.get("quote")
+        if not isinstance(quote, str) or len(quote.strip()) < 12 or _squash(quote) not in squashed:
+            dropped += 1
+            continue
         domain = re.sub(r"[^a-z0-9._-]+", "-", str(f.get("domain") or "general").lower()).strip("-")
         facts.append({"content": content, "kind": kind, "domain": domain or "general"})
-    return facts
+    return facts, dropped
 
 
 def memory_usage() -> tuple[int, int] | None:
@@ -427,7 +437,7 @@ def run() -> int:
     work = work[:MAX_SESSIONS]
     say(f"Found {total} unconsolidated source(s); processing {len(work)}.\n\n")
 
-    stored_total = trivial = 0
+    stored_total = trivial = dropped_total = 0
     failures_in_row = 0
     skipped = 0
     memory_full: str | None = None
@@ -469,7 +479,8 @@ def run() -> int:
             tool("Ollama", {"source": item["label"], "id": item["id"]},
                  f"{time.time() - t0:.0f}s, {len(result.get('facts') or [])} kept, "
                  f"{result.get('rejected', 0)} rejected by self-check")
-        facts = clean_facts(result.get("facts"))
+        facts, dropped = clean_facts(result.get("facts"), text)
+        dropped_total += dropped
         try:
             new_facts = store_facts(facts, item["id"]) if facts else []
         except MemoryFull as exc:
@@ -504,6 +515,7 @@ def run() -> int:
     summary = (f"\n**Done in {time.time() - started:.0f}s.** {stored_total} fact(s) stored, "
                f"{trivial} trivial source(s) closed, "
                + (f"{skipped} skipped after Ollama errors, " if skipped else "")
+               + (f"{dropped_total} dropped (no quote in the transcript), " if dropped_total else "")
                + (f"one memory review queued ({CONSOLIDATE_BACKEND}): {len(all_new_facts)} fact(s) to check, "
                   f"{len(to_synthesize)} to synthesize." if queued else "no memory review run needed."))
     say(summary + "\n")

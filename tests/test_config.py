@@ -126,6 +126,7 @@ def test_runs_defaults(tmp_path, monkeypatch):
     assert cfg.runs_claude_model == "haiku"
     assert cfg.runs_max_parallel == 2
     assert cfg.runs_timeout_minutes == 30
+    assert cfg.runs_loop_repeat == 3
     assert cfg.runs_dir == cfg.data_dir / "runs"
 
 
@@ -137,6 +138,17 @@ def test_runs_overrides(tmp_path):
     assert (cfg.runs_workspace, cfg.runs_opencode_bin, cfg.runs_opencode_model) == (
         Path.home() / "w", "/x/oc", "opencode/m")
     assert (cfg.runs_claude_model, cfg.runs_max_parallel, cfg.runs_timeout_minutes) == ("sonnet", 1, 5)
+
+
+def test_loop_repeat(tmp_path):
+    f = tmp_path / "nova.toml"
+    for text, want in (("5", 5), ("0", 0)):
+        f.write_text(f"[runs]\nloop_repeat = {text}\n")
+        assert load_config(f).runs_loop_repeat == want
+    for bad in ("1", "-1", '"3"', "true"):
+        f.write_text(f"[runs]\nloop_repeat = {bad}\n")
+        with pytest.raises(ValueError, match=r"runs\.loop_repeat"):
+            load_config(f)
 
 
 def test_known_questions(tmp_path):

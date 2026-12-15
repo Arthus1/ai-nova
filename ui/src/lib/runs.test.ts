@@ -216,11 +216,11 @@ describe('threadCost', () => {
 
 
 describe('picking the model for the next message', () => {
-  const run = { backend: 'claude', backend_choice: 'auto', model: 'sonnet', model_choice: null }
+  const run = { backend: 'claude', backend_choice: 'auto', model: 'sonnet', model_choice: null, mode: 'agent' as const }
   it('starts from the last run: what ran, else what was asked for', () => {
-    expect(lastChoice(run)).toEqual({ backend: 'claude', model: 'sonnet' })
-    expect(lastChoice({ backend: null, backend_choice: 'opencode', model: null, model_choice: 'opencode/m' })).toEqual({ backend: 'opencode', model: 'opencode/m' })
-    expect(lastChoice({ backend: 'claude', backend_choice: 'claude', model: null, model_choice: null }).model).toBe('')
+    expect(lastChoice(run)).toEqual({ backend: 'claude', model: 'sonnet', mode: 'agent' })
+    expect(lastChoice({ backend: null, backend_choice: 'opencode', model: null, model_choice: 'opencode/m', mode: 'ask' })).toEqual({ backend: 'opencode', model: 'opencode/m', mode: 'ask' })
+    expect(lastChoice({ backend: 'claude', backend_choice: 'claude', model: null, model_choice: null, mode: 'agent' }).model).toBe('')
   })
   it('sends nothing for the defaults, the model alone when only it changed, both for another agent', () => {
     const start = { backend: 'claude', model: 'sonnet' }
@@ -228,6 +228,12 @@ describe('picking the model for the next message', () => {
     expect(followUpChoice(start, { backend: 'claude', model: 'opus' })).toEqual({ model: 'opus' })
     expect(followUpChoice(start, { backend: 'claude', model: '' })).toEqual({ model: null })
     expect(followUpChoice(start, { backend: 'opencode', model: '' })).toEqual({ backend: 'opencode', model: null })
+  })
+  it('adds the skills, and the mode only when it changed', () => {
+    const start = { backend: 'claude', model: 'sonnet', mode: 'ask' as const }
+    expect(followUpChoice(start, start, ['graft'])).toEqual({ skills: ['graft'] })
+    expect(followUpChoice(start, { ...start, mode: 'agent' })).toEqual({ mode: 'agent' })
+    expect(followUpChoice(start, { ...start, model: 'opus', mode: 'ask' }, [])).toEqual({ model: 'opus' })
   })
   it('puts backend and model in the reply and resume bodies only when given', async () => {
     const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }))

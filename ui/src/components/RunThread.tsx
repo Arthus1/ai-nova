@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { skillsLabel } from '../lib/skillpick'
+import { skillsLabel, type PickSkill } from '../lib/skillpick'
 import { backendOptions, cost, followUpChoice, isFinal, lastChoice, lastRunActions, modelsFor, runsApi, threadCost, type Run, type RunnerInfo, type Thread, type Workspace } from '../lib/runs'
 import { ChangesSection } from './ChangesSection'
 import { RunTurn } from './RunTurn'
+import { SkillPicker } from './SkillPicker'
 
 type Props = {
   runId: string
@@ -23,6 +24,9 @@ export function RunThread({ runId, runner, ollamaModels, workspaces, onOpen, onC
   const [busy, setBusy] = useState(false)
   const [pickedBackend, setPickedBackend] = useState<string | null>(null) // null: the last run's
   const [pickedModel, setPickedModel] = useState<string | null>(null)
+  const [pickedMode, setPickedMode] = useState<'agent' | 'ask' | null>(null)
+  const [chosen, setChosen] = useState<string[]>([])
+  const [skills, setSkills] = useState<PickSkill[]>([])
   const [copied, setCopied] = useState<string | null>(null)
   const scrollRef = useRef<HTMLElement>(null)
   const columnRef = useRef<HTMLDivElement>(null)
@@ -36,6 +40,8 @@ export function RunThread({ runId, runner, ollamaModels, workspaces, onOpen, onC
     setError(null)
     setPickedBackend(null)
     setPickedModel(null)
+    setPickedMode(null)
+    setChosen([])
     setThread((now) => (now?.runs.some((r) => r.id === runId) ? now : null))
     runsApi.thread(runId).then(
       (next) => {
@@ -49,6 +55,10 @@ export function RunThread({ runId, runner, ollamaModels, workspaces, onOpen, onC
       gone = true
     }
   }, [runId])
+
+  useEffect(() => {
+    runsApi.runSkills().then(setSkills, () => setSkills([]))
+  }, [])
 
   // follow the agent as it works (and open at the latest message), unless the owner scrolled up to read
   useEffect(() => {
@@ -75,14 +85,14 @@ export function RunThread({ runId, runner, ollamaModels, workspaces, onOpen, onC
   }, [status, onChanged])
 
   // the agent and model the next message starts with: the last run's, until the owner picks others
-  const start = last ? lastChoice(last) : { backend: '', model: '' }
-  const picked = { backend: pickedBackend ?? start.backend, model: pickedModel ?? start.model }
+  const start = last ? lastChoice(last) : { backend: '', model: '', mode: 'agent' as const }
+  const picked = { backend: pickedBackend ?? start.backend, model: pickedModel ?? start.model, mode: pickedMode ?? start.mode }
   const agents = useMemo(() => backendOptions(runner), [runner])
   const models = useMemo(() => {
     const offered = modelsFor(runner, picked.backend, ollamaModels)
     return picked.model && !offered.includes(picked.model) ? [picked.model, ...offered] : offered
   }, [runner, picked.backend, picked.model, ollamaModels])
-  const choice = followUpChoice(start, picked)
+  const choice = followUpChoice(start, picked, chosen)
   const act = async (action: () => Promise<Run>, sameThread: boolean): Promise<boolean> => {
     setBusy(true)
     setError(null)
@@ -150,8 +160,11 @@ export function RunThread({ runId, runner, ollamaModels, workspaces, onOpen, onC
       {last && actions && (actions.reply || actions.resume || actions.restart) && (
         <footer className="thread-bar">
           {(actions.reply || actions.resume) && (
+            <SkillPicker skills={skills} chosen={chosen} onChange={setChosen} />
+          )}
+          {(actions.reply || actions.resume) && (
               <details className="run-model">
-                <summary>{`Next message: ${agents.find((a) => a.id === picked.backend)?.label ?? picked.backend} · ${picked.model || 'default model'}`}</summary>
+                <summary>{`Next message: ${agents.find((a) => a.id === picked.backend)?.label ?? picked.backend} · ${picked.model || 'default model'}${picked.mode === 'ask' ? ' · only plan' : ''}${picked.mode !== start.mode && picked.mode === 'agent' ? ' · do the work' : ''}`}</summary>
                 <div className="run-model-pick">
                   <label className="visually-hidden" htmlFor="thread-agent">Agent for the next message</label>
                   <select
@@ -175,6 +188,11 @@ export function RunThread({ runId, runner, ollamaModels, workspaces, onOpen, onC
                       <option key={m} value={m}>{m}</option>
                     ))}
                   </select>
+                  <label className="visually-hidden" htmlFor="thread-mode">Mode for the next message</label>
+                  <select id="thread-mode" value={picked.mode} onChange={(e) => setPickedMode(e.target.value as 'agent' | 'ask')}>
+                    <option value="agent">Do the work</option>
+                    <option value="ask">Only plan</option>
+                  </select>
                 </div>
               </details>
           )}
@@ -185,10 +203,13 @@ export function RunThread({ runId, runner, ollamaModels, workspaces, onOpen, onC
                 onSubmit={(event) => {
                   event.preventDefault()
                   const words = text.trim()
-                  if (actions.reply && !words) return
-                  act(() => (actions.reply ? runsApi.reply(last.id, words, choice) : runsApi.resume(last.id, words, choice)), true).then((ok) => {
+                  if (actions.reply && !words && !chosen.length) return
+                  const sent = actions.reply && !words ? (chosen.length > 1 ? 'Do what the skills describe.' : 'Do what the skill describes.') : words
+                  act(() => (actions.reply ? runsApi.reply(last.id, sent, choice) : runsApi.resume(last.id, sent, choice)), true).then((ok) => {
                     if (ok) {
                       setText('')
+                      setChosen([])
+                      setPickedMode(null)
                       setPickedBackend(null)
                       setPickedModel(null)
                     }
@@ -202,13 +223,16 @@ export function RunThread({ runId, runner, ollamaModels, workspaces, onOpen, onC
                   placeholder={actions.stop ? 'Reply now: this stops the run and continues the conversation' : actions.reply ? 'Message this conversation' : 'Anything to add when it resumes (optional)'}
                   onChange={(e) => setText(e.target.value)}
                 />
-                <button type="submit" className="composer-send" disabled={busy || (actions.reply && !text.trim())}>
+                <button type="submit" className="composer-send" disabled={busy || (actions.reply && !text.trim() && !chosen.length)}>
                   {actions.reply ? 'Send' : 'Resume'}
                 </button>
               </form>
             )}
             {choice?.backend && last && choice.backend !== start.backend && (
               <p className="run-note">Another agent: the conversation so far is passed along as text.</p>
+            )}
+            {last.change_id && start.mode === 'ask' && picked.mode === 'agent' && (
+              <p className="run-note">Leaving plan-only in a project: the next message works on its own branch of every repo, and the conversation so far is passed along as text.</p>
             )}
             {actions.restart && (
               <button type="button" className="quiet" disabled={busy} onClick={() => act(() => runsApi.restart(last.id), false)}>
