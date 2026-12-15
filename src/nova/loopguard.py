@@ -12,6 +12,18 @@ import re
 SLEEP_ONLY = re.compile(r"sleep\s+[\d.]+[smhd]?\s*;?")
 SLEEP_IN = re.compile(r"(?:^|[;&|(]\s*)sleep\s+\d")
 SHELLS = ("bash", "shell", "sh")
+GATES = ("Blocked: writes to the Claude skills folders", "Blocked: this is a NOVA run",  # the gates' own words
+         "Blocked by a fixed rule:", "Jev command check:")
+BLOCKED = re.compile(r"(?:PreToolUse:[\w.-]+ hook error: )?((?:%s).*)" % "|".join(map(re.escape, GATES)), re.S)
+
+
+def gate_block(event: dict) -> str | None:
+    """Why one of NOVA's gates refused this call (the skills gate, the restart guard, the command check), else None."""
+    data = event["data"]
+    if event["kind"] != "tool_end" or data.get("ok"):
+        return None
+    m = BLOCKED.match(str(data.get("result") or "").strip())
+    return " ".join(m.group(1).split()) if m else None
 
 
 def is_wait(tool: str, arg: str) -> bool:

@@ -832,6 +832,31 @@ def test_loop_guard_alerts_once_per_kind_without_jev(cfg, db):
     assert runs.get_run(db, run.id).status == "queued"  # alert only
 
 
+def test_a_gate_block_alerts_once_per_reason_even_with_the_loop_guard_off(cfg, db):
+    told = []
+    cfg = replace(cfg, runs_loop_repeat=0)
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    restart = "Blocked: this is a NOVA run, and its agent is a child of nova-runner."
+    add_call(db, run.id, 0, "Bash", "gh release create v1", False, f"PreToolUse:Bash hook error: {restart}")
+    add_call(db, run.id, 1, "Bash", "make", False, "Blocked by the firewall")  # an ordinary failure
+    add_call(db, run.id, 2, "bash", "cp a b", False, "Blocked: writes to the Claude skills folders `right` <b>now</b>")  # opencode
+    add_call(db, run.id, 3, "Bash", "gh release create v1", False, f"PreToolUse:Bash hook error: {restart}")
+    add_call(db, run.id, 4, "Bash", "cat notes", True, restart)  # a call that worked and only shows the text
+    for _ in range(2):  # a second runner starts from the events already there
+        runner = make_runner(cfg, notify=lambda title, body: told.append(body))
+        runner.active[run.id] = None
+        runner._loop_guard()
+        runner._loop_guard()
+    alerts = runs.alerts(db, [run.id])[run.id]
+    assert [a["kind"] for a in alerts] == ["gate_block", "gate_block"] and len(told) == 2
+    assert alerts[0]["text"].endswith(f"that step was not done: {restart}")
+    assert alerts[1]["text"].endswith("Blocked: writes to the Claude skills folders right bnow/b")
+    assert runs.get_run(db, run.id).status == "queued"  # alert only
+    add_call(db, run.id, 5, "Bash", "rm -rf /x", False, "Jev command check: destructive. Blocked as clearly harmful.")
+    runner._done(run.id)  # the run ended before the next look
+    assert len(runs.alerts(db, [run.id])[run.id]) == 3 and "Jev command check: destructive" in told[-1]
+
+
 def test_loop_guard_does_not_repeat_after_a_restart(cfg, db):
     told = []
     run = runs.create_run(db, prompt="x", backend_choice="claude")
