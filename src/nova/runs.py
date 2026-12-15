@@ -12,7 +12,7 @@ from dataclasses import dataclass, fields
 from datetime import datetime, timezone
 from pathlib import Path
 
-from nova import projects
+from nova import projects, runskills
 
 STATUSES = ("queued", "running", "cancelling", "finished", "error", "cancelled")
 FINAL = {"finished", "error", "cancelled"}
@@ -184,6 +184,22 @@ def alerts(db: sqlite3.Connection, run_ids: list[str] | None = None) -> dict[str
         if data.get("alert"):
             found.setdefault(row["run_id"], []).append({"kind": data.get("jev"), "text": data.get("text")})
     return found
+
+
+def outcome(db: sqlite3.Connection, run: Run) -> dict:
+    """How a run went, from its row and events (the project change is added by the API)."""
+    start, end = (datetime.fromisoformat(t) if t else None for t in (run.started_at, run.finished_at))
+    calls = failed = 0
+    for event in events_after(db, run.id, 0):
+        calls += event["kind"] == "tool_start"  # opencode writes a start with every end, too
+        failed += event["kind"] == "tool_end" and not event["data"].get("ok")
+    return {"id": run.id, "status": run.status,
+            "duration_s": round((end - start).total_seconds(), 3) if start and end else None,
+            "backend": run.backend, "model": run.model, "cost_usd": run.cost_usd,
+            "input_tokens": run.input_tokens, "output_tokens": run.output_tokens, "turns": run.turns,
+            "tool_calls": calls, "tool_failures": failed, "alerts": alerts(db, [run.id]).get(run.id, []),
+            "skills": runskills.split(run.skill), "mode": run.mode, "fallback_from": run.fallback_from,
+            "change": None}
 
 
 def write_heartbeat(db: sqlite3.Connection, pid: int, slots_in_use: int, info: dict) -> None:

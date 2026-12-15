@@ -134,6 +134,7 @@ class Config:
     codex_models: tuple[str, ...] = ()  # empty: Codex picks its own default
     runs_max_parallel: int = 2
     runs_timeout_minutes: int = 30
+    runs_loop_repeat: int = 3  # [runs] loop_repeat: same call this many times in a row is a loop (0 = off)
     # memory (Phase 3)
     memory_budget_chars: int = 600000
     # Claude Code transcripts, for spend and tokens on the Overview
@@ -376,6 +377,11 @@ def load_config(path: Path | None = None) -> Config:
         if key in run_cfg:
             values[f"runs_{key}"] = int(run_cfg[key])
 
+    if "loop_repeat" in run_cfg:
+        repeat = run_cfg["loop_repeat"]
+        if isinstance(repeat, bool) or not isinstance(repeat, int) or repeat == 1 or repeat < 0:
+            raise ValueError(f"runs.loop_repeat must be 0 (off) or at least 2, got {repeat!r}")
+        values["runs_loop_repeat"] = repeat
     if "pin" in run_cfg:
         if run_cfg["pin"] not in PINNABLE:
             raise ValueError(f"runs.pin names {run_cfg['pin']!r}, but it must be one of {', '.join(PINNABLE)}")
