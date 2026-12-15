@@ -162,6 +162,12 @@ _IN_PL = r"(?: (?:w|z|ze|dla) (?:kategorii )?(?:[\w-]+ ){0,2}[\w-]+)?"
 _RUN = rf"(?:(?:the|my) )?(?:(?:last|latest|most recent) )?run{_ID}"
 _RUN_PL = rf"(?:(?:ostatni|ostatnie|moj|moje) )?(?:run|uruchomienie){_ID}"
 _RUNS_PL = r"(?:moje )?(?:runy|uruchomienia)"
+# the playlists and songs kept in memory; "songs" and "music" only with a word that says they were kept
+_KEPT = r"(?:saved|stored|remembered|favou?rite|liked)"
+_OWN = r"(?:all )?(?:of )?(?:my |the |your |our )?"
+_MEM = (rf"(?: (?:that )?(?:i|you|we)(?:ve| have)? {_KEPT})?"
+        r"(?: (?:in|from) (?:my |your |the |our )?(?:ai )?(?:memory|brain))?")
+_MUSIC = rf"(?:{_OWN}(?:{_KEPT} )?(?:music )?playlists|{_OWN}{_KEPT} (?:music|songs|tracks))"
 _READ = [(subject, re.compile(rf"(?:please |(?:can|could) you |prosze )?(?:tell me |powiedz mi )?(?:{pattern})"
                               r"(?: now| right now| please| teraz| prosze)?"))
          for subject, pattern in (
@@ -209,6 +215,13 @@ _READ = [(subject, re.compile(rf"(?:please |(?:can|could) you |prosze )?(?:tell 
     ("schedules", r"co (?:jest|mam) zaplanowane|co jest w harmonogramie"
                   r"|jakie (?:sa |mam )?(?:harmonogramy|zaplanowane (?:zadania|uruchomienia|runy))"
                   r"|(?:pokaz|przeczytaj)(?: mi)? (?:harmonogram|harmonogramy|zaplanowane(?: zadania| uruchomienia)?)"),
+    ("music", rf"(?:(?:show|list|read|find|give)(?: me| out)?|what are) {_MUSIC}{_MEM}"
+              rf"|(?:what|which) (?:{_KEPT} )?(?:music )?playlists (?:do (?:i|you|we) have|have (?:i|you|we) got)"
+              rf"(?: {_KEPT})?{_MEM}"
+              rf"|(?:what|which) (?:music|songs|tracks|(?:music )?playlists) (?:have (?:i|you|we) {_KEPT}"
+              rf"|did (?:i|you|we) (?:save|store|like)|are {_KEPT}){_MEM}"),
+    ("music", r"(?:pokaz|wymien|przeczytaj)(?: mi)? (?:wszystkie )?(?:moje )?(?:zapisane |ulubione )?playlisty"
+              r"(?: (?:w|z) pamieci)?|jakie (?:mam|masz|sa) (?:zapisane |ulubione )?playlisty(?: w pamieci)?"),
 )]
 
 
@@ -309,6 +322,7 @@ SUBJECTS = {
     "schedules": "What is scheduled: the schedules that will start runs next",
     "terminal": "What one of their terminals shows: the output of a command, a build, a test run",
     "agents": "The coding agents working in their terminals: which are working, idle or waiting",
+    "music": "The playlists or songs they saved to memory earlier, or call their favorites: which ones there are",
     "weather": "The weather outside: now, today, tomorrow or the day after (temperature, rain, snow, wind)",
 }
 _KIND_CRITERIA = {
@@ -320,8 +334,8 @@ _KIND_CRITERIA = {
     "play": "Play music or a video on this machine, or control what is playing: pause, resume, stop, next, "
             "previous, louder, quieter, a volume, or asking what is playing",
     "read": "Hear what is on their todo list or backlog, what their agent runs are doing or said, what is "
-            "scheduled, what one of their terminals shows, what the coding agents in their terminals are doing, or "
-            "the weather: read out",
+            "scheduled, what one of their terminals shows, what the coding agents in their terminals are doing, "
+            "which playlists or songs they saved earlier, or the weather: read out",
     "agent": "Hand a prompt to a coding agent (Claude, Codex, opencode) working in one of their terminals: tell or "
              "ask it to do something",
     "meal": "Suggest meals, recipes or a meal plan",
@@ -838,12 +852,13 @@ _REF_FILLER = {
     "play", "the", "a", "an", "that", "this", "it", "one", "my", "your", "me", "i", "please", "nova", "hey", "ok",
     "okay", "can", "could", "you", "again", "some", "playlist", "playlists", "song", "songs", "track", "music",
     "video", "of", "in", "from", "memory", "stored", "saved", "remembered", "was", "playing", "what", "to", "on",
-    "youtube", "we", "have", "has", "there", "is"}
+    "youtube", "we", "have", "has", "there", "is", "favorite", "favourite", "favorites", "favourites"}
 _AGAIN = re.compile(r"\bagain\b|\b(?:the\s+)?(?:last|previous)\s+(?:playlist|song|track|music|video)\b"
                     r"|\bwhat\s+was\s+playing\b")
-_FROM_MEMORY = re.compile(r"\b(?:in|from)\s+(?:my|your|the)\s+memory\b|\b(?:stored|saved|remembered)\s+"
-                          r"(?:\w+\s+)?(?:playlist|song|music|track)s?\b|\bmy\s+(?:\w+\s+){0,2}playlist\b"
-                          r"|\bplaylist\s+i\s+(?:saved|stored|remembered)\b")
+_FROM_MEMORY = re.compile(r"\b(?:in|from)\s+(?:my|your|the)\s+memory\b"
+                          r"|\b(?:stored|saved|remembered)\s+in\s+memory\b|\b(?:stored|saved|remembered)\s+"
+                          r"(?:\w+\s+)?(?:playlist|song|music|track)s?\b|\bmy\s+(?:\w+\s+){0,2}playlists?\b"
+                          r"|\bplaylists?\s+(?:that\s+)?(?:i|you|we)\s+(?:have\s+)?(?:saved|stored|remembered)\b")
 WHICH_ONE = 'Which one? {}. Say "play" and the name.'
 NO_PLAYLIST = 'There is no playlist in memory yet. Say "remember this playlist" while it plays.'
 
@@ -905,6 +920,18 @@ async def play_media(deps, command: Command, sentence: str = "") -> Outcome:
 
 # -- read -----------------------------------------------------------------------------
 
+def read_music(cfg, sentence: str) -> str:
+    """The playlists and songs kept in memory, by name."""
+    titles = [player_title(f["title"]) for f in memory.music_facts(cfg)]
+    if not titles:
+        return NO_PLAYLIST
+    shown = titles[:readout.ALL if readout.wants_all(sentence) else readout.SHOWN]
+    more = f"; and {len(titles) - len(shown)} more" if len(titles) > len(shown) else ""
+    hint = ('"play my saved playlist"' if len(titles) == 1
+            else '"play my saved", a word from its name and "playlist"')
+    return f"You have {len(titles)} saved: {'; '.join(shown)}{more}. Say {hint}."
+
+
 def read_state(deps, command: Command, sentence: str) -> Outcome:
     """NOVA's own state, read out at once: it changes nothing, so it is never read back, waits for no yes and
     never calls `acting()` (a spoken "stop" ends it at any moment). What the Backlog and the runs say is only
@@ -913,6 +940,8 @@ def read_state(deps, command: Command, sentence: str) -> Outcome:
     try:
         if subject == "backlog":
             answer, status = readout.read_backlog(deps.cfg, sentence)
+        elif subject == "music":
+            answer = read_music(deps.cfg, sentence)
         elif subject == "runs":
             answer = readout.read_runs(deps.db, deps.now(), sentence)
         elif subject == "run":
