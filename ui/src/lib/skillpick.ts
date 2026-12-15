@@ -27,3 +27,10 @@ export function rankSkills(query: string, all: PickSkill[], chosen: string[], li
 
 /** "brain,dream" as a person reads it. */
 export const skillsLabel = (skill: string | null) => (skill ?? '').split(',').filter(Boolean).join(', ')
+
+/** The "/word" being typed at the caret of a message ("/" opens it at the start or after a space), or null. */
+export function slashToken(text: string, caret: number): { start: number; query: string } | null {
+  const m = /(?:^|\s)\/(\S*)$/.exec(text.slice(0, caret))
+  if (!m) return null
+  return { start: caret - m[1].length - 1, query: m[1] }
+}

@@ -3,7 +3,7 @@ import { skillsLabel, type PickSkill } from '../lib/skillpick'
 import { backendOptions, cost, followUpChoice, isFinal, lastChoice, lastRunActions, modelsFor, runsApi, threadCost, type Run, type RunnerInfo, type Thread, type Workspace } from '../lib/runs'
 import { ChangesSection } from './ChangesSection'
 import { RunTurn } from './RunTurn'
-import { SkillPicker } from './SkillPicker'
+import { ReplyField } from './ReplyField'
 
 type Props = {
   runId: string
@@ -160,9 +160,6 @@ export function RunThread({ runId, runner, ollamaModels, workspaces, onOpen, onC
       {last && actions && (actions.reply || actions.resume || actions.restart) && (
         <footer className="thread-bar">
           {(actions.reply || actions.resume) && (
-            <SkillPicker skills={skills} chosen={chosen} onChange={setChosen} />
-          )}
-          {(actions.reply || actions.resume) && (
               <details className="run-model">
                 <summary>{`Next message: ${agents.find((a) => a.id === picked.backend)?.label ?? picked.backend} · ${picked.model || 'default model'}${picked.mode === 'ask' ? ' · only plan' : ''}${picked.mode !== start.mode && picked.mode === 'agent' ? ' · do the work' : ''}`}</summary>
                 <div className="run-model-pick">
@@ -217,11 +214,14 @@ export function RunThread({ runId, runner, ollamaModels, workspaces, onOpen, onC
                 }}
               >
                 <label className="visually-hidden" htmlFor="thread-message">Message this conversation</label>
-                <input
+                <ReplyField
                   id="thread-message"
-                  value={text}
-                  placeholder={actions.stop ? 'Reply now: this stops the run and continues the conversation' : actions.reply ? 'Message this conversation' : 'Anything to add when it resumes (optional)'}
-                  onChange={(e) => setText(e.target.value)}
+                  text={text}
+                  placeholder={actions.stop ? 'Reply now: this stops the run and continues the conversation' : actions.reply ? 'Message this conversation, / for a skill' : 'Anything to add when it resumes (optional), / for a skill'}
+                  skills={skills}
+                  chosen={chosen}
+                  onText={setText}
+                  onChosen={setChosen}
                 />
                 <button type="submit" className="composer-send" disabled={busy || (actions.reply && !text.trim() && !chosen.length)}>
                   {actions.reply ? 'Send' : 'Resume'}

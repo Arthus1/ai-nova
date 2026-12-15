@@ -48,17 +48,32 @@ describe('RunThread follow-ups', () => {
   }
   const send = async () => { await act(async () => { host.querySelector<HTMLFormElement>('form.run-reply')!.requestSubmit() }) }
 
-  it('sends the picked skills with a default text, then clears the picker', async () => {
+  it('suggests skills in the message box after "/", and sends the picked one with a default text', async () => {
     await render(run())
-    const find = host.querySelector<HTMLInputElement>('input[aria-label="Find a skill"]')!
-    await act(async () => { find.focus() })
+    expect(host.querySelector('input[aria-label="Find a skill"]')).toBeNull()
+    const box = host.querySelector<HTMLInputElement>('#thread-message')!
+    await type(box, 'hello')
+    expect(host.querySelector('[role="option"]')).toBeNull()
+    await type(box, '/gra')
     await act(async () => {
       host.querySelector<HTMLElement>('[role="option"]')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
     })
     expect(host.querySelector('.skill-chips')?.textContent).toContain('graft')
+    expect(box.value).toBe('')
     await send()
     expect(api.reply).toHaveBeenCalledWith('r-1', 'Do what the skill describes.', { skills: ['graft'] })
     expect(host.querySelector('.skill-chips')).toBeNull()
+  })
+
+  it('Enter on a suggestion picks the skill, keeps the rest of the message and does not send', async () => {
+    await render(run())
+    const box = host.querySelector<HTMLInputElement>('#thread-message')!
+    await type(box, 'map the repo /gr')
+    await act(async () => { box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) })
+    expect(api.reply).not.toHaveBeenCalled()
+    expect(box.value).toBe('map the repo ')
+    await send()
+    expect(api.reply).toHaveBeenCalledWith('r-1', 'map the repo', { skills: ['graft'] })
   })
 
   it('sends no skills and no mode when nothing was picked', async () => {
