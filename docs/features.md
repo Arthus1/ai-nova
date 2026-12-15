@@ -16,15 +16,15 @@ and listen for "hey NOVA". Everything runs on your machine unless you pick a clo
   nothing.
 - **Remember.** "Remember that …", "keep in mind …", "note to self …" or "don't let me forget …" stores a
   memory fact in NOVA's memory, and the answer reads back exactly what was saved ("Saved: …"). It understands
-  what you point at: "remember this song" keeps the title and YouTube link that is playing, "remember the last
-  playlist" the last one played, and "remember that" its own last answer. Too little to keep ("remember
+  what you point at: "remember this song" and "save the link to this playlist into your brain" keep the title and YouTube
+  link that is playing, "remember the last playlist" the last one played, and "remember that" its own last answer. Too little to keep ("remember
   playlist") gets a question, and a fact that is already there gets "Already saved". The fact appears in the
   graph at once.
 - **Player.** "Play some lofi music", "play the video …": NOVA searches YouTube with yt-dlp and plays the top
   result with mpv on this machine (sound only unless you ask for a video); "pause", "next", "louder" and "stop"
   work while it plays. "Play it again" replays the last item (kept across restarts) without a new search, and
   "play my saved playlist" plays one you remembered, by its link; with several, name it ("my saved indie
-  playlist") or NOVA lists them. Agents play through the `media_*` tools.
+  playlist") or NOVA lists them. "Show me my favorite playlists" reads out the saved ones. Agents play through the `media_*` tools.
 - **Brain switch.** Any model installed in Ollama, or Claude (haiku, sonnet, opus, fable) through the
   Claude Code CLI on your subscription. A Claude brain is marked "in the cloud" and lasts until
   you switch back or NOVA restarts.

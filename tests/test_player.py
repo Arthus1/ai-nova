@@ -1368,3 +1368,54 @@ async def test_titles_from_memory_are_one_clean_line_and_last_json_is_capped(cor
     (pcfg.player_dir / "last.json").write_text('{"title": "x", "url": "' + "a" * 100000 + '"}')
     assert make(pcfg).last is None
     assert not list(pcfg.player_dir.glob("*.tmp"))
+
+
+# -- F. what is saved: named by code, never left to the local model ----------------------------
+
+@pytest.mark.parametrize("sentence", [
+    "show me my favorite music playlists", "List all the playlists that you have stored in your memory",
+    "what playlists do I have?", "Nova, what are my saved playlists", "which songs have I saved?",
+    "what playlists are saved in your memory", "show my playlists from the AI brain", "pokaż moje ulubione playlisty",
+    "jakie mam playlisty?",
+])
+async def test_saved_playlists_are_listed_by_code(corpus_cfg, pcfg, tmp_path, sentence):
+    remembered(pcfg, f'Liked "Indie Mix" (playing on 2026-12-01). {B2}', 'Saved playlist: "Jazz Mix"')
+    deps, p = again_deps(corpus_cfg, pcfg, tmp_path / "seen.json")
+    evts = await turn(deps, sentence)
+    assert said(evts) == 'You have 2 saved: Indie Mix; Jazz Mix. Say "play my saved", a word from its name and "playlist".'
+    assert payload(evts, "receipt") == {"kind": "read", "subject": "music"} and p._proc is None
+
+
+async def test_one_saved_playlist_and_none(corpus_cfg, pcfg, tmp_path):
+    deps, _ = again_deps(corpus_cfg, pcfg, tmp_path / "seen.json")
+    assert said(await turn(deps, "show me my playlists")) == commands.NO_PLAYLIST
+    remembered(pcfg, f'Liked "Indie Mix" (playing on 2026-12-01). {B2}')
+    assert said(await turn(deps, "show me my playlists")) == 'You have 1 saved: Indie Mix. Say "play my saved playlist".'
+
+
+@pytest.mark.parametrize("sentence", ["find me a playlist of best Jean-Michel Jarre", "show me songs by Queen",
+                                      "what music should I play", "what is a playlist"])
+def test_other_music_sentences_are_not_the_saved_list(sentence):
+    found = commands.fixed(sentence, set(), False)
+    assert found is None or found.kind != "read"
+
+
+@pytest.mark.parametrize("sentence", ["Play one of the Saved in Memory playlists.", "play my favorite playlist",
+                                      "play the indie playlist that you have saved."])
+async def test_more_wordings_play_from_memory_not_a_search(corpus_cfg, pcfg, tmp_path, sentence):
+    remembered(pcfg, f'Liked "Indie Mix" (playing on 2026-12-01). {B2}')
+    heard = jev_says(sentence, "play", text=sentence.split(maxsplit=1)[1], media="play")
+    deps, p = again_deps(corpus_cfg, pcfg, tmp_path / "seen.json", FakeJev(heard))
+    try:
+        assert said(await turn(deps, sentence)) == "Playing from memory: Indie Mix."
+    finally:
+        await p.close()
+
+
+def test_a_decision_about_music_is_not_something_to_play(pcfg):
+    from nova import memory, memstore
+    remembered(pcfg, f'Liked "Indie Mix" (playing on 2026-12-01). {B2}')
+    db = memstore.open_memory(pcfg.memory_db)
+    memstore.store(db, 'The player replays on "play it again"', ["nova", "music", "decision"], None, budget_chars=100000)
+    db.close()
+    assert [f["title"] for f in memory.music_facts(pcfg)] == ["Indie Mix"]

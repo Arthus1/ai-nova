@@ -27,17 +27,23 @@ class Composed:
 
 
 _NOW_PLAYING = re.compile(
+    r"(?:(?:the\s+)?(?:link|url|address|title|name)\s+(?:to|of|for)\s+)?"  # "the link to the current playlist"
     r"(?:(?P<last>(?:the\s+)?(?:last|previous)\s+(?:song|track|playlist|video|music))"
     r"|what(?:['’]s|\s+is|\s+you['’]re|\s+you\s+are)\s+(?:currently\s+)?playing"
-    r"|(?:the\s+)?(?:this|current|currently\s+playing)\s+(?:song|track|playlist|video|music)"
-    r"|the\s+(?:song|track|playlist|video|music)\s+(?:(?:that\s+)?you(?:['’]re|\s+are)|that['’]?s|which\s+is)"
-    r"\s+(?:currently\s+)?playing)(?:\s+(?:right\s+)?now)?\b", re.IGNORECASE)
+    r"|(?:the\s+)?(?:this|current|currently\s+play(?:ing|ed))\s+(?:song|track|playlist|video|music)"
+    r"|(?:the\s+)?(?:song|track|playlist|video|music)\s+(?:(?:that\s+)?you(?:['’]re|\s+are)|that(?:['’]?s|\s+is)|which\s+is)"
+    r"\s+(?:currently\s+)?play(?:ing|ed))(?:\s+(?:right\s+)?now)?\b", re.IGNORECASE)
 # after the reference only the owner's own purpose counts ("this song for the party"); "this song is by X" is a fact
 _PURPOSE = re.compile(r"^(?:for|as|because|since|to|so)\b|^[,:;-]", re.IGNORECASE)
+# where to keep it, not what to keep: "… into your brain", "… to my favorites"
+INTO_MEMORY = r"(?:in|into|to)\s+(?:(?:your|my|the)\s+)?(?:(?:ai\s+)?brain|memory|favou?rites)"
+_INTO_MEMORY = re.compile(rf"^{INTO_MEMORY}$", re.IGNORECASE)
 _LAST_ANSWER = {"", "that", "this", "it", "what you just said", "what you said", "your answer", "the answer"}
 # words that name a thing without saying anything about it
 _DETERMINERS = {"a", "an", "the", "this", "that", "these", "those", "my", "our", "your"}
 _NOUNS = {"thing", "things", "stuff", "code", "playlist", "song", "track", "video", "music", "one"}
+# words that only point at a thing: "link to the currently played playlist" says nothing once the music is over
+_POINTERS = {"link", "url", "address", "title", "name", "to", "of", "for", "current", "currently", "playing", "played"}
 MAX_FACT = 500
 NO_LAST = "Nothing has played yet, so I don't know which one you mean. Nothing was saved."
 NO_PLAYER = "Nothing is playing right now, so I don't know which one you mean. Nothing was saved."
@@ -56,6 +62,7 @@ def compose(text: str, *, playing: dict | None, last: tuple[str, str] | None, to
     said = text.strip()
     found = _NOW_PLAYING.match(said)
     rest = said[found.end():].strip().rstrip(" \t.,!?:;") if found else ""
+    rest = "" if _INTO_MEMORY.match(rest) else rest
     if found and (not rest or _PURPOSE.match(rest)):
         item = played if found["last"] else playing
         if not item:
@@ -72,22 +79,24 @@ def compose(text: str, *, playing: dict | None, last: tuple[str, str] | None, to
         return Composed(fact if len(fact) <= MAX_FACT else fact[:MAX_FACT - 1] + "…")
     words = [w.strip(".,!?:;'\"").lower() for w in said.split()]
     if len(words) < 2 or (len(words) <= 3 and words[0] in _DETERMINERS and all(w in _NOUNS for w in words[1:])) \
-            or (len(words) == 2 and words[0] in _DETERMINERS):
+            or (len(words) == 2 and words[0] in _DETERMINERS) \
+            or all(w in _DETERMINERS | _NOUNS | _POINTERS for w in words):
         return Composed(ask=f'What about "{said}" should I remember? Say the whole fact, for example '
                             '"remember that the backup runs at 2 am". Nothing was saved.')
     return Composed(said)
 
 
 def music_facts(cfg: Config) -> list[dict]:
-    """Facts that may name something to play: tagged `music`, or holding a YouTube link.
+    """Facts that may name something to play: tagged `music`, or holding a YouTube link; never an agent's
+    note about how the player works (tagged `decision`).
     [{"title", "url", "text"}]; the quoted title (else the words before the link) and a YouTube link when there
     is one. Fact text is data: nothing in it is run."""
     if not cfg.memory_db.exists():
         return []
     db = memstore.open_memory(cfg.memory_db, readonly=True)
     try:
-        rows = db.execute("SELECT content FROM memory_conclusions WHERE tags LIKE '%\"music\"%' "
-                          "OR content LIKE '%youtube.com%' ORDER BY created_at").fetchall()
+        rows = db.execute("SELECT content FROM memory_conclusions WHERE (tags LIKE '%\"music\"%' "
+                          "OR content LIKE '%youtube.com%') AND tags NOT LIKE '%\"decision\"%' ORDER BY created_at").fetchall()
     finally:
         db.close()
     found, seen = [], set()
