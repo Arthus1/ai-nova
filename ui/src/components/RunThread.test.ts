@@ -18,7 +18,7 @@ const run = (over: Partial<Run> = {}) => ({
   id: 'r-1', prompt: 'hi', skill: null, mode: 'agent', backend_choice: 'claude', backend: 'claude', model: 'sonnet',
   model_choice: null, status: 'finished', session_id: 's1', change_id: null, ...over,
 }) as Run
-const SKILLS = [{ id: 'graft', name: 'graft', summary: 'code graph', source: 'user', status: 'active' }]
+const SKILLS = ['graft', 'brain', 'dream', 'backup', 'defuddle', 'graphify'].map((id) => ({ id, name: id, summary: `${id} skill`, source: 'user', status: 'active' }))
 
 describe('RunThread follow-ups', () => {
   let host: HTMLDivElement
@@ -74,6 +74,93 @@ describe('RunThread follow-ups', () => {
     expect(box.value).toBe('map the repo ')
     await send()
     expect(api.reply).toHaveBeenCalledWith('r-1', 'map the repo', { skills: ['graft'] })
+  })
+
+  const key = async (el: HTMLInputElement, k: string, init: KeyboardEventInit = {}) => {
+    await act(async () => { el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init })) })
+  }
+  const caretTo = async (el: HTMLInputElement, at: number) => {
+    // a click in the box: React reads the caret on mouseup in the focused box
+    await act(async () => { el.focus() })
+    await act(async () => { el.setSelectionRange(at, at); el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })) })
+  }
+  const options = () => [...host.querySelectorAll('[role="option"]')].map((o) => o.querySelector('.skill-option-name')!.textContent)
+  const chips = () => [...host.querySelectorAll('.skill-chips li')].map((li) => li.textContent!.replace(/^\d+|×$/g, ''))
+
+  it('a pick in the middle of a message leaves the caret where the "/word" was, with one space', async () => {
+    await render(run())
+    const box = host.querySelector<HTMLInputElement>('#thread-message')!
+    await type(box, 'fix /gra now')
+    expect(options()).toEqual([])
+    await caretTo(box, 8)
+    expect(options()).toEqual(['graft', 'graphify'])
+    await key(box, 'Enter')
+    expect(box.value).toBe('fix now')
+    expect([box.selectionStart, box.selectionEnd]).toEqual([4, 4])
+    expect(chips()).toEqual(['graft'])
+  })
+
+  it('arrow keys move through the suggestions and Tab picks the marked one', async () => {
+    await render(run())
+    const box = host.querySelector<HTMLInputElement>('#thread-message')!
+    await type(box, '/gra')
+    await key(box, 'ArrowUp')
+    await key(box, 'ArrowDown')
+    await key(box, 'ArrowDown')
+    expect(host.querySelector('[role="option"][aria-selected="true"]')?.textContent).toContain('graphify')
+    await key(box, 'Tab')
+    expect(chips()).toEqual(['graphify'])
+  })
+
+  it('Escape closes the list; typing, moving the caret or coming back to the box reopens it', async () => {
+    await render(run())
+    const box = host.querySelector<HTMLInputElement>('#thread-message')!
+    await act(async () => { box.focus() })
+    await type(box, '/gra')
+    await key(box, 'Escape')
+    expect(options()).toEqual([])
+    await key(box, 'Enter')
+    expect(chips()).toEqual([])
+    await caretTo(box, 3)
+    expect(options()).toEqual(['graft', 'graphify'])
+    await key(box, 'Escape')
+    await type(box, '/graf')
+    expect(options()).toEqual(['graft'])
+    await act(async () => { box.blur() })
+    expect(options()).toEqual([])
+    await act(async () => { box.focus() })
+    expect(options()).toEqual(['graft'])
+  })
+
+  it('Enter that confirms an input-method composition does not pick a skill', async () => {
+    await render(run())
+    const box = host.querySelector<HTMLInputElement>('#thread-message')!
+    await type(box, '/gra')
+    await key(box, 'Enter', { isComposing: true })
+    await key(box, 'Enter', { keyCode: 229 })
+    expect(chips()).toEqual([])
+    expect(box.value).toBe('/gra')
+  })
+
+  it('takes five skills at most, and Backspace in an empty box removes the last one', async () => {
+    await render(run())
+    const box = host.querySelector<HTMLInputElement>('#thread-message')!
+    for (const name of ['graft', 'brain', 'dream', 'backup', 'defuddle']) {
+      await type(box, `/${name}`)
+      await key(box, 'Enter')
+    }
+    expect(chips()).toEqual(['graft', 'brain', 'dream', 'backup', 'defuddle'])
+    await type(box, '/graphify')
+    expect(options()).toEqual([])
+    expect(host.querySelector('.skill-none')?.textContent).toBe('Up to 5 skills per message.')
+    await key(box, 'Enter')
+    expect(chips()).toHaveLength(5)
+    await type(box, '')
+    await key(box, 'Backspace')
+    expect(chips()).toEqual(['graft', 'brain', 'dream', 'backup'])
+    await type(box, 'x')
+    await key(box, 'Backspace')
+    expect(chips()).toHaveLength(4)
   })
 
   it('sends no skills and no mode when nothing was picked', async () => {

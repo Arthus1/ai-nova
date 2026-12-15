@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { rankSkills, slashToken, type PickSkill } from '../lib/skillpick'
 import { MAX_SKILLS } from './SkillPicker'
 
@@ -18,6 +18,14 @@ export function ReplyField({ id, text, placeholder, skills, chosen, onText, onCh
   const [closed, setClosed] = useState(false)
   const [active, setActive] = useState(0)
   const listId = useId()
+  const box = useRef<HTMLInputElement>(null)
+  const caretAfterPick = useRef<number | null>(null)
+  // a pick rewrites the text, and the browser would leave the caret at its end: put it where the "/word" was
+  useLayoutEffect(() => {
+    if (caretAfterPick.current === null) return
+    box.current?.setSelectionRange(caretAfterPick.current, caretAfterPick.current)
+    caretAfterPick.current = null
+  }, [text])
   const token = closed ? null : slashToken(text, caret)
   const full = chosen.length >= MAX_SKILLS
   const matches = token && !full ? rankSkills(token.query, skills, chosen) : []
@@ -28,7 +36,8 @@ export function ReplyField({ id, text, placeholder, skills, chosen, onText, onCh
     // the "/word" leaves the message: the skill is a chip now
     const before = text.slice(0, token.start)
     const after = text.slice(caret)
-    onText(before + (before ? after : after.trimStart()))
+    onText(before + (/\S$/.test(before) ? after : after.trimStart()))
+    caretAfterPick.current = before.length
     setCaret(before.length)
     onChosen([...chosen, skill.id])
     setActive(0)
@@ -49,6 +58,7 @@ export function ReplyField({ id, text, placeholder, skills, chosen, onText, onCh
       )}
       <input
         id={id}
+        ref={box}
         role="combobox"
         aria-expanded={matches.length > 0}
         aria-controls={listId}
@@ -58,9 +68,17 @@ export function ReplyField({ id, text, placeholder, skills, chosen, onText, onCh
         placeholder={placeholder}
         autoComplete="off"
         onChange={(e) => { onText(e.target.value); setCaret(e.target.selectionStart ?? e.target.value.length); setClosed(false); setActive(0) }}
-        onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? text.length)}
+        onSelect={(e) => {
+          // moving the caret (keys or a click) reopens a list that Escape closed
+          const at = e.currentTarget.selectionStart ?? text.length
+          if (at !== caret) setClosed(false)
+          setCaret(at)
+        }}
+        onFocus={() => setClosed(false)}
         onBlur={() => setClosed(true)}
         onKeyDown={(e) => {
+          // a key that only confirms an input-method composition is not a pick (Safari reports it as key code 229)
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return
           if (matches.length) {
             if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => Math.min(a + 1, matches.length - 1)) }
             else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)) }
