@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { skillsLabel, type PickSkill } from '../lib/skillpick'
 import { backendOptions, cost, followUpChoice, isFinal, lastChoice, lastRunActions, modelsFor, runsApi, threadCost, type Run, type RunnerInfo, type Thread, type Workspace } from '../lib/runs'
+import { AttachButton, AttachList, useAttachments } from './Attachments'
 import { ChangesSection } from './ChangesSection'
 import { RunTurn } from './RunTurn'
 import { ReplyField } from './ReplyField'
@@ -27,6 +28,7 @@ export function RunThread({ runId, runner, ollamaModels, workspaces, onOpen, onC
   const [pickedMode, setPickedMode] = useState<'agent' | 'ask' | null>(null)
   const [chosen, setChosen] = useState<string[]>([])
   const [skills, setSkills] = useState<PickSkill[]>([])
+  const files = useAttachments()
   const [copied, setCopied] = useState<string | null>(null)
   const scrollRef = useRef<HTMLElement>(null)
   const columnRef = useRef<HTMLDivElement>(null)
@@ -42,6 +44,7 @@ export function RunThread({ runId, runner, ollamaModels, workspaces, onOpen, onC
     setPickedModel(null)
     setPickedMode(null)
     setChosen([])
+    files.clear()
     setThread((now) => (now?.runs.some((r) => r.id === runId) ? now : null))
     runsApi.thread(runId).then(
       (next) => {
@@ -92,7 +95,7 @@ export function RunThread({ runId, runner, ollamaModels, workspaces, onOpen, onC
     const offered = modelsFor(runner, picked.backend, ollamaModels)
     return picked.model && !offered.includes(picked.model) ? [picked.model, ...offered] : offered
   }, [runner, picked.backend, picked.model, ollamaModels])
-  const choice = followUpChoice(start, picked, chosen)
+  const choice = followUpChoice(start, picked, chosen, files.ids)
   const act = async (action: () => Promise<Run>, sameThread: boolean): Promise<boolean> => {
     setBusy(true)
     setError(null)
@@ -116,6 +119,7 @@ export function RunThread({ runId, runner, ollamaModels, workspaces, onOpen, onC
 
   const first = thread?.runs[0]
   const actions = last ? lastRunActions(last) : null
+  const writable = !!actions && (actions.reply || actions.resume)
   const total = thread ? threadCost(thread.runs) : null
   const space = thread ? workspaces.find((w) => w.key === thread.workspace) : undefined
   const changed = thread ? [...thread.runs].reverse().find((r) => r.change_id) : undefined
@@ -124,6 +128,7 @@ export function RunThread({ runId, runner, ollamaModels, workspaces, onOpen, onC
     <article
       className="run-detail run-thread"
       ref={scrollRef}
+      {...(writable ? files.dropTarget : {})}
       aria-busy={!thread && !error ? 'true' : undefined}
       onScroll={(event) => {
         const el = event.currentTarget
@@ -158,7 +163,7 @@ export function RunThread({ runId, runner, ollamaModels, workspaces, onOpen, onC
       {error && <p className="answer-error">{error}</p>}
 
       {last && actions && (actions.reply || actions.resume || actions.restart) && (
-        <footer className="thread-bar">
+        <footer className="thread-bar" data-dropping={(writable && files.dropping) || undefined}>
           {(actions.reply || actions.resume) && (
               <details className="run-model">
                 <summary>{`Next message: ${agents.find((a) => a.id === picked.backend)?.label ?? picked.backend} · ${picked.model || 'default model'}${picked.mode === 'ask' ? ' · only plan' : ''}${picked.mode !== start.mode && picked.mode === 'agent' ? ' · do the work' : ''}`}</summary>
@@ -193,19 +198,23 @@ export function RunThread({ runId, runner, ollamaModels, workspaces, onOpen, onC
                 </div>
               </details>
           )}
+          {writable && <AttachList files={files.files} remove={files.remove} />}
           <div className="run-actions">
             {(actions.reply || actions.resume) && (
               <form
                 className="run-reply"
+                onPaste={files.onPaste}
                 onSubmit={(event) => {
                   event.preventDefault()
                   const words = text.trim()
-                  if (actions.reply && !words && !chosen.length) return
-                  const sent = actions.reply && !words ? (chosen.length > 1 ? 'Do what the skills describe.' : 'Do what the skill describes.') : words
+                  if (files.uploading || (actions.reply && !words && !chosen.length && !files.ids.length)) return
+                  const instead = chosen.length > 1 ? 'Do what the skills describe.' : chosen.length ? 'Do what the skill describes.' : 'See the attached files.'
+                  const sent = actions.reply && !words ? instead : words
                   act(() => (actions.reply ? runsApi.reply(last.id, sent, choice) : runsApi.resume(last.id, sent, choice)), true).then((ok) => {
                     if (ok) {
                       setText('')
                       setChosen([])
+                      files.clear()
                       setPickedMode(null)
                       setPickedBackend(null)
                       setPickedModel(null)
@@ -223,11 +232,12 @@ export function RunThread({ runId, runner, ollamaModels, workspaces, onOpen, onC
                   onText={setText}
                   onChosen={setChosen}
                 />
-                <button type="submit" className="composer-send" disabled={busy || (actions.reply && !text.trim() && !chosen.length)}>
-                  {actions.reply ? 'Send' : 'Resume'}
+                <button type="submit" className="composer-send" disabled={busy || files.uploading || (actions.reply && !text.trim() && !chosen.length && !files.ids.length)}>
+                  {files.uploading ? 'Uploading…' : actions.reply ? 'Send' : 'Resume'}
                 </button>
               </form>
             )}
+            {writable && <AttachButton attach={files.attach} />}
             {choice?.backend && last && choice.backend !== start.backend && (
               <p className="run-note">Another agent: the conversation so far is passed along as text.</p>
             )}

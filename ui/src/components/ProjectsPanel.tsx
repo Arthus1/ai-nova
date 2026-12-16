@@ -40,7 +40,7 @@ function ProjectForm({ draft, onSaved, onCancel }: { draft: Draft; onSaved(): vo
         <fieldset key={i} className="proj-repo">
           <legend>Repo {i + 1}</legend>
           <label className="proj-wide">
-            <span>Folder (a git checkout)</span>
+            <span>Folder (a git checkout; a folder that does not exist is created as an empty repo)</span>
             <input value={r.path} placeholder="~/projects/my-app" onChange={(e) => setRepo(i, { path: e.target.value })} />
           </label>
           <label>

@@ -76,6 +76,55 @@ def test_validation(db, two, tmp_path):
     assert projects.list_projects(db) == []
 
 
+def test_a_missing_folder_becomes_an_empty_repo_a_run_can_work_in(db, tmp_path, cfg):
+    folder = tmp_path / "new" / "lacuenta"
+    project = projects.save_project(db, {"name": "La cuenta", "repos": [{"path": str(folder), "base": "trunk"}]})
+    assert (project.repos[0].name, project.repos[0].base) == ("lacuenta", "trunk")
+    assert git(folder, "symbolic-ref", "--short", "HEAD") == "trunk"
+    assert git(folder, "ls-files") == "" and git(folder, "rev-list", "--count", "HEAD") == "1"
+    change = projects.open_change(db, cfg, project, "r-1", in_place=False)
+    projects.prepare(db, change, project)
+    assert git(change.folder / "lacuenta", "symbolic-ref", "--short", "HEAD") == "nova/r-1"
+
+
+def test_a_missing_folder_without_a_base_gets_the_default_branch(db, tmp_path):
+    folder = tmp_path / "fresh"
+    project = projects.save_project(db, {"name": "Fresh", "repos": [{"path": str(folder)}]})
+    assert project.repos[0].base == git(folder, "symbolic-ref", "--short", "HEAD") == "main"
+
+
+def test_a_new_folder_inside_another_new_one_works_in_either_order(db, tmp_path):
+    for top, order in (("a", ("app/api", "app")), ("b", ("app", "app/api"))):
+        paths = [tmp_path / top / name for name in order]
+        projects.save_project(db, {"name": top, "repos": [{"path": str(p)} for p in paths]})
+        for path in paths:
+            assert Path(git(path, "rev-parse", "--show-toplevel")) == path
+            assert git(path, "rev-list", "--count", "main") == "1"
+
+
+def test_a_refused_project_leaves_no_folder_behind(db, two, tmp_path):
+    cli, _ = two
+    fresh = {"path": str(tmp_path / "fresh")}
+    cases = [
+        ([fresh, {"path": cli, "base": "nope"}], None, "no branch nope"),
+        ([fresh, {"path": cli, "name": "fresh"}], None, "same name"),
+        ([fresh], "nope", "no such project"),
+        ([fresh, {"path": str(tmp_path / "other"), "base": "bad..name"}], None, "cannot be a branch name"),
+        ([fresh, {"path": str(tmp_path / "other"), "base": "-x"}], None, "cannot be a branch name"),
+        ([fresh, {"path": str(tmp_path / "other"), "base": "HEAD"}], None, "cannot be a branch name"),
+        ([fresh, {"path": str(tmp_path / "other"), "base": "@"}], None, "cannot be a branch name"),
+        ([fresh, {**fresh, "name": "again", "base": "dev"}], None, "listed twice"),
+        ([fresh, {"path": str(tmp_path / "x" / ".." / "fresh"), "name": "again"}], None, "listed twice"),
+        ([fresh, {"path": str(Path(cli) / "README.md" / "x")}], None, "could not create"),
+        ([{"path": "relative/fresh"}], None, "full path"),
+    ]
+    for repos, project_id, text in cases:
+        with pytest.raises(ProjectError, match=text):
+            projects.save_project(db, {"name": "X", "repos": repos}, project_id=project_id)
+        assert not (tmp_path / "fresh").exists() and not (tmp_path / "other").exists()
+    assert projects.list_projects(db) == []
+
+
 def test_update_keeps_id_and_ids_are_unique(db, two):
     cli, api = two
     projects.save_project(db, telemetry(cli, api))

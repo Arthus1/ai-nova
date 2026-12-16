@@ -572,6 +572,32 @@ def test_run_refuses_unknown_or_too_many_attachments(env):
     assert runs.list_runs(db) == []
 
 
+def test_reply_and_resume_take_attachments(env):
+    client, db, cfg = env
+    alive(db)
+    first = make(db, backend_choice="claude")
+    runs.update_run(db, first.id, status="finished", backend="claude", session_id="s1")
+    shot = upload(client, "shot.png", PNG).json()["id"]
+    body = post(client, f"/api/runs/{first.id}/reply", {"text": "like this", "attachments": [shot]}).json()
+    assert [a["name"] for a in body["attachments"]] == ["shot.png"]
+    reply = runs.get_run(db, body["id"])
+    assert reply.session_id == "s1" and reply.attachment_list()[0]["path"] == str(cfg.uploads_dir / shot / "shot.png")
+    runs.update_run(db, reply.id, status="error", session_id="s1")
+    note = upload(client, "n.md", b"n").json()["id"]
+    resumed = post(client, f"/api/runs/{reply.id}/resume", {"attachments": [note]}).json()
+    assert [a["name"] for a in resumed["attachments"]] == ["n.md"]  # its own files, not the reply's again
+
+
+def test_a_reply_with_a_bad_attachment_does_not_stop_the_run(env):
+    client, db, _ = env
+    alive(db)
+    first = make(db, backend_choice="claude")
+    runs.update_run(db, first.id, status="running", backend="claude", session_id="s1")
+    r = post(client, f"/api/runs/{first.id}/reply", {"text": "x", "attachments": ["0123456789abcdef"]})
+    assert r.status_code == 400 and "no longer there" in r.json()["error"]
+    assert runs.get_run(db, first.id).status == "running" and len(runs.list_runs(db)) == 1
+
+
 def test_remove_an_upload_unless_a_run_uses_it(env):
     client, db, cfg = env
     alive(db)

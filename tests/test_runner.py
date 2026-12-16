@@ -752,6 +752,21 @@ async def test_a_reply_without_a_session_still_passes_the_conversation(cfg, db, 
                         "the conversation so far is passed along (1 earlier message).")
 
 
+async def test_a_handover_names_the_files_of_earlier_messages(cfg, db, agents, tmp_path):
+    agents.script("claude", {"lines": claude_lines()})
+    old, new = ({"id": c * 16, "name": f"{c}.png", "kind": "image", "size": 9, "path": str(tmp_path / f"{c}.png")}
+                for c in "ab")
+    Path(old["path"]).write_bytes(b"x")
+    first = runs.create_run(db, prompt="first question", backend_choice="opencode", attachments=[old])
+    runs.update_run(db, first.id, status="finished", backend="opencode", output="first answer", session_id="ses_1")
+    runs.create_run(db, prompt="next question", backend_choice="claude", session_id="ses_1",
+                    parent_run_id=first.id, follow_up=True, attachments=[new])
+    await run_one(cfg, db)
+    before, after = agents.calls()[0]["stdin"].split("--- the new message ---")
+    assert old["path"] in before and new["path"] not in before
+    assert new["path"] in after and old["path"] not in after
+
+
 async def test_a_restart_gets_no_handover(cfg, db, agents):
     agents.script("claude", {"lines": claude_lines()})
     first = runs.create_run(db, prompt="first question", backend_choice="claude")

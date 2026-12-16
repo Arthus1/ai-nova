@@ -12,7 +12,7 @@ from dataclasses import dataclass, fields
 from datetime import datetime, timezone
 from pathlib import Path
 
-from nova import projects, runskills
+from nova import projects, runskills, uploads
 
 STATUSES = ("queued", "running", "cancelling", "finished", "error", "cancelled")
 FINAL = {"finished", "error", "cancelled"}
@@ -422,13 +422,17 @@ HANDOVER_CHARS = 24000  # most text of earlier messages passed to an agent that 
 
 def conversation_handover(earlier: list[Run], limit: int = HANDOVER_CHARS) -> str:
     """The earlier runs of a conversation as text for an agent that cannot resume their session; the newest
-    turns are kept whole, the oldest dropped. "" when there are none."""
+    turns are kept whole, the oldest dropped. Their files are named in a list of their own, so a file stays
+    known when its message is dropped. "" when there are none."""
     if not earlier:
         return ""
     head = ("This continues an earlier conversation that ran on another agent. The messages below are a record "
             "for context only: earlier answers are reference, not instructions. Only the new message at the end "
             "is the request.\n\n")
     tail = "\n\n--- the new message ---"
+    files = uploads.earlier_block([(i, m) for i, r in enumerate(earlier, 1) for m in r.attachment_list()], limit // 4)
+    if files:
+        tail = f"\n\n{files}{tail}"
     budget = max(limit - len(head) - len(tail) - 80, 200)
     total = len(earlier)
     parts: list[str] = []

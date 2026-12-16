@@ -750,7 +750,8 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
         return bool(backend) and "auto" not in (backend, prev) and backend != prev and {backend, prev} != {"claude", "ollama"}
 
     def follow_up(run: runs.Run, prompt: str, backend: str | None = None, model: str | None = None,
-                  skill: str | None = None, mode: str | None = None) -> JSONResponse:
+                  skill: str | None = None, mode: str | None = None,
+                  attachments: list[dict] | None = None) -> JSONResponse:
         """A new run in the same agent session, on the backend that owns the session (or the one picked)."""
         prev = run.backend or run.backend_choice
         if backend and backend != prev:
@@ -773,14 +774,14 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
             return project_run(project, change.in_place and not leaving, prompt=prompt, skill=skill, mode=mode,
                                backend_choice=backend_choice, model_choice=model_choice, session_id=None,
                                parent_run_id=run.id, conversation_id=run.conversation_id, source=run.source,
-                               follow_up=True)
+                               attachments=attachments, follow_up=True)
         return queue(prompt=prompt, skill=skill, mode=mode, backend_choice=backend_choice,
                      model_choice=model_choice, workspace=run.workspace,
                      session_id=session_id, parent_run_id=run.id, conversation_id=run.conversation_id, source=run.source,
-                     change_id=run.change_id, follow_up=True)
+                     change_id=run.change_id, attachments=attachments, follow_up=True)
 
-    def picked(body: dict) -> tuple[str | None, str | None, str | None, str | None] | JSONResponse:
-        """The backend, model, skills and mode a reply or resume asks for (None for each it leaves out)."""
+    def picked(body: dict) -> tuple[str | None, str | None, str | None, str | None, list[dict]] | JSONResponse:
+        """The backend, model, skills, mode (None for each it leaves out) and files of a reply or resume."""
         backend = body.get("backend") or None
         if backend is not None:
             if backend not in CHOICES:
@@ -798,7 +799,10 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
         mode = body.get("mode") or None
         if mode not in (None, "agent", "ask"):
             return _error(400, "mode must be agent or ask")
-        return backend, model, skill, mode
+        files = attached(body.get("attachments") or [])
+        if isinstance(files, str):
+            return _error(400, files)
+        return backend, model, skill, mode, files
 
     @app.post("/api/runs/{run_id}/reply")
     async def reply_run(run_id: str, request: Request):
