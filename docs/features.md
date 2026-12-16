@@ -54,7 +54,9 @@ and listen for "hey NOVA". Everything runs on your machine unless you pick a clo
   needs them: 14 days after the last run that used them ended, or a day after an upload that
   never made it into a run (removing a file from the form, or Cancel, deletes it at once).
 - **Projects** (Runs room, Projects tab). A project is several git repos that form one system (say
-  a CLI, the API it reports to and a web app), with a few lines on how they fit together. A run
+  a CLI, the API it reports to and a web app), with a few lines on how they fit together. A repo
+  folder that does not exist yet is created when you save the project, as a git repo with one empty
+  commit. A run
   on a project gets a fresh worktree of each repo on the branch `nova/<run-id>`, in
   `~/.local/share/nova/projects/`, plus a `CLAUDE.md`/`AGENTS.md` describing the parts. After the
   agent finishes, NOVA commits anything left over and runs each repo's test command. The run page
