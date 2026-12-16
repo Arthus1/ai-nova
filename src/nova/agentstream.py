@@ -102,7 +102,7 @@ class StreamParser:
         self._streamed: set[str] = set()
         self._message: str | None = None
         self._turn = ""  # Cursor: the words of the current turn so far
-        self.answered = False  # Claude: the agent gave its result and has not gone on since
+        self.answered = False  # Claude: the agent gave its result, has not gone on since, and waits for no sub-agent
         self._gap = False  # Claude: a new message began, so its words start a new paragraph
         self._background: dict[str, str | None] = {}  # background Agent calls still going -> the call they are in
         self._said: dict[str, str] = {}  # Agent call -> its sub-agent's latest words
@@ -351,7 +351,7 @@ class StreamParser:
         elif kind == "user":
             self._claude_results(ev, out)
         elif kind == "result":
-            self.answered = True
+            self.answered = not self._background
             self.turns = int(ev.get("num_turns") or self.turns or 0)
             for key in ("total_cost_usd", "cost_usd"):
                 if ev.get(key) is not None:

@@ -292,6 +292,16 @@ async def test_a_command_left_in_the_background_does_not_fail_an_answered_run(cf
     assert len(notes) == 1 and "still running in the background" in notes[0]
 
 
+async def test_a_run_stopped_while_a_background_subagent_works_is_not_finished(cfg, db, agents):
+    launched = {"type": "system", "subtype": "task_started", "task_id": "x", "tool_use_id": "a1",
+                "task_type": "local_agent", "is_backgrounded": True}
+    agents.script("claude", {"lines": [claude_lines()[0], launched, *claude_lines()[1:]], "hang": True})
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    await run_one(cfg, db, timeout_s=0.8)
+    done = runs.get_run(db, run.id)
+    assert (done.status, done.error) == ("error", "Stopped after 1 s without any step.")
+
+
 async def test_cancel_running_run(cfg, db, agents):
     agents.script("claude", {"lines": [claude_lines()[0]], "hang": True})
     run = runs.create_run(db, prompt="x", backend_choice="claude")
