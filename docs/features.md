@@ -47,8 +47,8 @@ and listen for "hey NOVA". Everything runs on your machine unless you pick a clo
   groups a run with its replies and resumes (`GET /api/runs/sessions?q=`); a result opens the session's
   newest run, where Reply continues it. A finished run also shows the shell line that continues it in a
   terminal (`terminal_command`; none for local or Ollama runs, or when the run's folder is gone).
-  Attach text, images or PDFs to a new run (Attach files, drop them on the form, or paste an
-  image; 10 MB each, 10 per run). They are kept in `~/.local/share/nova/uploads/`; small text is
+  Attach text, images or PDFs to a new run, or to a reply or resume in a conversation (Attach
+  files, drop them on the form or the conversation, or paste an image; 10 MB each, 10 per message). They are kept in `~/.local/share/nova/uploads/`; small text is
   put in the prompt, the rest is named by path, and a PDF also gets its text from `pdftotext`
   (poppler) so a model that can't read PDFs still has it. The runner deletes them once no run
   needs them: 14 days after the last run that used them ended, or a day after an upload that

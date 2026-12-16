@@ -202,7 +202,7 @@ export function modelsFor(runner: Pick<RunnerInfo, 'models' | 'pin'> | null, bac
   return [...listed('claude'), ...listed('opencode')]
 }
 /** What a reply or resume asks for besides its text; each left out when the owner kept the last run's. */
-export type FollowUpChoice = { backend?: string; model?: string | null; skills?: string[]; mode?: 'agent' | 'ask' }
+export type FollowUpChoice = { backend?: string; model?: string | null; skills?: string[]; mode?: 'agent' | 'ask'; attachments?: string[] }
 
 /** What the reply bar starts with: the last run's agent, model ('' is the agent's default) and mode. */
 export function lastChoice(run: Pick<Run, 'backend' | 'backend_choice' | 'model' | 'model_choice' | 'mode'>): { backend: string; model: string; mode: 'agent' | 'ask' } {
@@ -212,12 +212,13 @@ export function lastChoice(run: Pick<Run, 'backend' | 'backend_choice' | 'model'
 type Picks = { backend: string; model: string; mode?: 'agent' | 'ask' }
 
 /** What to send with a reply: nothing when the picks are the defaults, only the model when just it changed. */
-export function followUpChoice(start: Picks, picked: Picks, skills: string[] = []): FollowUpChoice | undefined {
+export function followUpChoice(start: Picks, picked: Picks, skills: string[] = [], attachments: string[] = []): FollowUpChoice | undefined {
   const choice: FollowUpChoice = {}
   if (picked.backend !== start.backend) Object.assign(choice, { backend: picked.backend, model: picked.model || null })
   else if (picked.model !== start.model) choice.model = picked.model || null
   if (skills.length) choice.skills = skills
   if (picked.mode && picked.mode !== start.mode) choice.mode = picked.mode
+  if (attachments.length) choice.attachments = attachments
   return Object.keys(choice).length ? choice : undefined
 }
 

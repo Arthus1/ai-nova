@@ -539,6 +539,8 @@ button.link { background: none; border: 0; padding: 0; color: var(--gold); text-
   display: grid; gap: 0.5rem; background: var(--void); border-top: 1px solid var(--rim);
 }
 @media (max-width: 720px) { .thread-bar { bottom: -1.6rem; margin: auto -1rem -1.6rem; padding: 0.7rem 1rem 1.6rem; } }
+.thread-bar[data-dropping] { border-top: 1px dashed var(--gold); }
+.thread-bar .attach-list { max-width: 40rem; }
 .run-reply { display: flex; gap: 0.5rem; flex: 1; min-width: 16rem; max-width: 40rem; }
 .run-reply input, .new-run input, .new-run textarea, .new-run select {
   width: 100%; background: var(--dusk); border: 1px solid var(--rim-strong); border-radius: var(--radius); padding: 0.5rem 0.75rem;
