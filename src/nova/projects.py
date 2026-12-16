@@ -81,6 +81,9 @@ def _repo(raw: object) -> Repo:
     base = _text(raw.get("base"))
     if missing:  # save_project creates it, once the whole project is known to be good
         base = base or git(folder.anchor, "config", "init.defaultBranch").stdout.strip() or "main"
+        # "HEAD" and "@" mean the current commit to git; the check refuses the rest, also "-x"
+        if base in ("HEAD", "@") or git(folder.anchor, "check-ref-format", "--branch", base).returncode != 0:
+            raise ProjectError(f"{name}: {base!r} cannot be a branch name")
     elif not base:
         current = git(folder, "symbolic-ref", "--short", "HEAD")
         if current.returncode != 0:
@@ -95,15 +98,16 @@ def _repo(raw: object) -> Repo:
 def _create_missing(repos: list[dict]) -> None:
     """Make each folder that does not exist a new repo, or none of them. The empty first commit makes the
     base branch real: a run's worktree cannot start from a branch without one."""
+    missing = [(Path(r["path"]), r["base"]) for r in repos if not Path(r["path"]).exists()]
+    if len({folder.resolve() for folder, _ in missing}) != len(missing):
+        raise ProjectError("the same new folder is listed twice")
     made: list[Path] = []
-    for r in repos:
-        folder = Path(r["path"])
-        if folder.exists():
-            continue
+    # A folder before the ones inside it: making the inner one first would make the outer one a plain folder.
+    for folder, base in sorted(missing, key=lambda m: len(m[0].resolve().parts)):
         try:
             folder.mkdir(parents=True)
             made.append(folder)
-            done = git(folder, "init", "-q", "-b", r["base"])
+            done = git(folder, "init", "-q", "-b", base)
             if done.returncode == 0:
                 done = git(folder, "-c", "user.name=NOVA", "-c", "user.email=nova@localhost", "commit", "-q",
                            "--no-gpg-sign", "--allow-empty", "-m", "Start")
