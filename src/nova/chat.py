@@ -175,11 +175,20 @@ def clock_line(now: datetime) -> str:
     return f"Now: {now:%A} {now.day} {now:%B %Y, %H:%M %Z}".rstrip()
 
 
-def _user_message(hits: list[Hit], question: str, now: datetime | None = None) -> str:
+def _user_message(hits: list[Hit], question: str, now: datetime | None = None,
+                  vault_dir: Path | None = None) -> str:
     clock = f"{clock_line(now)}\n\n" if now else ""
     if not hits:
         return clock + question
-    notes = "\n\n".join(f"{_label(hit)}\n{hit.excerpt}" for hit in hits)
+    blocks = []
+    for hit in hits:
+        lines = [_label(hit)]
+        if hit.kind == "note" and hit.path:
+            location = vault_dir / hit.path if vault_dir is not None else Path(hit.path)
+            lines.append(f"File: {location}")
+        lines.append(hit.excerpt)
+        blocks.append("\n".join(lines))
+    notes = "\n\n".join(blocks)
     return f"{clock}Notes:\n{notes}\n\nQuestion: {question}"
 
 
@@ -194,10 +203,12 @@ def clean_smalltalk(answer: str) -> str:
 
 
 def build_messages(persona: str, history: list[tuple[str, str]], hits: list[Hit],
-                   question: str, budget: int, now: datetime | None = None) -> tuple[list[dict], list[Hit]]:
+                   question: str, budget: int, now: datetime | None = None,
+                   vault_dir: Path | None = None) -> tuple[list[dict], list[Hit]]:
     """Persona first (identical every turn), then history, then the clock, notes and the question.
 
     To fit the budget, the lowest-ranked notes go first, then the oldest exchanges.
+    `vault_dir` turns a note's vault-relative path into the full path of the file.
     """
     history = list(history)
     kept = list(hits)
@@ -207,7 +218,7 @@ def build_messages(persona: str, history: list[tuple[str, str]], hits: list[Hit]
         for asked, answered in history:
             messages.append({"role": "user", "content": asked})
             messages.append({"role": "assistant", "content": answered})
-        messages.append({"role": "user", "content": _user_message(kept, question, now)})
+        messages.append({"role": "user", "content": _user_message(kept, question, now, vault_dir)})
         return messages
 
     def size(messages: list[dict]) -> int:
@@ -443,14 +454,24 @@ async def run_turn(deps: Deps, conversation_id: str | None, text: str,
         timings["retrieve_ms"] = _ms(started)
         messages, kept = build_messages(
             load_persona(), _history(deps.db, conversation_id, deps.cfg.history_turns),
-            hits, text, deps.cfg.prompt_budget, deps.now(),
+            hits, text, deps.cfg.prompt_budget, deps.now(), deps.cfg.vault_dir,
         )
         timings["trimmed"] = len(hits) - len(kept)
         sources = [hit.node_id for hit in kept]
         route_name = "chat" if kept else "smalltalk"
         yield "route", {"route": route_name}
         if kept:
-            yield "sources", {"ids": sources, "scope": scope}
+            notes = []
+            for hit in kept:
+                if hit.kind != "note":
+                    continue
+                detail = deps.index.node(hit.node_id)
+                notes.append({
+                    "id": hit.node_id,
+                    "title": hit.title,
+                    "open_url": None if detail is None else detail["open_url"],
+                })
+            yield "sources", {"ids": sources, "scope": scope, "notes": notes}
 
         brain = deps.shelf.get()
         timings["model"] = brain.model

@@ -69,8 +69,11 @@ export function App() {
   const [shownConversation, setShownConversation] = useState<string | null>(null)
   const [online, setOnline] = useState(true)
   const [drafts, setDrafts] = useState(0)
-  // every visit starts on AI Brain: the whole vault is a choice made per question
+  // starts as the value in nova.toml; the chat switch can use the other choice for this visit
   const [scope, setScope] = useState<Scope>('brain')
+  const [savedScope, setSavedScope] = useState<Scope>('brain')
+  const [scopeError, setScopeError] = useState<string | null>(null)
+  const scopeTouched = useRef(false)
   // Backlog's Start a run: the run form opens with this prompt
   const [runDraft, setRunDraft] = useState<string | null>(null)
   // Kitchen's open recipe; `#kitchen/recipe/<id>` links to it
@@ -198,6 +201,34 @@ export function App() {
   useEffect(() => {
     refreshBrain()
   }, [refreshBrain])
+
+  useEffect(() => {
+    api.chatScope().then(
+      (saved) => {
+        setSavedScope(saved.scope)
+        if (!scopeTouched.current) setScope(saved.scope)
+      },
+      () => setScopeError('Could not read the saved search setting.'),
+    )
+  }, [])
+
+  const chooseScope = (next: Scope) => {
+    scopeTouched.current = true
+    setScope(next)
+    setScopeError(null)
+  }
+
+  const saveScope = async (next: Scope) => {
+    try {
+      const saved = await api.saveChatScope(next)
+      scopeTouched.current = true
+      setSavedScope(saved.scope)
+      setScope(saved.scope)
+      setScopeError(null)
+    } catch (e) {
+      setScopeError(e instanceof Error ? e.message : 'Could not save the search setting.')
+    }
+  }
 
   const openNode = useCallback((id: string, fly = true) => {
     api.node(id).then(setSelected, () => setSelected(null))
@@ -549,10 +580,13 @@ export function App() {
             onStop={stop}
             onFocus={wake}
             scope={scope}
+            savedScope={savedScope}
             vaultNotes={graph?.vault?.notes ?? 0}
             excluded={graph?.vault?.excluded ?? []}
             warning={scopeWarning(scope, brain?.where)}
-            onScope={setScope}
+            scopeError={scopeError}
+            onScope={chooseScope}
+            onSaveScope={() => void saveScope(scope)}
           />
           {conversationId && !busy && (
             <button
@@ -651,6 +685,9 @@ export function App() {
             menu={prefs.menu}
             onTheme={(id) => setPrefs((p) => ({ ...p, theme: id }))}
             onMenu={(menu) => setPrefs((p) => ({ ...p, menu }))}
+            noteScope={savedScope}
+            noteError={scopeError}
+            onNoteScope={(next) => void saveScope(next)}
           />
         </main>
       )}
@@ -678,7 +715,7 @@ export function App() {
             </section>
           )}
           <LastTurn timings={turn.timings} />
-          <Sources ids={turn.sources} byId={byId} colorOf={colorOf} onOpen={(id) => { setRoom('brain'); openNode(id) }} />
+          <Sources ids={turn.sources} notes={turn.sourceNotes} byId={byId} colorOf={colorOf} onOpen={(id) => { setRoom('brain'); openNode(id) }} />
           <Legend nodes={nodes} colorOf={colorOf} only={only} onOnly={setOnly} />
         </div>
       </RightRail>

@@ -15,6 +15,11 @@ export function AnswerCard({ turn, onDismiss, onOpenRun }: Props) {
         </button>
       </header>
       {turn.answer && <p className="answer-text">{turn.answer}</p>}
+      {turn.sourceNotes.filter((note) => note.open_url).map((note) => (
+        <p key={note.id} className="answer-receipt">
+          <a href={note.open_url ?? undefined}>Open {note.title} in Obsidian</a>
+        </p>
+      ))}
       {waiting && !turn.answer && (
         <p className="answer-wait">{turn.phase === 'finding' ? 'Looking through your notes' : 'Thinking'}</p>
       )}

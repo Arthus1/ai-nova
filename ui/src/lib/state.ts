@@ -14,12 +14,16 @@ export const PHASE_WORDS: Record<Phase, string> = {
   error: 'Stopped on an error',
 }
 
+export type SourceNote = { id: string; title: string; open_url: string | null }
+
 export type TurnState = {
   phase: Phase
   question: string
   answer: string
   route: string | null
   sources: string[]
+  /** Notes the answer came from, with the link that opens each file in Obsidian. */
+  sourceNotes: SourceNote[]
   timings: Timings | null
   error: string | null
   receipt: { kind: string; id: string; backend?: string } | null
@@ -35,6 +39,7 @@ export const initialTurn: TurnState = {
   answer: '',
   route: null,
   sources: [],
+  sourceNotes: [],
   timings: null,
   error: null,
   receipt: null,
@@ -65,7 +70,11 @@ export function reduce(state: TurnState, action: Action): TurnState {
         case 'route':
           return { ...state, phase: 'thinking', route: action.data.route }
         case 'sources':
-          return { ...state, sources: action.data.ids }
+          return {
+            ...state,
+            sources: action.data.ids,
+            sourceNotes: Array.isArray(action.data.notes) ? action.data.notes : [],
+          }
         case 'token':
           return { ...state, phase: 'answering', answer: state.answer + action.data.text }
         case 'receipt':

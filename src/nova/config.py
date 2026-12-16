@@ -80,6 +80,10 @@ class Config:
     top_k: int = 6
     excerpt_chars: int = 700
     history_turns: int = 4
+    # where a new visit starts searching: "brain" (AI Brain) or "vault" (every indexed note)
+    chat_scope: str = "brain"
+    # the nova.toml this process loaded; None when the process was given a Config with no file
+    config_path: Path | None = None
     # the LAN listener: HTTPS with NOVA's own CA, a password login for everything (see remote design)
     remote_enabled: bool = False
     remote_bind: str = "0.0.0.0"
@@ -287,6 +291,12 @@ def load_config(path: Path | None = None) -> Config:
     for key in ("prompt_budget", "top_k", "excerpt_chars", "history_turns"):
         if key in chat:
             values[key] = int(chat[key])
+    if "scope" in chat:
+        scope = str(chat["scope"])
+        if scope not in ("brain", "vault"):
+            raise ValueError(f'chat.scope must be "brain" or "vault", got {chat["scope"]!r}')
+        values["chat_scope"] = scope
+    values["config_path"] = path
 
     values["known_questions"] = tuple(
         (str(entry["ask"]), tuple(str(n) for n in entry.get("notes", ())), str(entry.get("scope", "brain")))
@@ -435,3 +445,83 @@ def load_config(path: Path | None = None) -> Config:
             f"{', '.join(cfg.claude_models)}"
         )
     return cfg
+
+
+def _section_name(line: str) -> str | None:
+    """The name of a `[table]` or `[[array]]` header, or None for an ordinary line."""
+    stripped = line.strip()
+    if not stripped.startswith("[") or not stripped.endswith("]"):
+        return None
+    return stripped.strip("[]").strip()
+
+
+def write_chat_scope(path: Path, scope: str) -> None:
+    """Set `[chat] scope` in an existing nova.toml and leave every other line alone."""
+    if scope not in ("brain", "vault"):
+        raise ValueError(f'chat.scope must be "brain" or "vault", got {scope!r}')
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    chat_start = None
+    chat_end = len(lines)
+    for index, line in enumerate(lines):
+        name = _section_name(line)
+        if name is None:
+            continue
+        if name == "chat" and chat_start is None:
+            chat_start = index
+        elif chat_start is not None:
+            chat_end = index
+            break
+    new_line = f'scope = "{scope}"'
+    if chat_start is None:
+        if lines and lines[-1].strip():
+            lines.append("")
+        lines.extend(["[chat]", new_line])
+    else:
+        replaced = False
+        for index in range(chat_start + 1, chat_end):
+            stripped = lines[index].strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if stripped.split("=", 1)[0].strip() == "scope":
+                lines[index] = new_line
+                replaced = True
+                break
+        if not replaced:
+            lines.insert(chat_start + 1, new_line)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def write_vault_whole(path: Path, enabled: bool) -> None:
+    """Set `[vault] whole` and leave every other line alone."""
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    start = None
+    end = len(lines)
+    for index, line in enumerate(lines):
+        name = _section_name(line)
+        if name is None:
+            continue
+        if name == "vault" and start is None:
+            start = index
+        elif start is not None:
+            end = index
+            break
+    new_line = "whole = true" if enabled else "whole = false"
+    if start is None:
+        if lines and lines[-1].strip():
+            lines.append("")
+        lines.extend(["[vault]", new_line])
+    else:
+        replaced = False
+        for index in range(start + 1, end):
+            stripped = lines[index].strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if stripped.split("=", 1)[0].strip() == "whole":
+                lines[index] = new_line
+                replaced = True
+                break
+        if not replaced:
+            lines.insert(start + 1, new_line)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")

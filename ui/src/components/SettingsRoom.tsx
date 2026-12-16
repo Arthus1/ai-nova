@@ -2,12 +2,16 @@ import { useEffect, useState } from 'react'
 import { sessionApi, type Me } from '../lib/session'
 import { voiceApi, voiceLabel, voiceLine, type VoiceChoices, type VoiceLang, type VoiceStatus } from '../lib/voice'
 import { THEMES, type Menu, type Theme } from '../lib/themes'
+import type { Scope } from '../lib/scope'
 
 type Props = {
   theme: string
   menu: Menu
   onTheme(id: string): void
   onMenu(menu: Menu): void
+  noteScope: Scope
+  noteError: string | null
+  onNoteScope(scope: Scope): void
 }
 
 /** A small picture of the theme: its background, a panel, text, the accent and a few graph colours. */
@@ -59,13 +63,29 @@ function ThemeGroup({ title, family, current, onTheme }: { title: string; family
   )
 }
 
-export function SettingsRoom({ theme, menu, onTheme, onMenu }: Props) {
+export function SettingsRoom({ theme, menu, onTheme, onMenu, noteScope, noteError, onNoteScope }: Props) {
   return (
     <div className="settings">
       <header>
         <h1>Settings</h1>
-        <p>Saved in this browser. A theme changes every colour, the 3D brain included.</p>
+        <p>Theme and menu stay in this browser. Notes search is written to the configuration file.</p>
       </header>
+
+      <section className="settings-group">
+        <h2>Notes search</h2>
+        <p>Where a new visit starts. The chat can use the other choice for this visit, or save that choice back here.</p>
+        <div className="settings-choice" role="radiogroup" aria-label="Notes search">
+          <button type="button" role="radio" aria-checked={noteScope === 'brain'} onClick={() => onNoteScope('brain')}>
+            <b>AI Brain</b>
+            <span>The AI Brain folder, remembered facts, and skills</span>
+          </button>
+          <button type="button" role="radio" aria-checked={noteScope === 'vault'} onClick={() => onNoteScope('vault')}>
+            <b>Whole vault</b>
+            <span>Every note in the vault. Saving this indexes folders outside AI Brain.</span>
+          </button>
+        </div>
+        {noteError && <p className="composer-warning">{noteError}</p>}
+      </section>
 
       <ThemeGroup title="Inspired by science fiction" family="inspired" current={theme} onTheme={onTheme} />
       <ThemeGroup title="Free choice" family="free" current={theme} onTheme={onTheme} />

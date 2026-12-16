@@ -202,6 +202,8 @@ async def test_chat_turn_events(corpus_cfg):
     assert names(evts) == ["conversation", "route", "sources", "token", "token", "done"]
     assert payload(evts, "route") == {"route": "chat"}
     assert payload(evts, "sources")["ids"][0] == "note:Notes/backup-drive.md"
+    assert payload(evts, "sources")["notes"][0]["open_url"].startswith("obsidian://open?vault=")
+    assert "backup-drive.md" in payload(evts, "sources")["notes"][0]["open_url"]
     done = payload(evts, "done")
     assert done["prompt_tokens"] == 47 and done["output_tokens"] == 2
     assert done["model"] == "fake:1" and done["trimmed"] == 0
@@ -221,7 +223,7 @@ async def test_notes_reach_the_brain(corpus_cfg):
     await events(make_deps(corpus_cfg, brain), "where do backups go?")
     messages, num_predict = brain.calls[0]
     assert messages[0]["content"] == load_persona()
-    assert 'Note "backup-drive":\nBackups go' in messages[-1]["content"]
+    assert f'Note "backup-drive":\nFile: {corpus_cfg.vault_dir / "Notes/backup-drive.md"}\nBackups go' in messages[-1]["content"]
     assert messages[-1]["content"].rstrip().endswith("Question: where do backups go?")
     assert num_predict == 300
 

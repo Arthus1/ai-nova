@@ -11,8 +11,9 @@
 # include = ["AI Brain"]                # folders under dir to index; nothing else is read
 # navigation = ["hot.md", "_index.md", "_topics.md", "log.md"]
 #                                       # catch-all notes: searchable, but never the measure of "on topic"
-# whole = false                         # true: also index the rest of the vault, for the chat's "Whole vault"
-#                                       # switch (the graph and the default chat stay on `include`)
+# whole = false                         # true: also index the rest of the vault. Saving "Whole vault"
+#                                       # as the chat default sets this. The graph stays on `include`
+#                                       # until a question uses Whole vault.
 # exclude = ["Work", "Private"]         # folders under dir that are never read, with or without whole
 
 [memory]
@@ -24,6 +25,9 @@
 # top_k = 6                   # notes sent with a question
 # excerpt_chars = 700
 # history_turns = 4
+# scope = "brain"             # brain | vault. A new visit starts here. The chat can use the other
+#                             # choice for one visit, or save that choice back into this file.
+#                             # vault searches notes outside AI Brain only when vault.whole is true.
 
 [brain]
 # boot = "ollama:qwen3.5:9b"  # the brain NOVA starts on: "ollama:<model>" or "claude:<model>".

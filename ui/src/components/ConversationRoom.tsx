@@ -193,9 +193,12 @@ export function ConversationRoom({ activeId, showId, onShown, onContinue, onOpen
                 <p className="transcript-sources">
                   <span>From</span>
                   {turn.sources.map((s) => (
-                    <button key={s.id} type="button" disabled={s.kind === 'gone'} onClick={() => onOpenNode(s.id)}>
-                      {s.title}
-                    </button>
+                    <span key={s.id} className="transcript-source">
+                      <button type="button" disabled={s.kind === 'gone'} onClick={() => onOpenNode(s.id)}>
+                        {s.title}
+                      </button>
+                      {s.open_url && <a href={s.open_url}>Open in Obsidian</a>}
+                    </span>
                   ))}
                 </p>
               )}

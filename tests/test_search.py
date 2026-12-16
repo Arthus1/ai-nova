@@ -122,6 +122,20 @@ def test_a_catch_all_note_can_still_be_a_source(index, corpus_cfg):
     assert titles(index.search("zebra crossing")) == ["hot"]
 
 
+def test_common_words_do_not_hide_the_note_with_the_rare_words(index, corpus_cfg):
+    for n in range(22):
+        write(corpus_cfg.vault_dir / "Notes" / f"common-{n}.md",
+              "The vault file link stores information in a markdown file.\n")
+    write(corpus_cfg.vault_dir / "Notes" / "Nova test report.md",
+          "Capital of Poland — Warsaw (Warszawa).\n")
+    index.refresh()
+    hits = index.search(
+        "What is the capital of poland? Also show me the link to the vault file where the information was stored")
+    assert [h.title for h in hits] == ["Nova test report"]
+    assert hits[0].path == "Notes/Nova test report.md"
+    assert "Warsaw" in hits[0].excerpt
+
+
 # -- the passage sent to the model ----------------------------------------
 
 def test_excerpt_is_the_passage_that_covers_the_question(index, corpus_cfg):

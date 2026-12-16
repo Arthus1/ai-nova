@@ -42,6 +42,11 @@ QUESTION_CHARS = 400
 # A note must cover at least this share of the words the best note covers.
 COVERAGE = 0.6
 CANDIDATES = 60
+# A word found in this many notes, or in this share of the index, is too common to
+# decide what the question is about. "file" and "vault" are in hundreds of notes;
+# they must not hide the note that holds the rare words.
+COMMON_TERM_NOTES = 20
+COMMON_TERM_SHARE = 0.05
 
 STOP_WORDS = frozenset(
     """
@@ -122,6 +127,7 @@ class Hit:
     title: str
     excerpt: str
     score: float
+    path: str = ""
 
 
 class Index:
@@ -293,12 +299,15 @@ class Index:
         outside = self._outside()
         if node_id not in outside:  # an AI Brain note's neighbours are AI Brain's, as in the graph
             neighbours = [n for n in neighbours if n["id"] not in outside]
+        body_row = self.db.execute(
+            "SELECT body FROM nodes_fts WHERE node_id = ?", (node_id,)).fetchone()
         return {
             "id": row["id"],
             "kind": row["kind"],
             "group": row["grp"],
             "title": row["title"],
             "excerpt": row["excerpt"],
+            "body": body_row["body"] if body_row else row["excerpt"],
             "path": row["path"],
             "open_url": self._open_url(row["path"]),
             "degree": len(neighbours),
@@ -310,15 +319,18 @@ class Index:
 
         BM25 alone rewards one rare incidental word ("today", "joke"), which turns
         small talk into a search. So: count the distinct words each node covers.
+        A word that is in a large share of the index ("file", "vault") does not
+        count toward that bar, or it hides the note that holds the rare words.
         """
         covered: dict[str, int] = {}
         in_title: set[str] = set()
-        known_terms = 0
+        per_term: dict[str, list[str]] = {}
         for term in terms:
             ids = [row[0] for row in self.db.execute(
                 "SELECT node_id FROM nodes_fts WHERE nodes_fts MATCH ?", (f'"{term}"',)) if row[0] not in hidden]
-            if ids:
-                known_terms += 1
+            if not ids:
+                continue
+            per_term[term] = ids
             for node_id in ids:
                 covered[node_id] = covered.get(node_id, 0) + 1
             in_title.update(row[0] for row in self.db.execute(
@@ -326,6 +338,21 @@ class Index:
                 if row[0] not in hidden)
         if not covered:
             return set()
+        total = self.db.execute("SELECT COUNT(*) FROM nodes").fetchone()[0]
+        common_at = max(COMMON_TERM_NOTES, math.ceil(total * COMMON_TERM_SHARE))
+        distinctive = [term for term, ids in per_term.items() if len(ids) < common_at]
+        if distinctive and len(distinctive) < len(per_term):
+            covered = {}
+            in_title = set()
+            for term in distinctive:
+                for node_id in per_term[term]:
+                    covered[node_id] = covered.get(node_id, 0) + 1
+                in_title.update(row[0] for row in self.db.execute(
+                    "SELECT node_id FROM nodes_fts WHERE nodes_fts MATCH ?", (f'title : "{term}"',))
+                    if row[0] not in hidden)
+            known_terms = len(distinctive)
+        else:
+            known_terms = len(per_term)
         if known_terms <= 1:
             return set(covered)
         # a cache or index note mentions everything, so it must not set the bar
@@ -416,29 +443,30 @@ class Index:
             for f in folders:
                 params += [f, len(f) + 1, f + "/"]
         rows = self.db.execute(
-            "SELECT n.id, n.kind, n.title, nodes_fts.body AS body, "
+            "SELECT n.id, n.kind, n.title, n.path, nodes_fts.body AS body, "
             "-bm25(nodes_fts, ?, ?) AS score "
             "FROM nodes_fts JOIN nodes n ON n.id = nodes_fts.node_id "
             f"WHERE nodes_fts MATCH ?{where} ORDER BY score DESC LIMIT ?",
             (TITLE_WEIGHT, BODY_WEIGHT, " OR ".join(f'"{t}"' for t in terms), *params, CANDIDATES),
         ).fetchall()
         chosen = [
-            (row["id"], row["kind"], row["title"], row["body"], row["score"]) for row in rows
+            (row["id"], row["kind"], row["title"], row["body"], row["score"], row["path"] or "")
+            for row in rows
             if row["id"] in relevant and row["id"] not in named and row["score"] >= MIN_SCORE
         ]
         top = chosen[0][4] if chosen else MIN_SCORE
         first = []
         for rank, node_id in enumerate(named):
             row = self.db.execute(
-                "SELECT n.id, n.kind, n.title, nodes_fts.body AS body FROM nodes n "
+                "SELECT n.id, n.kind, n.title, n.path, nodes_fts.body AS body FROM nodes n "
                 "JOIN nodes_fts ON nodes_fts.node_id = n.id WHERE n.id = ?", (node_id,)).fetchone()
             if row:
                 # a named note outranks everything; its score only has to say so
                 first.append((row["id"], row["kind"], row["title"], row["body"],
-                              top + len(named) - rank))
+                              top + len(named) - rank, row["path"] or ""))
         return [
-            Hit(node_id, kind, title, best_passage(body, terms, self.cfg.excerpt_chars), score)
-            for node_id, kind, title, body, score in (first + chosen)[:limit]
+            Hit(node_id, kind, title, best_passage(body, terms, self.cfg.excerpt_chars), score, path)
+            for node_id, kind, title, body, score, path in (first + chosen)[:limit]
         ]
 
     def _open_url(self, path: str | None) -> str | None:

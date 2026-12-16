@@ -106,12 +106,14 @@ export function LastTurn({ timings }: { timings: Timings | null }) {
 
 type SourcesProps = {
   ids: string[]
+  notes: { id: string; title: string; open_url: string | null }[]
   byId: Map<string, GraphNode>
   colorOf: ColorOf
   onOpen(id: string): void
 }
 
-export function Sources({ ids, byId, colorOf, onOpen }: SourcesProps) {
+export function Sources({ ids, notes, byId, colorOf, onOpen }: SourcesProps) {
+  const openOf = new Map(notes.map((note) => [note.id, note.open_url]))
   return (
     <section className="rail-section" aria-label="Sources of the answer">
       <h2>Sources</h2>
@@ -119,6 +121,7 @@ export function Sources({ ids, byId, colorOf, onOpen }: SourcesProps) {
         <ol className="sources">
           {ids.map((id) => {
             const node = byId.get(id)
+            const openUrl = openOf.get(id)
             return (
               <li key={id}>
                 <button type="button" onClick={() => onOpen(id)}>
@@ -126,6 +129,11 @@ export function Sources({ ids, byId, colorOf, onOpen }: SourcesProps) {
                   <span className="source-title">{node?.title ?? vaultTitle(id)}</span>
                   <span className="source-kind">{node ? KIND_WORDS[node.kind]?.[0] : id.startsWith('note:') ? 'vault note' : ''}</span>
                 </button>
+                {openUrl && (
+                  <a className="source-open" href={openUrl}>
+                    Open in Obsidian
+                  </a>
+                )}
               </li>
             )
           })}

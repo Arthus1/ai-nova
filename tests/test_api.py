@@ -161,7 +161,9 @@ def test_conversations_roundtrip(client):
     detail = client.get(f"/api/conversations/{conv}").json()
     first = detail["turns"][0]
     assert first["question"] == "where do backups go?" and first["answer"] == "An answer."
-    assert first["sources"][0] == {"id": "note:Notes/backup-drive.md", "title": "backup-drive", "kind": "note"}
+    assert first["sources"][0]["id"] == "note:Notes/backup-drive.md"
+    assert first["sources"][0]["title"] == "backup-drive"
+    assert first["sources"][0]["open_url"] == "obsidian://open?vault=corpus&file=Notes%2Fbackup-drive.md"
     assert first["status"] == "ok" and first["timings"]["prompt_tokens"] == 47
     assert client.get("/api/conversations/nope").status_code == 404
 

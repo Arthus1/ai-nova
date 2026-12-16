@@ -15,8 +15,8 @@ describe('turn state', () => {
     expect(s.phase).toBe('finding')
     s = run([{ type: 'event', name: 'route', data: { route: 'chat' } }], s)
     expect([s.phase, s.route]).toEqual(['thinking', 'chat'])
-    s = run([{ type: 'event', name: 'sources', data: { ids: ['note:a'] } }], s)
-    expect([s.phase, s.sources]).toEqual(['thinking', ['note:a']])
+    s = run([{ type: 'event', name: 'sources', data: { ids: ['note:a'], notes: [{ id: 'note:a', title: 'A', open_url: 'obsidian://open?vault=v&file=a.md' }] } }], s)
+    expect([s.phase, s.sources, s.sourceNotes[0]?.open_url]).toEqual(['thinking', ['note:a'], 'obsidian://open?vault=v&file=a.md'])
     s = run([
       { type: 'event', name: 'token', data: { text: 'To the ' } },
       { type: 'event', name: 'token', data: { text: 'USB drive.' } },

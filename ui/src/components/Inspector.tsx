@@ -23,7 +23,7 @@ export function Inspector({ node, colorOf, onOpen, onClose }: Props) {
         </button>
       </header>
       <h2>{node.title}</h2>
-      <p className="inspector-text">{node.excerpt || 'This one has no text.'}</p>
+      <p className="inspector-text">{node.body || node.excerpt || 'This one has no text.'}</p>
       {node.open_url && (
         <a className="inspector-open" href={node.open_url}>
           Open in Obsidian

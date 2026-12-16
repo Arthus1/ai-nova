@@ -12,9 +12,11 @@ export type Graph = {
   /** Notes outside AI Brain: searchable with the Whole vault switch, never drawn. */
   vault?: { notes: number; excluded: string[] }
 }
-export type Neighbour = { id: string; title: string; kind: string }
+export type Neighbour = { id: string; title: string; kind: string; open_url?: string | null }
 export type NodeDetail = GraphNode & {
   excerpt: string
+  /** The whole indexed note. The excerpt is the short passage used in search. */
+  body?: string
   path: string | null
   open_url: string | null
   neighbours: Neighbour[]
@@ -83,6 +85,8 @@ export const api = {
   graph: (scope: 'brain' | 'vault' = 'brain') => call<Graph>(`/api/graph?scope=${scope}`),
   node: (id: string) => call<NodeDetail>(`/api/node?id=${encodeURIComponent(id)}`),
   brain: () => call<BrainInfo>('/api/brain'),
+  chatScope: () => call<{ scope: 'brain' | 'vault' }>('/api/chat/scope'),
+  saveChatScope: (scope: 'brain' | 'vault') => call<{ scope: 'brain' | 'vault' }>('/api/chat/scope', { scope }),
   switchBrain: (id: string) => call<BrainInfo>('/api/brain', { id }),
   loadBrain: () => call<BrainInfo>('/api/brain/load', {}),
   conversations: () => call<ConversationSummary[]>('/api/conversations'),

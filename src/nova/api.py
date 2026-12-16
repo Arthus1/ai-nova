@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 import asyncio
 import shutil
 import time
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -23,7 +24,7 @@ from .runner import record_receipt
 from .brain import BrainError, Shelf
 from .chat import (CONVERSATION_SOURCES, SCOPES, Deps, delete_conversations, deletable_conversations, run_turn,
                    without_chat_prefix)
-from .config import Config
+from .config import Config, write_chat_scope, write_vault_whole
 from .index import Index
 from .memapi import ensure_token, token_ok
 from .memory import remember
@@ -281,6 +282,35 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
     async def refresh():
         return index.refresh()
 
+    saved_scope = {"scope": cfg.chat_scope if cfg.chat_scope in ("brain", "vault") else "brain"}
+
+    @app.get("/api/chat/scope")
+    async def chat_scope():
+        return {"scope": saved_scope["scope"]}
+
+    @app.post("/api/chat/scope")
+    async def save_chat_scope(request: Request):
+        body = await _body(request)
+        if body is None:
+            return _error(400, "the body must be a JSON object")
+        scope = body.get("scope")
+        if scope not in ("brain", "vault"):
+            return _error(400, 'scope must be "brain" or "vault"')
+        if cfg.config_path is None:
+            return _error(400, "no configuration file to write")
+        try:
+            write_chat_scope(cfg.config_path, scope)
+            if scope == "vault":
+                write_vault_whole(cfg.config_path, True)
+                widened = replace(index.cfg, vault_whole=True)
+                index.cfg = widened
+                deps.cfg = widened
+                index.refresh()
+        except OSError as exc:
+            return _error(500, f"could not write the configuration file: {exc}")
+        saved_scope["scope"] = scope
+        return {"scope": scope}
+
     @app.post("/api/chat")
     async def chat(request: Request):
         body = await _body(request)
@@ -297,7 +327,7 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
         conversation_id = body.get("conversation_id")
         if not isinstance(conversation_id, str):
             conversation_id = None
-        scope = body.get("scope", "brain")
+        scope = body.get("scope", saved_scope["scope"])
         if scope not in SCOPES:
             return _error(400, f"scope must be one of: {', '.join(SCOPES)}")
         source = body.get("source", "you")
@@ -392,10 +422,15 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
                               (conversation_id,)):
             sources = []
             for node_id in json.loads(row["sources"]):
-                found = db.execute("SELECT id, title, kind FROM nodes WHERE id = ?",
+                found = db.execute("SELECT id, title, kind, path FROM nodes WHERE id = ?",
                                    (node_id,)).fetchone()
-                sources.append(dict(found) if found
-                               else {"id": node_id, "title": node_id, "kind": "gone"})
+                if found is None:
+                    sources.append({"id": node_id, "title": node_id, "kind": "gone", "open_url": None})
+                else:
+                    sources.append({
+                        "id": found["id"], "title": found["title"], "kind": found["kind"],
+                        "open_url": index._open_url(found["path"]) if found["kind"] == "note" else None,
+                    })
             turns.append({
                 "id": row["id"], "route": row["route"], "question": row["question"],
                 "answer": row["answer"], "sources": sources,

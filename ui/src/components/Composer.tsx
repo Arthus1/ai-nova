@@ -9,12 +9,17 @@ type Props = {
   onSend(text: string, mode?: 'ask' | 'run'): void
   onStop(): void
   onFocus(): void
-  /** What a question searches; the switch shows only when the rest of the vault is indexed. */
+  /** What this visit searches. Changing it does not write the configuration file. */
   scope: Scope
+  /** The value in nova.toml. A new visit starts here. */
+  savedScope: Scope
   vaultNotes: number
   excluded: string[]
   warning: string | null
   onScope(scope: Scope): void
+  /** Write the current choice into nova.toml so the next visit starts there. */
+  onSaveScope(): void
+  scopeError: string | null
   voiceReady: boolean
   /** A question that was spoken: App sends it and speaks the answer back. */
   onVoiceQuestion(text: string): void
@@ -27,7 +32,7 @@ type Props = {
 const MAX_RECORDING_S = 60
 
 export const Composer = forwardRef<HTMLInputElement, Props>(function Composer(
-  { busy, examples, runnerAlive, onSend, onStop, onFocus, scope, vaultNotes, excluded, warning, onScope, voiceReady, onVoiceQuestion, speaking, onStopSpeaking, speakError },
+  { busy, examples, runnerAlive, onSend, onStop, onFocus, scope, savedScope, vaultNotes, excluded, warning, onScope, onSaveScope, scopeError, voiceReady, onVoiceQuestion, speaking, onStopSpeaking, speakError },
   ref,
 ) {
   const [text, setText] = useState('')
@@ -214,25 +219,32 @@ export const Composer = forwardRef<HTMLInputElement, Props>(function Composer(
           </>
         )}
       </p>
-      {vaultNotes > 0 && (
-        <div className="composer-scope">
-          <div role="radiogroup" aria-label="What NOVA searches">
-            <button type="button" role="radio" aria-checked={scope === 'brain'} onClick={() => onScope('brain')}>
-              AI Brain
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={scope === 'vault'}
-              title={`AI Brain plus ${vaultNotes} more notes${excluded.length ? `; never read: ${excluded.join(', ')}` : ''}`}
-              onClick={() => onScope('vault')}
-            >
-              Whole vault
-            </button>
-          </div>
-          {warning && <p className="composer-warning">{warning}</p>}
+      <div className="composer-scope">
+        <div role="radiogroup" aria-label="What NOVA searches">
+          <button type="button" role="radio" aria-checked={scope === 'brain'} onClick={() => onScope('brain')}>
+            AI Brain
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={scope === 'vault'}
+            title={
+              vaultNotes > 0
+                ? `AI Brain plus ${vaultNotes} more notes${excluded.length ? `; never read: ${excluded.join(', ')}` : ''}`
+                : 'Folders outside AI Brain are not indexed yet. Save as default indexes them.'
+            }
+            onClick={() => onScope('vault')}
+          >
+            Whole vault
+          </button>
         </div>
-      )}
+        {scope !== savedScope && (
+          <button type="button" className="quiet" onClick={onSaveScope}>
+            Save as default
+          </button>
+        )}
+        {(warning || scopeError) && <p className="composer-warning">{scopeError ?? warning}</p>}
+      </div>
       {examples.length > 0 && (
         <p className="composer-examples">
           <span>Try</span>
