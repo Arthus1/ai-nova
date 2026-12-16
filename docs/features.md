@@ -53,6 +53,8 @@ and listen for "hey NOVA". Everything runs on your machine unless you pick a clo
   (poppler) so a model that can't read PDFs still has it. The runner deletes them once no run
   needs them: 14 days after the last run that used them ended, or a day after an upload that
   never made it into a run (removing a file from the form, or Cancel, deletes it at once).
+  When a conversation is passed on as text (another agent, or after its project change was merged),
+  the files of its earlier messages are named by path too.
 - **Projects** (Runs room, Projects tab). A project is several git repos that form one system (say
   a CLI, the API it reports to and a web app), with a few lines on how they fit together. A repo
   folder that does not exist yet is created when you save the project, as a git repo with one empty

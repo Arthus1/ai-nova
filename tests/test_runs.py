@@ -323,6 +323,45 @@ def test_conversation_handover(db):
     assert len(cut) < 1100 and "(start cut off)" in cut
 
 
+def _file(tmp_path, n, name, kind="image", **more):
+    path = tmp_path / name
+    path.write_text("the text of " + name)
+    return {"id": f"{n:016x}", "name": name, "kind": kind, "size": 9, "path": str(path), **more}
+
+
+def test_conversation_handover_names_the_earlier_files(db, tmp_path):
+    shot, note = _file(tmp_path, 1, "shot.png"), _file(tmp_path, 2, "n.md", kind="text")
+    pdf = _file(tmp_path, 3, "doc.pdf", kind="pdf", pages=2, text_path="/u/doc.pdf.txt")
+    gone = {**_file(tmp_path, 4, "old.png"), "path": str(tmp_path / "nowhere.png")}
+    a = runs.create_run(db, prompt="one", attachments=[shot, gone])
+    b = runs.create_run(db, prompt="two", attachments=[shot, note, pdf])  # shot.png again, as a restart keeps it
+    text = runs.conversation_handover([a, b])
+    record, files = text.split("--- files attached to the earlier messages ---\n")
+    assert "--- message 2 of 2: you ---\ntwo" in record
+    assert f'message 1: <attachment name="old.png" kind="image" path="{gone["path"]}" /> (the file is gone)' in files
+    assert f'message 2: <attachment name="shot.png" kind="image" path="{shot["path"]}" />' in files
+    assert text.count("shot.png\" kind") == 1
+    assert f'message 2: <attachment name="n.md" kind="text" path="{note["path"]}" />' in files
+    assert "the text of n.md" not in text  # by path only: the text would eat the room for the messages
+    assert 'pages="2"' in files and 'text="/u/doc.pdf.txt"' in files
+    assert text.endswith("--- the new message ---")
+    assert "files attached" not in runs.conversation_handover([runs.create_run(db, prompt="none")])
+
+
+def test_conversation_handover_keeps_the_files_of_messages_left_out(db, tmp_path):
+    a = runs.create_run(db, prompt="one " + "x" * 3000, attachments=[_file(tmp_path, 1, "first.png")])
+    b = runs.create_run(db, prompt="two " + "y" * 3000)
+    text = runs.conversation_handover([a, b], limit=4000)
+    assert "(1 earlier messages left out)" in text and "first.png" in text and len(text) < 4100
+
+
+def test_conversation_handover_limits_the_file_list(db, tmp_path):
+    made = [runs.create_run(db, prompt=f"p{i}", attachments=[_file(tmp_path, i, f"f{i:03}.png")]) for i in range(100)]
+    text = runs.conversation_handover(made, limit=4000)
+    assert "f099.png" in text and "f000.png" not in text and "older files left out)" in text
+    assert "p99" in text and len(text) < 4100
+
+
 def test_conversation_handover_caps_an_error(db):
     a = runs.create_run(db, prompt="one")
     runs.update_run(db, a.id, error="e" * 2000)
