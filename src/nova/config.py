@@ -133,7 +133,8 @@ class Config:
     codex_explicit: bool = False  # [codex] bin is set in nova.toml
     codex_models: tuple[str, ...] = ()  # empty: Codex picks its own default
     runs_max_parallel: int = 2
-    runs_timeout_minutes: int = 30
+    runs_timeout_minutes: int = 30  # without any step, the agent's or a sub-agent's
+    runs_max_minutes: int = 180  # the longest a run may take, however busy
     runs_loop_repeat: int = 3  # [runs] loop_repeat: same call this many times in a row is a loop (0 = off)
     # memory (Phase 3)
     memory_budget_chars: int = 600000
@@ -373,7 +374,7 @@ def load_config(path: Path | None = None) -> Config:
     for key in ("opencode_model", "claude_model"):
         if key in run_cfg:
             values[f"runs_{key}"] = str(run_cfg[key])
-    for key in ("max_parallel", "timeout_minutes"):
+    for key in ("max_parallel", "timeout_minutes", "max_minutes"):
         if key in run_cfg:
             values[f"runs_{key}"] = int(run_cfg[key])
 

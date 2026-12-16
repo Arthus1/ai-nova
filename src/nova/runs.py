@@ -191,6 +191,8 @@ def outcome(db: sqlite3.Connection, run: Run) -> dict:
     start, end = (datetime.fromisoformat(t) if t else None for t in (run.started_at, run.finished_at))
     calls = failed = 0
     for event in events_after(db, run.id, 0):
+        if event["data"].get("parent"):  # a sub-agent's step, not the run's own
+            continue
         calls += event["kind"] == "tool_start"  # opencode writes a start with every end, too
         failed += event["kind"] == "tool_end" and not event["data"].get("ok")
     return {"id": run.id, "status": run.status,

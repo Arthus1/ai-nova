@@ -40,6 +40,25 @@ describe('timelineFrom', () => {
     const items = timelineFrom([ev(1, 'tool_start', { id: 't1', tool: 'Bash', arg: 'ls' })], true)
     expect(items[0]).toMatchObject({ state: 'stopped' })
   })
+  it('puts what a subagent did and said under its Agent step', () => {
+    const items = timelineFrom([
+      ev(1, 'tool_start', { id: 'a1', tool: 'Agent', arg: 'Developer' }),
+      ev(2, 'text', { text: 'Laun' }),
+      ev(3, 'tool_start', { id: 't1', tool: 'Bash', arg: 'ls', parent: 'a1' }),
+      ev(4, 'text', { text: 'ched.' }),
+      ev(5, 'tool_end', { id: 't1', ok: true, result: 'a.md', parent: 'a1' }),
+      ev(6, 'text', { text: 'First.', parent: 'a1' }),
+      ev(7, 'text', { text: 'Report.', parent: 'a1' }),
+      ev(8, 'tool_end', { id: 'a1', ok: true, result: 'Report.' }),
+    ])
+    expect(items).toHaveLength(2)
+    expect(items[1]).toMatchObject({ kind: 'text', text: 'Launched.' })
+    expect(items[0]).toMatchObject({ tool: 'Agent', state: 'ok', children: [
+      { kind: 'tool', tool: 'Bash', state: 'ok', result: 'a.md' },
+      { kind: 'text', text: 'First.' },
+      { kind: 'text', text: 'Report.' },
+    ] })
+  })
   it('a failed tool says so', () => {
     const items = timelineFrom([
       ev(1, 'tool_start', { id: 't1', tool: 'Bash', arg: 'x' }),

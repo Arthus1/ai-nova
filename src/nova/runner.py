@@ -152,7 +152,7 @@ def sweep_orphans(db) -> int:
 
 class Runner:
     def __init__(self, cfg: Config, *, poll_s: float = 1.0, stall_s: dict | None = None,
-                 kill_grace_s: float = 10.0, timeout_s: float | None = None,
+                 kill_grace_s: float = 10.0, timeout_s: float | None = None, max_s: float | None = None,
                  drain_s: float = DRAIN_SECONDS, list_models: bool = True,
                  chores_every_s: float = CHORES_EVERY_S, jev=_REAL_JEV, notify=None):
         self.cfg = cfg
@@ -168,6 +168,7 @@ class Runner:
         self.stall_s = stall_s or {"opencode": 90.0, "ollama": 600.0}
         self.kill_grace_s = kill_grace_s
         self.timeout_s = timeout_s if timeout_s is not None else cfg.runs_timeout_minutes * 60
+        self.max_s = max_s if max_s is not None else max(cfg.runs_max_minutes * 60, self.timeout_s)
         self.drain_s = drain_s
         self.list_models = list_models
         self.db = open_db(cfg.db_path)
@@ -333,7 +334,7 @@ class Runner:
         for event in events[-60:]:
             data, kind = event["data"], event["kind"]
             if kind == "text":
-                lines.append(data.get("text", ""))
+                lines.append(("[subagent] " if data.get("parent") else "") + data.get("text", ""))
             elif kind == "tool_start":
                 lines.append(f"[{data.get('tool')}] {data.get('arg') or ''}".strip())
             elif kind == "tool_end":
@@ -532,7 +533,7 @@ class Runner:
             stall_kind = "ollama" if model.startswith("ollama/") else "opencode"
             stall = self.stall_s[stall_kind]
         parser = StreamParser(backend)
-        started = last_flush = time.monotonic()
+        started = last_flush = last_step = time.monotonic()
         first_output: float | None = None
         text = ""
         with open(run_dir / "raw.jsonl", "a", encoding="utf-8") as raw:
@@ -552,6 +553,10 @@ class Runner:
                     if decoded.strip() and first_output is None:
                         first_output = now
                     for kind, data in parser.feed(decoded):
+                        last_step = now
+                        if data.get("parent"):  # a sub-agent's: it can come in the middle of the agent's own words
+                            runs.append_event(self.db, run.id, kind, data)
+                            continue
                         if kind == "text":
                             text += data["text"]
                             continue
@@ -567,11 +572,13 @@ class Runner:
                     runs.update_run(self.db, run.id, output=parser.text, tool_count=parser.tool_count,
                                     session_id=parser.session_id or run.session_id)
                 # only a run that never says anything is stuck: opencode reports a tool when it
-                # ends, so a long command is silent too (the overall timeout covers that)
+                # ends, so a long command is silent too (the timeout covers that)
                 if stall is not None and first_output is None and now - started > stall:
                     self._kill(run.id, "stall")
-                if now - started > self.timeout_s:
+                if now - last_step > self.timeout_s:
                     self._kill(run.id, "timeout")
+                if now - started > self.max_s:
+                    self._kill(run.id, "max")
                 # opencode logs the free usage limit to stderr and then hangs, even mid-run:
                 # stop it at once so the run fails over instead of waiting for the timeout
                 if backend == "opencode" and now - err_checked > ERR_CHECK_S:
@@ -596,9 +603,14 @@ class Runner:
             kind = "ollama" if model.startswith("ollama/") else "opencode"
             return Attempt("error", f"opencode produced no output for {stall:g} s ({STALL_HINTS[kind]}).",
                            summary, stderr, stalled=True)
-        if reason == "timeout":
-            return Attempt("error", f"Stopped after {human_duration(self.timeout_s)}.", summary, stderr,
-                           timed_out=True)
+        if reason in ("timeout", "max"):
+            if parser.answered and not summary.error:  # only something it left running kept it open
+                self._notes(run.id, ["The agent had answered, but a command it started was still running in the "
+                                     "background: NOVA stopped it."])
+                return Attempt("finished", None, summary, stderr)
+            said = (f"Stopped after {human_duration(self.timeout_s)} without any step." if reason == "timeout" else
+                    f"Stopped after {human_duration(self.max_s)}, the longest a run may take ([runs] max_minutes).")
+            return Attempt("error", said, summary, stderr, timed_out=True)
         if code == 0 and not summary.error:
             return Attempt("finished", None, summary, stderr)
         error = auth_error(backend, f"{summary.error or ''}\n{stderr}") \

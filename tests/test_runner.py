@@ -251,6 +251,57 @@ async def test_timeout(cfg, db, agents):
     assert done.status == "error" and done.error.startswith("Stopped after")
 
 
+def subagent_steps(n):
+    return [{"type": "assistant", "session_id": "sess-1", "parent_tool_use_id": "a1", "message": {"id": f"s{i}", "content": [
+        {"type": "tool_use", "id": f"w{i}", "name": "Write", "input": {"file_path": f"f{i}"}}]}} for i in range(n)]
+
+
+async def test_a_run_whose_subagent_keeps_working_is_not_timed_out(cfg, db, agents):
+    agents.script("claude", {"lines": [claude_lines()[0], *subagent_steps(8), *claude_lines()[1:]], "sleep": 0.2})
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    await run_one(cfg, db, timeout_s=1.0)  # takes about 2.5 s, never 1 s without a step
+    done = runs.get_run(db, run.id)
+    assert (done.status, done.error, done.tool_count) == ("finished", None, 1)
+    events = runs.events_after(db, run.id, 0)
+    assert sum(e["data"].get("parent") == "a1" for e in events) == 8
+
+
+async def test_heartbeats_are_no_sign_of_work(cfg, db, agents):
+    beat = {"type": "tool_progress", "tool_use_id": "t1-heartbeat-0", "parent_tool_use_id": "t1", "heartbeat": True}
+    agents.script("claude", {"lines": [claude_lines()[0], *[beat] * 40], "sleep": 0.1})
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    await run_one(cfg, db, timeout_s=0.8)
+    assert runs.get_run(db, run.id).error == "Stopped after 1 s without any step."
+
+
+async def test_a_run_that_never_stops_working_ends_at_the_longest_time(cfg, db, agents):
+    agents.script("claude", {"lines": [claude_lines()[0], *subagent_steps(40)], "sleep": 0.1})
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    await run_one(cfg, db, timeout_s=0.8, max_s=1.2)
+    done = runs.get_run(db, run.id)
+    assert done.status == "error" and done.error.startswith("Stopped after 1 s, the longest a run may take")
+
+
+async def test_a_command_left_in_the_background_does_not_fail_an_answered_run(cfg, db, agents):
+    agents.script("claude", {"lines": claude_lines(), "hang": True})
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    await run_one(cfg, db, timeout_s=0.8)
+    done = runs.get_run(db, run.id)
+    assert (done.status, done.error, done.output, done.cost_usd) == ("finished", None, "All done.", 0.02)
+    notes = [e["data"]["text"] for e in runs.events_after(db, run.id, 0) if e["kind"] == "note"]
+    assert len(notes) == 1 and "still running in the background" in notes[0]
+
+
+async def test_a_run_stopped_while_a_background_subagent_works_is_not_finished(cfg, db, agents):
+    launched = {"type": "system", "subtype": "task_started", "task_id": "x", "tool_use_id": "a1",
+                "task_type": "local_agent", "is_backgrounded": True}
+    agents.script("claude", {"lines": [claude_lines()[0], launched, *claude_lines()[1:]], "hang": True})
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    await run_one(cfg, db, timeout_s=0.8)
+    done = runs.get_run(db, run.id)
+    assert (done.status, done.error) == ("error", "Stopped after 1 s without any step.")
+
+
 async def test_cancel_running_run(cfg, db, agents):
     agents.script("claude", {"lines": [claude_lines()[0]], "hang": True})
     run = runs.create_run(db, prompt="x", backend_choice="claude")

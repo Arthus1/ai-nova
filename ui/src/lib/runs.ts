@@ -258,26 +258,28 @@ export const STATUS_WORDS: Record<RunStatus, string> = {
 export type TimelineItem =
   | { kind: 'text'; key: string; text: string }
   | { kind: 'note'; key: string; text: string }
-  | { kind: 'tool'; key: string; id: string; tool: string; arg: string; input: string | null; result: string | null; state: RunStep['state'] }
+  | { kind: 'tool'; key: string; id: string; tool: string; arg: string; input: string | null; result: string | null; state: RunStep['state']; children: TimelineItem[] }
 
-/** A run as it happened, in order: the agent's words (merged), each tool with its result, notes. */
+/** A run as it happened, in order: the agent's words (merged), each tool with its result, notes. What a subagent
+ * did and said sits under the Agent step that started it. */
 export function timelineFrom(events: RunEvent[], over = false): TimelineItem[] {
   const items: TimelineItem[] = []
   const tools = new Map<string, Extract<TimelineItem, { kind: 'tool' }>>()
   for (const event of events) {
-    const last = items.at(-1)
+    const list = tools.get(event.data?.parent)?.children ?? items
+    const last = list.at(-1)
     if (event.kind === 'text') {
-      if (last?.kind === 'text') last.text += event.data.text
-      else items.push({ kind: 'text', key: `x${event.seq}`, text: event.data.text })
+      if (last?.kind === 'text' && !event.data.parent) last.text += event.data.text
+      else list.push({ kind: 'text', key: `x${event.seq}`, text: event.data.text })
     } else if (event.kind === 'note') {
       items.push({ kind: 'note', key: `n${event.seq}`, text: event.data.text })
     } else if (event.kind === 'tool_start') {
       const item = {
         kind: 'tool' as const, key: `t${event.seq}`, id: event.data.id, tool: event.data.tool,
-        arg: event.data.arg ?? '', input: event.data.input ?? null, result: null, state: 'running' as RunStep['state'],
+        arg: event.data.arg ?? '', input: event.data.input ?? null, result: null, state: 'running' as RunStep['state'], children: [],
       }
       tools.set(item.id, item)
-      items.push(item)
+      list.push(item)
     } else if (event.kind === 'tool_end') {
       const item = tools.get(event.data.id)
       if (item) {

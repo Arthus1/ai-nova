@@ -26,6 +26,46 @@ function ToolRow({ item }: { item: Extract<TimelineItem, { kind: 'tool' }> }) {
   )
 }
 
+/** A subagent: its steps while it works (folded once it is done), and its report. */
+function AgentRow({ item }: { item: Extract<TimelineItem, { kind: 'tool' }> }) {
+  const [picked, setPicked] = useState<boolean | null>(null) // null: open while it works
+  const open = picked ?? item.state === 'running'
+  const last = item.children.at(-1)
+  const report = item.state === 'running' ? null : item.result
+  // a background subagent's report is also the last thing it said
+  const inner = report && last?.kind === 'text' && last.text.trim() === report.trim() ? item.children.slice(0, -1) : item.children
+  const steps = inner.filter((i) => i.kind === 'tool').length
+  return (
+    <li className="tl-tool tl-agent" data-state={item.state}>
+      <button type="button" aria-expanded={open} onClick={() => setPicked(!open)}>
+        <span className="run-step-mark" aria-label={item.state}>{STEP_MARK[item.state]}</span>
+        <span className="run-step-tool">Subagent</span>
+        <span className="run-step-arg">{item.arg}</span>
+        <span className="tl-more">{steps} {steps === 1 ? 'step' : 'steps'} <span aria-hidden="true">{open ? '▾' : '▸'}</span></span>
+      </button>
+      {open && (
+        <div className="tl-agent-steps">
+          {item.input && <details><summary>What it was asked</summary><pre className="data">{item.input}</pre></details>}
+          <ol><Items items={inner} who="Subagent" /></ol>
+        </div>
+      )}
+      {report && <div className="tl-text tl-report"><h3>{item.arg || 'Subagent'}: {item.state === 'ok' ? 'report' : 'stopped, last words'}</h3><Markdown text={report} /></div>}
+    </li>
+  )
+}
+
+function Items({ items, who }: { items: TimelineItem[]; who: string }) {
+  return items.map((item) =>
+    item.kind === 'tool' ? (
+      item.tool === 'Agent' || item.tool === 'Task' || item.children.length > 0 ? <AgentRow key={item.key} item={item} /> : <ToolRow key={item.key} item={item} />
+    ) : item.kind === 'note' ? (
+      <li key={item.key} className="tl-note">{item.text}</li>
+    ) : (
+      <li key={item.key} className="tl-text"><h3>{who}</h3><Markdown text={item.text} /></li>
+    ),
+  )
+}
+
 function why(run: Run): string | null {
   if (run.status === 'error') {
     return run.session_id
@@ -113,15 +153,7 @@ export function RunTurn({ run, last, onRun }: Props) {
           )}
         </div>
         <ol>
-          {timeline.map((item) =>
-            item.kind === 'tool' ? (
-              <ToolRow key={item.key} item={item} />
-            ) : item.kind === 'note' ? (
-              <li key={item.key} className="tl-note">{item.text}</li>
-            ) : (
-              <li key={item.key} className="tl-text"><h3>Agent</h3><Markdown text={item.text} /></li>
-            ),
-          )}
+          <Items items={timeline} who="Agent" />
           {timeline.length === 0 && run.output && (
             <li className="tl-text"><h3>Agent</h3><Markdown text={run.output} /></li>
           )}

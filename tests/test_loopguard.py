@@ -23,6 +23,15 @@ def test_same_failure_three_times():
     assert feed(3, fail(), fail(), fail()) == ["loop_fail"]
 
 
+def test_the_same_failure_in_three_subagents_is_no_loop():
+    guard = Guard(3)
+    for n in range(3):
+        events = call(n, *fail())
+        for event in events:
+            event["data"]["parent"] = f"a{n}"
+        assert guard.feed(events) == []
+
+
 def test_different_errors_do_not_count():
     assert feed(3, fail(result="a"), fail(result="b"), fail(result="a")) == []
 

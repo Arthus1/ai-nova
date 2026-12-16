@@ -1,7 +1,10 @@
 """Offline tests for jev_turn, jev_memory and jevq. Jev replies are faked."""
 import importlib.util
 import json
+import os
+import socket
 import sqlite3
+import subprocess
 import sys
 from pathlib import Path
 
@@ -148,3 +151,18 @@ def test_jevq_find_ranks_across_blocks(monkeypatch, capsys):
     jevq.find("gamma", text, top=1, context=0)
     out = capsys.readouterr().out
     assert "exists=0.95" in out and ">     3: gamma" in out
+
+
+@pytest.mark.parametrize("args,code", [
+    (["pick", "--question", "q", "--option", "a", "--option", "b"], 2),  # goes on to ask Jev, which has no key here
+    (["check", "--question", "q"], 1),
+])
+def test_jevq_does_not_wait_on_an_agents_open_stdin(args, code, tmp_path):
+    """An agent's shell gives its commands a socket nobody closes."""
+    ours, theirs = socket.socketpair()
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "NOVA_DATA_DIR": str(tmp_path),
+           "NOVA_ENV_FILE": str(tmp_path / "none")}
+    with ours, theirs:
+        done = subprocess.run([sys.executable, str(HERE / "jevq.py"), *args], stdin=theirs, env=env,
+                              capture_output=True, text=True, timeout=10)
+    assert done.returncode == code, done.stderr

@@ -801,6 +801,11 @@ button.link { background: none; border: 0; padding: 0; color: var(--gold); text-
 .tl-details { margin: 0.2rem 0 0.4rem 2.4rem; padding: 0.5rem 0.75rem; background: var(--dusk); border: 1px solid var(--rim); border-radius: var(--radius); }
 .tl-details h4 { margin: 0.2rem 0; color: var(--haze); font-size: var(--text-s); font-weight: 600; }
 .tl-details pre { margin: 0 0 0.4rem; max-height: 22rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-s); }
+.tl-agent-steps { margin: 0.2rem 0 0.4rem 1.2rem; padding-left: 0.8rem; border-left: 2px solid var(--rim); }
+.tl-agent-steps ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
+.tl-agent-steps summary { color: var(--haze); font-size: var(--text-s); cursor: pointer; }
+.tl-agent-steps details pre { max-height: 22rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-s); }
+.tl-report { margin: 0.2rem 0 0.4rem 1.2rem; }
 .tl-live { margin: 0.2rem 0 0; display: flex; align-items: center; gap: 0.5rem; color: var(--gold); font-size: var(--text-s); }
 .tl-live i { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--gold); animation: breathe 1.3s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .tl-live i, .tl-tool .run-step-mark { animation: none !important; } }
