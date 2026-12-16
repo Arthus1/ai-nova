@@ -126,7 +126,8 @@ export function lastRunActions(run: Pick<Run, 'status' | 'session_id'>) {
   const final = isFinal(run)
   return {
     stop: run.status === 'queued' || run.status === 'running',
-    reply: run.status === 'finished' && !!run.session_id,
+    // also while it runs: an agent that asked its question can stay alive, and a reply stops that run first
+    reply: (run.status === 'finished' || run.status === 'running') && !!run.session_id,
     resume: (run.status === 'error' || run.status === 'cancelled') && !!run.session_id,
     restart: final,
   }
@@ -182,7 +183,7 @@ const BACKEND_LABELS: Record<BackendId, string> = {
   codex: 'Codex',
   ollama: 'Claude Code on a local Ollama model',
 }
-const CLAUDE_MODELS = ['haiku', 'sonnet', 'opus']
+const CLAUDE_MODELS = ['haiku', 'sonnet', 'opus', 'fable']
 
 /** What the backend picker offers: only the pin when pinned, else Automatic and the installed backends. */
 export function backendOptions(runner: Pick<RunnerInfo, 'backends' | 'pin'> | null, autoLabel = 'Automatic'): { id: string; label: string }[] {
@@ -200,6 +201,27 @@ export function modelsFor(runner: Pick<RunnerInfo, 'models' | 'pin'> | null, bac
   if (choice === 'claude' || choice === 'cursor' || choice === 'codex') return listed(choice)
   return [...listed('claude'), ...listed('opencode')]
 }
+/** What a reply or resume asks for besides its text; each left out when the owner kept the last run's. */
+export type FollowUpChoice = { backend?: string; model?: string | null; skills?: string[]; mode?: 'agent' | 'ask'; attachments?: string[] }
+
+/** What the reply bar starts with: the last run's agent, model ('' is the agent's default) and mode. */
+export function lastChoice(run: Pick<Run, 'backend' | 'backend_choice' | 'model' | 'model_choice' | 'mode'>): { backend: string; model: string; mode: 'agent' | 'ask' } {
+  return { backend: run.backend ?? run.backend_choice, model: run.model ?? run.model_choice ?? '', mode: run.mode }
+}
+
+type Picks = { backend: string; model: string; mode?: 'agent' | 'ask' }
+
+/** What to send with a reply: nothing when the picks are the defaults, only the model when just it changed. */
+export function followUpChoice(start: Picks, picked: Picks, skills: string[] = [], attachments: string[] = []): FollowUpChoice | undefined {
+  const choice: FollowUpChoice = {}
+  if (picked.backend !== start.backend) Object.assign(choice, { backend: picked.backend, model: picked.model || null })
+  else if (picked.model !== start.model) choice.model = picked.model || null
+  if (skills.length) choice.skills = skills
+  if (picked.mode && picked.mode !== start.mode) choice.mode = picked.mode
+  if (attachments.length) choice.attachments = attachments
+  return Object.keys(choice).length ? choice : undefined
+}
+
 export type NewRun = {
   prompt: string
   skill?: string | null
@@ -236,26 +258,28 @@ export const STATUS_WORDS: Record<RunStatus, string> = {
 export type TimelineItem =
   | { kind: 'text'; key: string; text: string }
   | { kind: 'note'; key: string; text: string }
-  | { kind: 'tool'; key: string; id: string; tool: string; arg: string; input: string | null; result: string | null; state: RunStep['state'] }
+  | { kind: 'tool'; key: string; id: string; tool: string; arg: string; input: string | null; result: string | null; state: RunStep['state']; children: TimelineItem[] }
 
-/** A run as it happened, in order: the agent's words (merged), each tool with its result, notes. */
+/** A run as it happened, in order: the agent's words (merged), each tool with its result, notes. What a subagent
+ * did and said sits under the Agent step that started it. */
 export function timelineFrom(events: RunEvent[], over = false): TimelineItem[] {
   const items: TimelineItem[] = []
   const tools = new Map<string, Extract<TimelineItem, { kind: 'tool' }>>()
   for (const event of events) {
-    const last = items.at(-1)
+    const list = tools.get(event.data?.parent)?.children ?? items
+    const last = list.at(-1)
     if (event.kind === 'text') {
-      if (last?.kind === 'text') last.text += event.data.text
-      else items.push({ kind: 'text', key: `x${event.seq}`, text: event.data.text })
+      if (last?.kind === 'text' && !event.data.parent) last.text += event.data.text
+      else list.push({ kind: 'text', key: `x${event.seq}`, text: event.data.text })
     } else if (event.kind === 'note') {
       items.push({ kind: 'note', key: `n${event.seq}`, text: event.data.text })
     } else if (event.kind === 'tool_start') {
       const item = {
         kind: 'tool' as const, key: `t${event.seq}`, id: event.data.id, tool: event.data.tool,
-        arg: event.data.arg ?? '', input: event.data.input ?? null, result: null, state: 'running' as RunStep['state'],
+        arg: event.data.arg ?? '', input: event.data.input ?? null, result: null, state: 'running' as RunStep['state'], children: [],
       }
       tools.set(item.id, item)
-      items.push(item)
+      list.push(item)
     } else if (event.kind === 'tool_end') {
       const item = tools.get(event.data.id)
       if (item) {
@@ -331,8 +355,8 @@ export const runsApi = {
   get: (id: string) => call<{ run: Run; events: RunEvent[] }>(`/api/runs/${id}`),
   create: (run: NewRun) => call<Run>('/api/runs', run),
   stop: (id: string) => call<Run>(`/api/runs/${id}/stop`, {}),
-  reply: (id: string, text: string) => call<Run>(`/api/runs/${id}/reply`, { text }),
-  resume: (id: string, text = '') => call<Run>(`/api/runs/${id}/resume`, { text }),
+  reply: (id: string, text: string, choice?: FollowUpChoice) => call<Run>(`/api/runs/${id}/reply`, { text, ...choice }),
+  resume: (id: string, text = '', choice?: FollowUpChoice) => call<Run>(`/api/runs/${id}/resume`, { text, ...choice }),
   restart: (id: string) => call<Run>(`/api/runs/${id}/restart`, {}),
   runner: () => call<RunnerInfo>('/api/runner'),
   skills: () => call<{ name: string; description: string }[]>('/api/skills'),

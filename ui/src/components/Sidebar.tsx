@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import type { ConversationSummary } from '../lib/api'
 import { roomOn, type Modules } from '../lib/modules'
 import { clampMenuWidth, MENU_WIDTH, type Menu } from '../lib/themes'
@@ -117,6 +118,12 @@ export function Sidebar(props: Props) {
   const count = (id: Room) =>
     id === 'brain' && notes ? notes : id === 'conversation' && recent.length ? recent.length : null
 
+  // the version the running core reports, not the one this page was built from
+  const [version, setVersion] = useState('')
+  useEffect(() => {
+    fetch('/api/health').then((r) => (r.ok ? r.json() : null)).then((h) => setVersion(h?.version ?? ''), () => {})
+  }, [])
+
   return (
     <nav className="side" data-menu={menu} aria-label="NOVA">
       <div className="side-mark">
@@ -124,7 +131,7 @@ export function Sidebar(props: Props) {
           <path d="M12 1.5l2.3 8.2 8.2 2.3-8.2 2.3-2.3 8.2-2.3-8.2-8.2-2.3 8.2-2.3z" />
         </svg>
         <div className="side-name">
-          <b>NOVA</b>
+          <b>NOVA{version && <small className="data" title="The version NOVA is running">v{version}</small>}</b>
           <span>Personal intelligence</span>
         </div>
       </div>

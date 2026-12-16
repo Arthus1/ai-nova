@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { rankSkills, skillsLabel, type PickSkill } from './skillpick'
+import { rankSkills, skillsLabel, slashToken, type PickSkill } from './skillpick'
 
 const s = (id: string, summary = '', source = 'user'): PickSkill => ({ id, name: id.split(':').pop()!, summary, source, status: 'active' })
 const all = [s('brain', 'Persistent AI knowledge base'), s('dream', 'Full maintenance pass'), s('backup', 'Back up to a USB drive'),
@@ -28,5 +28,18 @@ describe('skillsLabel', () => {
   it('shows a run\'s skills readably', () => {
     expect(skillsLabel('brain,dream')).toBe('brain, dream')
     expect(skillsLabel(null)).toBe('')
+  })
+})
+
+describe('slashToken', () => {
+  it('finds the "/word" at the caret, at the start or after a space', () => {
+    expect(slashToken('/gra', 4)).toEqual({ start: 0, query: 'gra' })
+    expect(slashToken('fix it /', 8)).toEqual({ start: 7, query: '' })
+    expect(slashToken('fix /gr now', 7)).toEqual({ start: 4, query: 'gr' })
+  })
+  it('ignores a slash inside a word or a path, and a finished word', () => {
+    expect(slashToken('src/nova', 8)).toBeNull()
+    expect(slashToken('/gra ', 5)).toBeNull()
+    expect(slashToken('hello', 5)).toBeNull()
   })
 })

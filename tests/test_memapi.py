@@ -180,3 +180,20 @@ def test_a_fresh_machine_gets_its_token_once_and_private(tmp_path):
     assert len(first.strip()) >= 32 and stat.S_IMODE(cfg.token_path.stat().st_mode) == 0o600
     ensure_token(cfg)
     assert cfg.token_path.read_text() == first  # never replaced
+
+
+def test_the_token_header_file_follows_the_token_and_is_private(tmp_path):
+    import stat
+    from dataclasses import replace
+    from nova.config import Config
+    from nova.memapi import ensure_token
+    cfg = replace(Config(), data_dir=tmp_path / "fresh")
+    ensure_token(cfg)
+    header = cfg.token_header_path
+    assert header.read_text() == f"X-Nova-Token: {cfg.token_path.read_text().strip()}\n"
+    assert stat.S_IMODE(header.stat().st_mode) == 0o600
+    cfg.token_path.write_text("another-token\n")  # the owner replaced the token
+    header.chmod(0o644)
+    ensure_token(cfg)
+    assert header.read_text() == "X-Nova-Token: another-token\n" and stat.S_IMODE(header.stat().st_mode) == 0o600
+    assert cfg.token_path.read_text() == "another-token\n"

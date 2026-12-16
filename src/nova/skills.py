@@ -6,12 +6,19 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 import yaml
 
 from .config import Config
 from .skillscan import scan
+
+
+@lru_cache(maxsize=1024)
+def _listing_scan(text: str):
+    """scan() is pure, so listings (polled every 10 s by the Overview) reuse the verdict until the text changes."""
+    return scan(text)
 
 RESERVED_DIRS = {"synced"}
 DEFAULT_DOMAIN = "general"
@@ -125,7 +132,7 @@ def parse_skill(folder: Path, source: str, *, status: str | None = None, quarant
     raw = stats.get("status") if isinstance(stats.get("status"), str) else data.get("status")
     if status is None:
         status = raw if isinstance(raw, str) and raw in STATUSES and raw != "archived" else "active"
-    result = scan(text)
+    result = _listing_scan(text)
     skill_id = prefix + folder.name
     skill = {
         "id": skill_id,
@@ -661,7 +668,8 @@ def transition(folders: Folders, skill_path: str, status: str) -> tuple[int, dic
         data, body = parse_frontmatter(read_text(target))
         stats = data.get("execution_stats") if isinstance(data.get("execution_stats"), dict) else {}
         stats["status"] = status
-        stats["last_used"] = _date.today().isoformat()
+        if status == "active" or not stats.get("last_used"):  # retiring a skill is not a use
+            stats["last_used"] = _date.today().isoformat()
         data["execution_stats"] = stats
         if data.get("status") == "draft":
             del data["status"]

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MAX_ATTACH, MAX_ATTACH_BYTES, attachProblem, backendOptions, modelsFor, elapsed, fileSize, needsALook, timelineFrom, toBase64, sessionMeta, isAutomated, isFolded, loadFolded, saveFolded, lastRunActions, whenLabel, conversationMeta, threadCost, type Run, type RunEvent, type RunnerInfo } from './runs'
+import { MAX_ATTACH, MAX_ATTACH_BYTES, attachProblem, backendOptions, modelsFor, elapsed, fileSize, needsALook, timelineFrom, toBase64, sessionMeta, isAutomated, isFolded, loadFolded, saveFolded, lastRunActions, lastChoice, followUpChoice, runsApi, whenLabel, conversationMeta, threadCost, type Run, type RunEvent, type RunnerInfo } from './runs'
 import { clampListWidth, LIST_MIN } from './listWidth'
 
 const ev = (seq: number, kind: string, data: any): RunEvent => ({ seq, at: '2026-11-17T10:00:00Z', kind, data })
@@ -39,6 +39,25 @@ describe('timelineFrom', () => {
   it('marks unfinished tools stopped once the run is over', () => {
     const items = timelineFrom([ev(1, 'tool_start', { id: 't1', tool: 'Bash', arg: 'ls' })], true)
     expect(items[0]).toMatchObject({ state: 'stopped' })
+  })
+  it('puts what a subagent did and said under its Agent step', () => {
+    const items = timelineFrom([
+      ev(1, 'tool_start', { id: 'a1', tool: 'Agent', arg: 'Developer' }),
+      ev(2, 'text', { text: 'Laun' }),
+      ev(3, 'tool_start', { id: 't1', tool: 'Bash', arg: 'ls', parent: 'a1' }),
+      ev(4, 'text', { text: 'ched.' }),
+      ev(5, 'tool_end', { id: 't1', ok: true, result: 'a.md', parent: 'a1' }),
+      ev(6, 'text', { text: 'First.', parent: 'a1' }),
+      ev(7, 'text', { text: 'Report.', parent: 'a1' }),
+      ev(8, 'tool_end', { id: 'a1', ok: true, result: 'Report.' }),
+    ])
+    expect(items).toHaveLength(2)
+    expect(items[1]).toMatchObject({ kind: 'text', text: 'Launched.' })
+    expect(items[0]).toMatchObject({ tool: 'Agent', state: 'ok', children: [
+      { kind: 'tool', tool: 'Bash', state: 'ok', result: 'a.md' },
+      { kind: 'text', text: 'First.' },
+      { kind: 'text', text: 'Report.' },
+    ] })
   })
   it('a failed tool says so', () => {
     const items = timelineFrom([
@@ -166,9 +185,12 @@ describe('folded workspaces', () => {
 
 describe('lastRunActions', () => {
   it('offers Stop while it waits or runs, and nothing else', () => {
-    expect(lastRunActions({ status: 'running', session_id: 's' })).toEqual({ stop: true, reply: false, resume: false, restart: false })
+    expect(lastRunActions({ status: 'running', session_id: null })).toEqual({ stop: true, reply: false, resume: false, restart: false })
     expect(lastRunActions({ status: 'queued', session_id: null }).stop).toBe(true)
     expect(lastRunActions({ status: 'cancelling', session_id: 's' })).toEqual({ stop: false, reply: false, resume: false, restart: false })
+  })
+  it('offers a reply while it runs, once the agent has a session: an agent that asked can still be alive', () => {
+    expect(lastRunActions({ status: 'running', session_id: 's' })).toEqual({ stop: true, reply: true, resume: false, restart: false })
   })
   it('offers a reply on a finished run with a session, Resume on a failed or stopped one, Restart on any final', () => {
     expect(lastRunActions({ status: 'finished', session_id: 's' })).toEqual({ stop: false, reply: true, resume: false, restart: true })
@@ -208,5 +230,37 @@ describe('threadCost', () => {
     expect(threadCost([{ cost_usd: 0.1 }, { cost_usd: null }, { cost_usd: 0.05 }])).toBeCloseTo(0.15)
     expect(threadCost([{ cost_usd: null }])).toBeNull()
     expect(threadCost([{ cost_usd: 0 }])).toBe(0)
+  })
+})
+
+
+describe('picking the model for the next message', () => {
+  const run = { backend: 'claude', backend_choice: 'auto', model: 'sonnet', model_choice: null, mode: 'agent' as const }
+  it('starts from the last run: what ran, else what was asked for', () => {
+    expect(lastChoice(run)).toEqual({ backend: 'claude', model: 'sonnet', mode: 'agent' })
+    expect(lastChoice({ backend: null, backend_choice: 'opencode', model: null, model_choice: 'opencode/m', mode: 'ask' })).toEqual({ backend: 'opencode', model: 'opencode/m', mode: 'ask' })
+    expect(lastChoice({ backend: 'claude', backend_choice: 'claude', model: null, model_choice: null, mode: 'agent' }).model).toBe('')
+  })
+  it('sends nothing for the defaults, the model alone when only it changed, both for another agent', () => {
+    const start = { backend: 'claude', model: 'sonnet' }
+    expect(followUpChoice(start, start)).toBeUndefined()
+    expect(followUpChoice(start, { backend: 'claude', model: 'opus' })).toEqual({ model: 'opus' })
+    expect(followUpChoice(start, { backend: 'claude', model: '' })).toEqual({ model: null })
+    expect(followUpChoice(start, { backend: 'opencode', model: '' })).toEqual({ backend: 'opencode', model: null })
+  })
+  it('adds the skills, and the mode only when it changed', () => {
+    const start = { backend: 'claude', model: 'sonnet', mode: 'ask' as const }
+    expect(followUpChoice(start, start, ['graft'])).toEqual({ skills: ['graft'] })
+    expect(followUpChoice(start, { ...start, mode: 'agent' })).toEqual({ mode: 'agent' })
+    expect(followUpChoice(start, { ...start, model: 'opus', mode: 'ask' }, [])).toEqual({ model: 'opus' })
+  })
+  it('puts backend and model in the reply and resume bodies only when given', async () => {
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    await runsApi.reply('r-1', 'hi')
+    await runsApi.reply('r-1', 'hi', { backend: 'opencode', model: null })
+    await runsApi.resume('r-1', '', { model: 'opus' })
+    const bodies = fetchMock.mock.calls.map((c) => JSON.parse((c as unknown as [string, RequestInit])[1].body as string))
+    expect(bodies).toEqual([{ text: 'hi' }, { text: 'hi', backend: 'opencode', model: null }, { text: '', model: 'opus' }])
   })
 })

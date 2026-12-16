@@ -15,6 +15,8 @@ from NOVA's config (nova_settings.py).
 from __future__ import annotations
 
 import datetime as _dt
+import fnmatch
+import functools
 import json
 import os
 import re
@@ -133,8 +135,24 @@ def skill_gate_msg() -> str:
     return SKILL_GATE_MSG.format(url=skills_url())
 
 
+@functools.cache  # one hook call checks many words; the folders are listed once per process
+def _linked(dirs: tuple[Path, ...]) -> tuple[Path, ...]:
+    found: list[Path] = []
+    for d in dirs:
+        try:
+            found += [e.resolve() for e in d.iterdir() if e.is_symlink()]
+        except OSError:
+            pass
+    return tuple(found)
+
+
+def _gated_dirs() -> list[Path]:
+    """The skills folders, and the real folder of every linked skill in them: a write there changes a skill too."""
+    return [*SKILL_DIRS, *_linked(tuple(SKILL_DIRS))]
+
+
 def _mentions_skill_dir(text: str) -> bool:
-    for d in SKILL_DIRS:
+    for d in _gated_dirs():
         for form in (str(d), "~/" + str(d.relative_to(HOME)) if d.is_relative_to(HOME) else str(d),
                      "$HOME/" + str(d.relative_to(HOME)) if d.is_relative_to(HOME) else str(d)):
             if re.search(re.escape(form) + r"(/|\b|$)", text):
@@ -207,9 +225,10 @@ def _where(path: Path | None) -> str:
     if path is None:
         return "within"  # unknown folder: assume the worst
     p = Path(os.path.normpath(path))
-    if any(p == d or d in p.parents for d in SKILL_DIRS):
+    gated = _gated_dirs()
+    if any(p == d or d in p.parents for d in gated):
         return "within"
-    if any(p in d.parents for d in SKILL_DIRS):
+    if any(p in d.parents for d in gated):
         return "above"
     return ""
 
@@ -397,14 +416,129 @@ def skill_write_gate(command: str, cwd: str = "", _place: str = "") -> dict | No
     return None
 
 
+# ── restart guard ──────────────────────────────────────────────────────────────
+
+RESTART_GUARD_MSG = (
+    "Blocked: this is a NOVA run, and its agent is a child of nova-runner, so stopping or restarting "
+    "NOVA's services from here would end this run. Finish the work and ask the owner to restart them."
+)
+SERVICE_STOPPERS = {"restart", "try-restart", "reload-or-restart", "try-reload-or-restart", "stop", "kill"}
+NOVA_UNITS = ("nova", "nova.service", "nova-runner", "nova-runner.service")
+SHELLS = {"bash", "sh", "fish", "zsh", "dash", "ksh"}
+READS_COMMANDS = SHELLS | {"eval", "source", "."}  # what they are given is run
+
+
+HEREDOC = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]+)'|\"([^\"\n]+)\"|([\w.-]+))")
+WRITTEN = re.compile(r"(?:>>?|\btee(?:[ \t]+-a)?)[ \t]*([^\s;&|<>()]+)")
+
+
+def _heredocs(command: str) -> tuple[str, list[str], list[tuple[str, str]]]:
+    """Take here-document bodies out of a command: (the rest, [text that runs], [(file written, its text)]).
+
+    A body is text for the command that reads it (`cat > notes.md <<EOF`), not a command. It still runs when
+    the line that opens it names a shell (`bash <<EOF`, `cat <<EOF | sh`) or the command uses `eval`; its
+    $(…) and `…` run when the end word is unquoted; and a body that never ends is no here-document at all."""
+    command = command.replace("\\\n", "")  # a continued line is one line
+    out: list[str] = []
+    run: list[str] = []
+    written: list[tuple[str, str]] = []
+    waiting: list[tuple[str, bool, bool]] = []  # (end word, tabs stripped, end word quoted)
+    i, n, quote, line_start = 0, len(command), "", 0
+    while i < n:
+        c = command[i]
+        if quote:
+            quote = "" if c == quote and (quote == "'" or command[i - 1] != "\\") else quote
+        elif c in "'\"" and (i == 0 or command[i - 1] != "\\"):
+            quote = c
+        elif c == "#" and (i == 0 or command[i - 1] in " \t\n;&|("):  # a comment opens no here-document
+            j = command.find("\n", i)
+            j = n if j == -1 else j
+            out.append(command[i:j])
+            i = j
+            continue
+        elif c == "<" and command[i - 1:i] not in ("\\", "<") and (m := HEREDOC.match(command, i)):
+            waiting.append((m.group(2) or m.group(3) or m.group(4), bool(m.group(1)), not m.group(4)))
+            out.append(m.group(0))
+            i = m.end()
+            continue
+        elif c == "\n" and waiting:
+            line = "".join(out[line_start:])
+            shell = any(os.path.basename(w) in READS_COMMANDS for w in re.split(r"[\s;&|()]+", line))
+            targets = [t.strip("'\"") for t in WRITTEN.findall(line)]
+            out.append(c)
+            i += 1
+            for end, tabs, quoted in waiting:
+                lines: list[str] = []
+                closed = False
+                while i < n and not closed:
+                    j = command.find("\n", i)
+                    j = n if j == -1 else j
+                    text = command[i:j]
+                    i = min(j + 1, n)
+                    closed = (text.lstrip("\t") if tabs else text) == end
+                    if not closed:
+                        lines.append(text)
+                body = "\n".join(lines)
+                if shell or not closed:  # `x=$((1<<2))` and the like: the lines after it are commands
+                    run.append(body)
+                    continue
+                if not quoted:  # the shell fills in $(…) and `…`; quotes mean nothing in a body
+                    run += _substitutions(body.replace("'", ""))[1]
+                written += [(t, body) for t in targets or [""]]
+            waiting = []
+            line_start = len(out)
+            continue
+        if c == "\n" and not quote:
+            line_start = len(out) + 1
+        out.append(c)
+        i += 1
+    rest = "".join(out)
+    if re.search(r"(?:^|[;&|(\n])[ \t]*eval[ \t]", rest):  # `eval "$x"` may run any of the text
+        run += [body for _, body in written]
+    return rest, run, written
+
+
+def restart_guard(command: str) -> dict | None:
+    """Inside a NOVA run, deny `systemctl restart|stop|kill` of NOVA's own services."""
+    if not headless():
+        return None
+    command, bodies, written = _heredocs(command)
+    outer, inner = _substitutions(command)
+    inner += bodies
+    for seg in (seg for line in outer.split("\n") for seg in _segments(line)) if written else ():
+        first = next((w for w in seg if w not in ("sudo", "env", "exec", "time")), "")
+        runs = os.path.basename(first) in READS_COMMANDS
+        for target, body in written:  # a script written by a here-document, then run on a later line
+            same = [w for w in seg if target and os.path.normpath(w) == os.path.normpath(target)]
+            if same and (first in same or runs):
+                inner.append(body)
+    for seg in _segments(outer):
+        names = {os.path.basename(w) for w in seg}
+        for i, tok in enumerate(seg):
+            if i and seg[i - 1] == "-c" and names.intersection(SHELLS):
+                inner.append(tok)  # bash -c "systemctl …"
+            if os.path.basename(tok) != "systemctl":
+                continue
+            rest = seg[i + 1:]
+            if SERVICE_STOPPERS.intersection(rest) and any(
+                    fnmatch.fnmatchcase(unit, word) for word in rest for unit in NOVA_UNITS):
+                return deny(RESTART_GUARD_MSG)
+    for sub in inner:
+        if restart_guard(sub):
+            return deny(RESTART_GUARD_MSG)
+    return None
+
+
 def skill_path_gate(tool_input: dict) -> dict | None:
     if nova_settings.setting("NOVA_SKILL_GATE", "1").lower() in ("0", "off", "false"):
         return None
     raw = tool_input.get("file_path") or tool_input.get("notebook_path") or tool_input.get("path") or ""
     if not raw:
         return None
-    path = Path(os.path.expanduser(str(raw))).resolve()
-    if any(path == d or d in path.parents for d in (s.resolve() for s in SKILL_DIRS)):
+    named = Path(os.path.normpath(os.path.expanduser(str(raw))))  # a linked skill is gated by its name too
+    gated = _gated_dirs()
+    gated += [d.resolve() for d in gated]
+    if any(p == d or d in p.parents for p in (named, named.resolve()) for d in gated):
         return deny(skill_gate_msg())
     return None
 
@@ -629,7 +763,8 @@ def main(argv: list[str]) -> int:
             out(prompt_submit(data))
         elif hook == "pre-bash":
             command = str(tool_input.get("command") or "")
-            out(skill_write_gate(command, str(data.get("cwd") or "")) or jev_command_check(data, command))
+            out(skill_write_gate(command, str(data.get("cwd") or "")) or restart_guard(command)
+                or jev_command_check(data, command))
         elif hook == "pre-edit":
             out(skill_path_gate(tool_input))
         elif hook == "pre-tool":

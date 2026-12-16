@@ -69,22 +69,55 @@ def _repo(raw: object) -> Repo:
     if not path:
         raise ProjectError("each repo needs a path")
     folder = Path(path).expanduser()
+    missing = not folder.exists()
+    if missing and not folder.is_absolute():
+        raise ProjectError(f"{path} does not exist; give the full path to create it")
     top = git(folder, "rev-parse", "--show-toplevel") if folder.is_dir() else None
-    if top is None or top.returncode != 0 or Path(top.stdout.strip()).resolve() != folder.resolve():
+    if not missing and (top is None or top.returncode != 0 or Path(top.stdout.strip()).resolve() != folder.resolve()):
         raise ProjectError(f"{path} is not a git repo (give the folder that holds .git)")
     name = _text(raw.get("name")) or folder.name
     if not _REPO_NAME.match(name):
         raise ProjectError(f"{name!r} cannot be a repo name: use letters, digits, '.', '_' or '-'")
     base = _text(raw.get("base"))
-    if not base:
+    if missing:  # save_project creates it, once the whole project is known to be good
+        base = base or git(folder.anchor, "config", "init.defaultBranch").stdout.strip() or "main"
+        # "HEAD" and "@" mean the current commit to git; the check refuses the rest, also "-x"
+        if base in ("HEAD", "@") or git(folder.anchor, "check-ref-format", "--branch", base).returncode != 0:
+            raise ProjectError(f"{name}: {base!r} cannot be a branch name")
+    elif not base:
         current = git(folder, "symbolic-ref", "--short", "HEAD")
         if current.returncode != 0:
             raise ProjectError(f"{name}: the checkout is not on a branch; give a base branch")
         base = current.stdout.strip()
-    if git(folder, "rev-parse", "--verify", "--quiet", f"refs/heads/{base}").returncode != 0:
+    if not missing and git(folder, "rev-parse", "--verify", "--quiet", f"refs/heads/{base}").returncode != 0:
         raise ProjectError(f"{name}: there is no branch {base}")
     return Repo(path=str(folder), name=name, role=_text(raw.get("role")), base=base,
                 test=_text(raw.get("test")), setup=_text(raw.get("setup")))
+
+
+def _create_missing(repos: list[dict]) -> None:
+    """Make each folder that does not exist a new repo, or none of them. The empty first commit makes the
+    base branch real: a run's worktree cannot start from a branch without one."""
+    missing = [(Path(r["path"]), r["base"]) for r in repos if not Path(r["path"]).exists()]
+    if len({folder.resolve() for folder, _ in missing}) != len(missing):
+        raise ProjectError("the same new folder is listed twice")
+    made: list[Path] = []
+    # A folder before the ones inside it: making the inner one first would make the outer one a plain folder.
+    for folder, base in sorted(missing, key=lambda m: len(m[0].resolve().parts)):
+        try:
+            folder.mkdir(parents=True)
+            made.append(folder)
+            done = git(folder, "init", "-q", "-b", base)
+            if done.returncode == 0:
+                done = git(folder, "-c", "user.name=NOVA", "-c", "user.email=nova@localhost", "commit", "-q",
+                           "--no-gpg-sign", "--allow-empty", "-m", "Start")
+            why = done.stderr.strip() if done.returncode != 0 else None
+        except OSError as exc:
+            why = exc.strerror or str(exc)
+        if why is not None:
+            for path in made:
+                shutil.rmtree(path, ignore_errors=True)
+            raise ProjectError(f"could not create {folder} as a git repo: {why}")
 
 
 def _slug(name: str) -> str:
@@ -107,7 +140,8 @@ def get_project(db: sqlite3.Connection, project_id: str) -> Project | None:
 
 
 def validate(data: dict) -> dict:
-    """Check a project as given (a few quick git calls per repo); returns it in stored form."""
+    """Check a project as given (a few quick git calls per repo); returns it in stored form.
+    A repo folder that does not exist is fine: saving the project creates it."""
     name = _text(data.get("name"))
     if not name:
         raise ProjectError("a project needs a name")
@@ -129,8 +163,10 @@ def save_project(db: sqlite3.Connection, data: dict, project_id: str | None = No
     if project_id is not None:
         if get_project(db, project_id) is None:
             raise ProjectError("no such project", 404)
+        _create_missing(data["repos"])
         db.execute("UPDATE projects SET name = ?, notes = ?, repos = ? WHERE id = ?", (name, notes, stored, project_id))
     else:
+        _create_missing(data["repos"])
         base = project_id = _slug(name)
         n = 1
         while get_project(db, project_id) is not None:

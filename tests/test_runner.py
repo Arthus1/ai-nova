@@ -11,7 +11,7 @@ import pytest
 
 from nova import runs
 from nova.config import Config
-from nova.runner import RESTART_ERROR, Runner, RunnerBusy, sweep_orphans
+from nova.runner import ASK_RULE, RESTART_ERROR, Runner, RunnerBusy, sweep_orphans
 from nova.store import open_db
 
 FAKE = Path(__file__).parent / "fake_agent.py"
@@ -139,7 +139,7 @@ async def test_stdin_is_the_prompt_and_env_and_cwd(cfg, db, agents):
                           backend_choice="claude")
     await run_one(cfg, db)
     call = agents.calls()[0]
-    assert call["stdin"] == "Use the `health-check` skill.\n\n--looks-like-a-flag\nsecond line"
+    assert call["stdin"] == f"Use the `health-check` skill.\n\n--looks-like-a-flag\nsecond line\n\n{ASK_RULE}"
     assert call["env"]["NOVA_RUN_ID"] == run.id
     assert Path(call["env"]["PROMPT_FILE"]).read_text() == call["stdin"]
     assert call["cwd"] == str(cfg.runs_workspace)
@@ -251,6 +251,57 @@ async def test_timeout(cfg, db, agents):
     assert done.status == "error" and done.error.startswith("Stopped after")
 
 
+def subagent_steps(n):
+    return [{"type": "assistant", "session_id": "sess-1", "parent_tool_use_id": "a1", "message": {"id": f"s{i}", "content": [
+        {"type": "tool_use", "id": f"w{i}", "name": "Write", "input": {"file_path": f"f{i}"}}]}} for i in range(n)]
+
+
+async def test_a_run_whose_subagent_keeps_working_is_not_timed_out(cfg, db, agents):
+    agents.script("claude", {"lines": [claude_lines()[0], *subagent_steps(8), *claude_lines()[1:]], "sleep": 0.2})
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    await run_one(cfg, db, timeout_s=1.0)  # takes about 2.5 s, never 1 s without a step
+    done = runs.get_run(db, run.id)
+    assert (done.status, done.error, done.tool_count) == ("finished", None, 1)
+    events = runs.events_after(db, run.id, 0)
+    assert sum(e["data"].get("parent") == "a1" for e in events) == 8
+
+
+async def test_heartbeats_are_no_sign_of_work(cfg, db, agents):
+    beat = {"type": "tool_progress", "tool_use_id": "t1-heartbeat-0", "parent_tool_use_id": "t1", "heartbeat": True}
+    agents.script("claude", {"lines": [claude_lines()[0], *[beat] * 40], "sleep": 0.1})
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    await run_one(cfg, db, timeout_s=0.8)
+    assert runs.get_run(db, run.id).error == "Stopped after 1 s without any step."
+
+
+async def test_a_run_that_never_stops_working_ends_at_the_longest_time(cfg, db, agents):
+    agents.script("claude", {"lines": [claude_lines()[0], *subagent_steps(40)], "sleep": 0.1})
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    await run_one(cfg, db, timeout_s=0.8, max_s=1.2)
+    done = runs.get_run(db, run.id)
+    assert done.status == "error" and done.error.startswith("Stopped after 1 s, the longest a run may take")
+
+
+async def test_a_command_left_in_the_background_does_not_fail_an_answered_run(cfg, db, agents):
+    agents.script("claude", {"lines": claude_lines(), "hang": True})
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    await run_one(cfg, db, timeout_s=0.8)
+    done = runs.get_run(db, run.id)
+    assert (done.status, done.error, done.output, done.cost_usd) == ("finished", None, "All done.", 0.02)
+    notes = [e["data"]["text"] for e in runs.events_after(db, run.id, 0) if e["kind"] == "note"]
+    assert len(notes) == 1 and "still running in the background" in notes[0]
+
+
+async def test_a_run_stopped_while_a_background_subagent_works_is_not_finished(cfg, db, agents):
+    launched = {"type": "system", "subtype": "task_started", "task_id": "x", "tool_use_id": "a1",
+                "task_type": "local_agent", "is_backgrounded": True}
+    agents.script("claude", {"lines": [claude_lines()[0], launched, *claude_lines()[1:]], "hang": True})
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    await run_one(cfg, db, timeout_s=0.8)
+    done = runs.get_run(db, run.id)
+    assert (done.status, done.error) == ("error", "Stopped after 1 s without any step.")
+
+
 async def test_cancel_running_run(cfg, db, agents):
     agents.script("claude", {"lines": [claude_lines()[0]], "hang": True})
     run = runs.create_run(db, prompt="x", backend_choice="claude")
@@ -338,10 +389,26 @@ async def test_heartbeat_written(cfg, db, agents):
     assert set(beat["info"]["backends"]) == {"claude", "opencode", "ollama", "cursor", "codex"}
     assert beat["info"]["max_parallel"] == 2
     assert beat["info"]["pin"] is None
-    assert beat["info"]["models"] == {"claude": ["haiku", "sonnet", "opus"], "opencode": [],
+    assert beat["info"]["models"] == {"claude": ["haiku", "sonnet", "opus", "fable"], "opencode": [],
                                       "cursor": ["auto"], "codex": []}
     runner.request_stop()
     await asyncio.wait_for(task, 10)
+
+
+async def test_the_first_heartbeat_does_not_wait_for_the_model_listing(cfg, db):
+    """opencode's first `models` starts its service and takes seconds: the page must not say "never started"."""
+    runner = make_runner(cfg, list_models=True)
+    seen = []
+    runner._probe = lambda: {"opencode": True}
+
+    def slow_listing():
+        seen.append(runs.read_heartbeat(db) is not None)
+        return ["opencode/free"]
+
+    runner._opencode_models = slow_listing
+    await runner._heartbeat()
+    assert seen == [True]
+    assert runs.read_heartbeat(db)["info"]["models"]["opencode"] == ["opencode/free"]
 
 
 async def test_single_instance_lock(cfg, db):
@@ -550,6 +617,21 @@ async def test_prepare_failure_fails_the_run(cfg, db, agents, tmp_path):
     assert agents.calls() == []
 
 
+async def test_closed_change_is_not_prepared_again(cfg, db, agents, tmp_path):
+    from nova import projects
+    agents.script("claude", {"lines": claude_lines()})
+    run, change, cli = project_run(cfg, db, tmp_path)
+    projects.discard(db, change, projects.get_project(db, change.project_id))
+    await run_one(cfg, db)
+    done = runs.get_run(db, run.id)
+    assert done.status == "error" and "already discarded" in done.error
+    assert agents.calls() == []
+    assert not change.folder.exists()
+    branches = subprocess.run(["git", "-C", cli, "branch", "--list", f"nova/{run.id}"],
+                              capture_output=True, text=True, check=True).stdout
+    assert branches.strip() == ""
+
+
 async def test_cancelled_run_commits_but_does_not_test(cfg, db, agents, tmp_path):
     from nova import projects
     agents.script("claude", {"lines": [claude_lines()[0]], "write": {"cli/half.txt": "half\n"}, "hang": True})
@@ -588,7 +670,7 @@ async def test_cursor_run_from_the_recorded_stream(cfg, db, agents):
     assert done.output == "Let me look.All done." and done.tool_count == 3
     assert done.session_id == "c1b2f3a4-0000-4000-8000-00000000cafe"
     call = agents.calls()[0]
-    assert call["stdin"] == "do it" and "--force" in call["argv"]
+    assert call["stdin"] == f"do it\n\n{ASK_RULE}" and "--force" in call["argv"]
 
 
 async def test_codex_run_from_the_recorded_stream(cfg, db, agents):
@@ -669,3 +751,201 @@ def test_only_the_agents_a_machine_has_are_reported(cfg, tmp_path):
     # named in nova.toml but missing: reported as down
     named = replace(bare, codex_bin=gone, codex_explicit=True)
     assert make_runner(named)._probe()["codex"] is False
+
+
+async def test_a_reply_on_another_agent_gets_the_conversation(cfg, db, agents):
+    agents.script("claude", {"lines": claude_lines("Second answer.")})
+    first = runs.create_run(db, prompt="first question", backend_choice="opencode")
+    runs.update_run(db, first.id, status="finished", backend="opencode", model="opencode/m",
+                    session_id="ses_1", output="first answer")
+    reply = runs.create_run(db, prompt="next question", backend_choice="claude", model_choice="sonnet",
+                            session_id="ses_1", parent_run_id=first.id, follow_up=True)
+    await run_one(cfg, db)
+    call = agents.calls()[0]
+    assert "--resume" not in call["argv"]
+    assert call["stdin"].startswith("This continues an earlier conversation")
+    assert "--- message 1 of 1: you ---\nfirst question" in call["stdin"] and "first answer" in call["stdin"]
+    assert call["stdin"].endswith(f"next question\n\n{ASK_RULE}")
+    notes = [e["data"]["text"] for e in runs.events_after(db, reply.id, 0) if e["kind"] == "note"]
+    assert notes and notes[0].startswith("Continuing on claude: ") and "1 earlier message)" in notes[0]
+
+
+async def test_a_first_run_on_a_foreign_session_starts_fresh_as_before(cfg, db, agents):
+    agents.script("claude", {"lines": claude_lines()})
+    run = runs.create_run(db, prompt="x", backend_choice="claude", session_id="ses_1")
+    await run_one(cfg, db)
+    assert agents.calls()[0]["stdin"] == f"x\n\n{ASK_RULE}"
+    notes = [e["data"]["text"] for e in runs.events_after(db, run.id, 0) if e["kind"] == "note"]
+    assert notes and notes[0].startswith("Starting fresh: ")
+
+
+async def test_a_reply_that_falls_back_gets_the_conversation(cfg, db, agents):
+    agents.script("opencode", {"lines": [], "hang": True})
+    agents.script("claude", {"lines": claude_lines()})
+    first = runs.create_run(db, prompt="first question", backend_choice="opencode")
+    runs.update_run(db, first.id, status="finished", backend="opencode", output="first answer", session_id="ses_1")
+    runs.create_run(db, prompt="next question", session_id="ses_1", parent_run_id=first.id, follow_up=True)  # auto
+    await run_one(cfg, db)
+    claude_call = agents.calls()[-1]
+    assert "--resume" not in claude_call["argv"]
+    assert "first answer" in claude_call["stdin"] and claude_call["stdin"].endswith(f"next question\n\n{ASK_RULE}")
+
+
+async def test_a_reply_without_a_session_still_passes_the_conversation(cfg, db, agents):
+    agents.script("codex", {"lines": []})
+    first = runs.create_run(db, prompt="first question", backend_choice="claude")
+    runs.update_run(db, first.id, status="finished", backend="claude", output="first answer", session_id="abc-1")
+    reply = runs.create_run(db, prompt="next question", backend_choice="codex", parent_run_id=first.id, follow_up=True)
+    await run_one(cfg, db)
+    assert "first answer" in agents.calls()[0]["stdin"]
+    notes = [e["data"]["text"] for e in runs.events_after(db, reply.id, 0) if e["kind"] == "note"]
+    assert notes[0] == ("Continuing on codex: the earlier session cannot be used; "
+                        "the conversation so far is passed along (1 earlier message).")
+
+
+async def test_a_handover_names_the_files_of_earlier_messages(cfg, db, agents, tmp_path):
+    agents.script("claude", {"lines": claude_lines()})
+    old, new = ({"id": c * 16, "name": f"{c}.png", "kind": "image", "size": 9, "path": str(tmp_path / f"{c}.png")}
+                for c in "ab")
+    Path(old["path"]).write_bytes(b"x")
+    first = runs.create_run(db, prompt="first question", backend_choice="opencode", attachments=[old])
+    runs.update_run(db, first.id, status="finished", backend="opencode", output="first answer", session_id="ses_1")
+    runs.create_run(db, prompt="next question", backend_choice="claude", session_id="ses_1",
+                    parent_run_id=first.id, follow_up=True, attachments=[new])
+    await run_one(cfg, db)
+    before, after = agents.calls()[0]["stdin"].split("--- the new message ---")
+    assert old["path"] in before and new["path"] not in before
+    assert new["path"] in after and old["path"] not in after
+
+
+async def test_a_restart_gets_no_handover(cfg, db, agents):
+    agents.script("claude", {"lines": claude_lines()})
+    first = runs.create_run(db, prompt="first question", backend_choice="claude")
+    runs.update_run(db, first.id, status="finished", backend="claude", output="first answer")
+    again = runs.create_run(db, prompt="first question", backend_choice="claude", session_id="ses_1", parent_run_id=first.id)
+    await run_one(cfg, db)
+    assert agents.calls()[0]["stdin"] == f"first question\n\n{ASK_RULE}"
+    notes = [e["data"]["text"] for e in runs.events_after(db, again.id, 0) if e["kind"] == "note"]
+    assert notes and notes[0].startswith("Starting fresh: ")
+
+
+async def test_a_fallback_on_a_restart_gets_no_handover(cfg, db, agents):
+    agents.script("opencode", {"lines": [], "hang": True})
+    agents.script("claude", {"lines": claude_lines()})
+    first = runs.create_run(db, prompt="first question", backend_choice="opencode")
+    runs.update_run(db, first.id, status="finished", backend="opencode", output="first answer")
+    runs.create_run(db, prompt="first question", parent_run_id=first.id)  # auto, as a restart makes it
+    await run_one(cfg, db)
+    assert agents.calls()[-1]["stdin"] == f"first question\n\n{ASK_RULE}"
+
+
+async def test_a_new_session_gets_the_ask_rule_but_the_stored_prompt_does_not(cfg, db, agents):
+    agents.script("claude", {"lines": claude_lines()})
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    await run_one(cfg, db)
+    call = agents.calls()[0]
+    assert call["stdin"] == f"x\n\n{ASK_RULE}"
+    assert Path(call["env"]["PROMPT_FILE"]).read_text() == call["stdin"]
+    assert runs.get_run(db, run.id).prompt == "x"
+
+
+async def test_a_reply_that_resumes_its_session_gets_no_ask_rule(cfg, db, agents):
+    agents.script("claude", {"lines": claude_lines()})
+    first = runs.create_run(db, prompt="first question", backend_choice="claude")
+    runs.update_run(db, first.id, status="finished", backend="claude", output="first answer", session_id="abc-1")
+    runs.create_run(db, prompt="next question", backend_choice="claude", session_id="abc-1",
+                    parent_run_id=first.id, follow_up=True)
+    await run_one(cfg, db)
+    call = agents.calls()[0]
+    assert "--resume" in call["argv"] and call["stdin"] == "next question"
+
+
+async def test_the_local_backend_gets_no_ask_rule(cfg, db, agents):
+    agents.script("claude", {"lines": []})
+    cfg = replace(cfg, runs_local_agent=agents.bins["claude"])
+    run = runs.create_run(db, prompt="x", model_choice="local/ollama")
+    await run_one(cfg, db)
+    assert (cfg.runs_dir / run.id / "prompt").read_text() == "x"
+
+
+def add_call(db, run_id, n, tool, arg, ok=True, result=""):
+    runs.append_event(db, run_id, "tool_start", {"id": f"c{n}", "tool": tool, "arg": arg, "input": ""})
+    runs.append_event(db, run_id, "tool_end", {"id": f"c{n}", "tool": tool, "ok": ok, "result": result})
+
+
+def loop_alerts(db, run_id):
+    return [a["kind"] for a in runs.alerts(db, [run_id]).get(run_id, [])]
+
+
+def test_loop_guard_alerts_once_per_kind_without_jev(cfg, db):
+    told = []
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    runner = make_runner(cfg, notify=lambda title, body: told.append(body))  # jev=None
+    runner.active[run.id] = None
+    for n in range(3):
+        add_call(db, run.id, n, "Bash", "make", False, "boom")
+    runner._loop_guard()
+    runner._loop_guard()
+    for n in range(3, 8):
+        add_call(db, run.id, n, "Bash", "gh run view 1" if n % 2 else "sleep 30")
+    runner._loop_guard()
+    for n in range(8, 12):
+        add_call(db, run.id, n, "Bash", "gh run view 1" if n % 2 else "sleep 30")
+    runner._loop_guard()
+    runner._loop_guard()
+    assert loop_alerts(db, run.id) == ["loop_fail", "loop_poll"]
+    assert len(told) == 2 and "same failing call 3 times" in runs.alerts(db, [run.id])[run.id][0]["text"]
+    assert runs.get_run(db, run.id).status == "queued"  # alert only
+
+
+def test_a_gate_block_alerts_once_per_reason_even_with_the_loop_guard_off(cfg, db):
+    told = []
+    cfg = replace(cfg, runs_loop_repeat=0)
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    restart = "Blocked: this is a NOVA run, and its agent is a child of nova-runner."
+    add_call(db, run.id, 0, "Bash", "gh release create v1", False, f"PreToolUse:Bash hook error: {restart}")
+    add_call(db, run.id, 1, "Bash", "make", False, "Blocked by the firewall")  # an ordinary failure
+    add_call(db, run.id, 2, "bash", "cp a b", False, "Blocked: writes to the Claude skills folders `right` <b>now</b>")  # opencode
+    add_call(db, run.id, 3, "Bash", "gh release create v1", False, f"PreToolUse:Bash hook error: {restart}")
+    add_call(db, run.id, 4, "Bash", "cat notes", True, restart)  # a call that worked and only shows the text
+    for _ in range(2):  # a second runner starts from the events already there
+        runner = make_runner(cfg, notify=lambda title, body: told.append(body))
+        runner.active[run.id] = None
+        runner._loop_guard()
+        runner._loop_guard()
+    alerts = runs.alerts(db, [run.id])[run.id]
+    assert [a["kind"] for a in alerts] == ["gate_block", "gate_block"] and len(told) == 2
+    assert alerts[0]["text"].endswith(f"that step was not done: {restart}")
+    assert alerts[1]["text"].endswith("Blocked: writes to the Claude skills folders right bnow/b")
+    assert runs.get_run(db, run.id).status == "queued"  # alert only
+    add_call(db, run.id, 5, "Bash", "rm -rf /x", False, "Jev command check: destructive. Blocked as clearly harmful.")
+    runner._done(run.id)  # the run ended before the next look
+    assert len(runs.alerts(db, [run.id])[run.id]) == 3 and "Jev command check: destructive" in told[-1]
+
+
+def test_loop_guard_does_not_repeat_after_a_restart(cfg, db):
+    told = []
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    for n in range(3):
+        add_call(db, run.id, n, "Bash", "make", False, "boom")
+    for _ in range(2):  # a second runner starts from the events already there
+        runner = make_runner(cfg, notify=lambda title, body: told.append(body))
+        runner.active[run.id] = None
+        runner._loop_guard()
+    assert loop_alerts(db, run.id) == ["loop_fail"] and len(told) == 1
+
+
+def test_loop_guard_off_and_forgets_finished_runs(cfg, db):
+    run = runs.create_run(db, prompt="x", backend_choice="claude")
+    for n in range(5):
+        add_call(db, run.id, n, "Bash", "make", False, "boom")
+    runner = make_runner(replace(cfg, runs_loop_repeat=0))
+    runner.active[run.id] = None
+    runner._loop_guard()
+    assert loop_alerts(db, run.id) == []
+    runner = make_runner(cfg)
+    runner.active[run.id] = None
+    runner._loop_guard()
+    del runner.active[run.id]
+    runner._loop_guard()
+    assert runner._guards == {}

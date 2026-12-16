@@ -28,7 +28,7 @@ One row per fact (id, created_at, content), sorted so duplicate groups are conse
 ## Step 2: near-duplicate and superseded clusters (needs judgment)
 Most reclaimable space is facts that restate one conclusion, or document a workaround for a bug that has since been fixed. Read full content, never guess from a search preview.
 1. Pick 2 or 3 candidate topics: the tags with the most characters among real facts, or a topic the current conversation touched heavily.
-2. Search each: `memory_search`, or `curl -s -H "X-Nova-Token: $(cat ~/.local/share/nova/secret)" "http://127.0.0.1:4700/api/memory/search?q=<topic>&limit=10"`.
+2. Search each: `memory_search`, or `curl -s -H @"$HOME/.local/share/nova/token-header" "http://127.0.0.1:4700/api/memory/search?q=<topic>&limit=10"`.
 3. For any cluster of 2 or more matches, read the **full** content of every one before deciding.
 4. Merge only when the facts are genuinely redundant: the same conclusion twice, or a chain of "diagnosed, workaround, workaround, fixed" where only the fixed state is still actionable. Write one consolidated fact that keeps every detail a future session needs (root cause, fix location, useful numbers), then delete the originals.
 

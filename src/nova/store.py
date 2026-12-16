@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 SCHEMA = """
 CREATE TABLE nodes(
@@ -219,8 +219,13 @@ SCHEMA_V12 = """
 CREATE TABLE IF NOT EXISTS run_workspaces (path TEXT PRIMARY KEY, added_at TEXT NOT NULL);
 """
 
+SCHEMA_V13 = """
+-- a reply or a resume: the runner may pass the earlier conversation along as text (a restart never does)
+ALTER TABLE runs ADD COLUMN follow_up INTEGER NOT NULL DEFAULT 0;
+"""
+
 MIGRATIONS = {1: SCHEMA, 2: SCHEMA_V2, 3: SCHEMA_V3, 4: SCHEMA_V4, 5: SCHEMA_V5, 6: SCHEMA_V6, 7: SCHEMA_V7, 8: SCHEMA_V8,
-              9: SCHEMA_V9, 10: SCHEMA_V10, 11: SCHEMA_V11, 12: SCHEMA_V12}
+              9: SCHEMA_V9, 10: SCHEMA_V10, 11: SCHEMA_V11, 12: SCHEMA_V12, 13: SCHEMA_V13}
 
 
 def open_db(path: Path) -> sqlite3.Connection:

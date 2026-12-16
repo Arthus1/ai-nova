@@ -45,6 +45,13 @@ def test_write_into_skills_is_denied():
     assert denied(h.skill_write_gate(f"bash {SK}/x/scripts/../../y/evil.sh"))
 
 
+def test_the_lifecycle_planner_runs_and_inline_file_reads_do_not():
+    # skill-lifecycle must use its own script: inline Python that opens files is refused
+    assert h.skill_write_gate(f"python3 {SK}/skill-lifecycle/scripts/lifecycle.py") is None
+    assert h.skill_write_gate(f"python3 {SK}/skill-lifecycle/scripts/lifecycle.py", os.path.expanduser("~")) is None
+    assert denied(h.skill_write_gate(f"python3 -c 'print(open(\"x\").read())' {SK}/x/SKILL.md"))
+
+
 def test_parent_folder_reads_pass_but_relative_writes_into_skills_dont():
     # from home (a parent of the skills folder) only a path naming skills, a glob or a variable can reach it
     assert h.skill_write_gate(f"cd ~ && python3 -m json.tool ~/.claude/settings.json && ls {SK}") is None
@@ -161,6 +168,42 @@ def test_edit_gate():
 
 # ── where the skills API lives: NOVA, at the address its config gives ──────────
 
+def _linked_skill(tmp_path, monkeypatch):
+    """A skills folder with one linked skill: (the link, the real folder it leads to)."""
+    skills = tmp_path / "claude" / "skills"
+    real = tmp_path / "elsewhere" / "linked"
+    skills.mkdir(parents=True)
+    real.mkdir(parents=True)
+    (skills / "linked").symlink_to(real)
+    monkeypatch.setattr(h, "SKILL_DIRS", [skills])
+    return skills / "linked", real
+
+
+def test_a_linked_skills_real_folder_is_gated_for_shell_writes(tmp_path, monkeypatch):
+    link, real = _linked_skill(tmp_path, monkeypatch)
+    assert denied(h.skill_write_gate(f"echo x >> {real}/SKILL.md"))
+    assert denied(h.skill_write_gate(f"rm -rf {real}"))
+    assert denied(h.skill_write_gate(f"cd {real} && echo x > SKILL.md"))
+    assert denied(h.skill_write_gate("echo x > SKILL.md", str(real)))
+    assert denied(h.skill_write_gate(f"echo x >> {link}/SKILL.md"))
+    assert h.skill_write_gate(f"cat {real}/SKILL.md") is None
+    assert h.skill_write_gate(f"echo x > {real.parent}/other/notes.md") is None
+
+
+def test_a_linked_skill_is_gated_for_edits_by_its_name_and_its_real_folder(tmp_path, monkeypatch):
+    link, real = _linked_skill(tmp_path, monkeypatch)
+    assert denied(h.skill_path_gate({"file_path": f"{link}/SKILL.md"}))
+    assert denied(h.skill_path_gate({"file_path": f"{real}/SKILL.md"}))
+    assert denied(h.skill_path_gate({"file_path": f"{real}/scripts/run.sh"}))
+    assert h.skill_path_gate({"file_path": f"{real.parent}/other/notes.md"}) is None
+
+
+def test_a_missing_skills_folder_does_not_break_the_gate(tmp_path, monkeypatch):
+    monkeypatch.setattr(h, "SKILL_DIRS", [tmp_path / "none" / "skills"])
+    assert h.skill_write_gate("echo x > /tmp/notes.md") is None
+    assert h.skill_path_gate({"file_path": "/tmp/notes.md"}) is None
+
+
 def test_skills_url_is_novas(tmp_path, monkeypatch):
     assert h.skills_url() == "http://127.0.0.1:4700"
     config = tmp_path / "nova.toml"
@@ -184,3 +227,65 @@ def test_a_web_address_is_not_a_path_into_skills():
     assert denied(h.skill_write_gate(f'curl -s "{link}" -o x/SKILL.md', cwd=inside))
     assert denied(h.skill_write_gate(f'curl -s "{link}" -o {inside}/x/SKILL.md', cwd=home))
     assert denied(h.skill_write_gate("cp /tmp/a sk*lls/x", cwd=str(h.CLAUDE_HOME)))
+
+
+def test_restart_guard_blocks_novas_services_inside_a_run(monkeypatch):
+    monkeypatch.setenv("NOVA_RUN_ID", "r-1")
+    for cmd in ("systemctl --user restart nova nova-runner",
+                "systemctl --user stop nova-runner.service",
+                "cd /x && uv run pytest -q; /usr/bin/systemctl --user try-restart nova",
+                "systemctl --user kill nova-runner",
+                "systemctl --user restart 'nova*'",
+                "sudo systemctl restart nova",
+                'bash -c "systemctl --user restart nova-runner"',
+                "echo $(systemctl --user restart nova)"):
+        assert denied(h.restart_guard(cmd)), cmd
+
+
+def test_restart_guard_leaves_everything_else_alone(monkeypatch):
+    monkeypatch.setenv("NOVA_RUN_ID", "r-1")
+    for cmd in ("systemctl --user status nova nova-runner",
+                "systemctl --user restart headroom-proxy",
+                "systemctl --user start nova",
+                "journalctl --user -u nova-runner -n 50",
+                "echo 'systemctl --user restart nova'",
+                "grep -rn 'restart nova' docs"):
+        assert h.restart_guard(cmd) is None, cmd
+
+
+def test_restart_guard_reads_a_here_document_as_text_unless_a_shell_runs_it(monkeypatch):
+    monkeypatch.setenv("NOVA_RUN_ID", "r-1")
+    stop = "systemctl --user restart nova"
+    notes = f"Then restart:\n\n{stop} nova-runner\n"
+    for cmd in (f"cat > /tmp/notes.md <<'EOF'\n{notes}EOF\ncd /x && gh release create v1 --notes-file /tmp/notes.md",
+                f"cat > /tmp/notes.md <<EOF\n{notes}EOF\ncat /tmp/notes.md",
+                f'cat <<-"END" > /tmp/notes.md\n\t{notes}\tEND\necho done',
+                f"git commit -F - <<EOF\n{notes}EOF",
+                f"cat > /tmp/n.md <<'EOF'\nRun $({stop}) by hand\nEOF",  # quoted end word: nothing is filled in
+                f"cat > /tmp/notes.md <<'EOF'\n{notes}EOF\nbash scripts/release.sh",  # another script, a later line
+                f"cat > /tmp/notes.md <<'EOF'\n{notes}EOF\nsource venv/bin/activate\n. ./env.sh",
+                f"cat > /tmp/notes.md <<'EOF'\nuse eval with care\n{notes}EOF\ngrep eval /tmp/notes.md"):
+        assert h.restart_guard(cmd) is None, cmd
+    for cmd in (f"bash <<'EOF'\n{notes}EOF",
+                f"cat <<EOF | sh\n{notes}EOF",
+                f"sudo /bin/bash -s <<EOF\n{notes}EOF",
+                f"dash <<EOF\n{notes}EOF",
+                f"source /dev/stdin <<EOF\n{notes}EOF",
+                f"bash \\\n<<EOF\n{notes}EOF",  # the opening line is continued
+                f"x=$(cat <<EOF\n{notes}EOF\n); eval \"$x\"",
+                f"cat > /tmp/x <<'EOF'\n{stop}\nEOF\neval \"$(cat /tmp/x)\"",
+                f"cat > /tmp/notes.md <<EOF\n{notes}EOF\n{stop}",  # after the text
+                f"echo '<<EOF'\n{stop}\nEOF",  # no here-document: the << is quoted
+                f"echo \\<<EOF\n{stop}\nEOF",  # nor here: the < is escaped
+                f"ls # see <<EOF\n{stop}\nEOF",  # nor in a comment
+                f"x=$((1<<2))\n{stop}",  # a shift, and a body that never ends is no here-document
+                f"cat <<EOF\n{notes}",
+                f"cat <<EOF\n$({stop})\nEOF",  # unquoted end word: the shell runs what is in $(…)
+                f"git commit -F - <<EOF\ndon't `{stop}`\nEOF",
+                f"cat > /tmp/x.sh <<EOF\n{stop}\nEOF\nbash /tmp/x.sh",  # written, then run
+                f"cat > x.sh <<'EOF'\n{stop}\nEOF\nchmod +x x.sh && ./x.sh"):
+        assert h.restart_guard(cmd), cmd
+
+
+def test_restart_guard_is_off_outside_a_run():
+    assert h.restart_guard("systemctl --user restart nova nova-runner") is None

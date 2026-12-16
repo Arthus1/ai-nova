@@ -31,5 +31,5 @@ body:
   - type: input
     id: system
     attributes:
-      label: Linux distribution and local model
+      label: Linux distribution (or Windows + WSL distro) and local model
       placeholder: Fedora 45, qwen3.5:9b in Ollama

@@ -1,11 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { skillsLabel } from '../lib/skillpick'
-import { cost, isFinal, lastRunActions, runsApi, threadCost, type Run, type Thread, type Workspace } from '../lib/runs'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { skillsLabel, type PickSkill } from '../lib/skillpick'
+import { backendOptions, cost, followUpChoice, isFinal, lastChoice, lastRunActions, modelsFor, runsApi, threadCost, type Run, type RunnerInfo, type Thread, type Workspace } from '../lib/runs'
+import { AttachButton, AttachList, useAttachments } from './Attachments'
 import { ChangesSection } from './ChangesSection'
 import { RunTurn } from './RunTurn'
+import { ReplyField } from './ReplyField'
 
 type Props = {
   runId: string
+  runner: RunnerInfo | null
+  ollamaModels: string[]
   workspaces: Workspace[]
   onOpen(id: string): void
   onChanged(): void
@@ -14,11 +18,17 @@ type Props = {
 const FOLLOW_PX = 80
 
 /** One conversation as one thread: every run oldest first, and one bar at the bottom that acts on the last. */
-export function RunThread({ runId, workspaces, onOpen, onChanged }: Props) {
+export function RunThread({ runId, runner, ollamaModels, workspaces, onOpen, onChanged }: Props) {
   const [thread, setThread] = useState<Thread | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
+  const [pickedBackend, setPickedBackend] = useState<string | null>(null) // null: the last run's
+  const [pickedModel, setPickedModel] = useState<string | null>(null)
+  const [pickedMode, setPickedMode] = useState<'agent' | 'ask' | null>(null)
+  const [chosen, setChosen] = useState<string[]>([])
+  const [skills, setSkills] = useState<PickSkill[]>([])
+  const files = useAttachments()
   const [copied, setCopied] = useState<string | null>(null)
   const scrollRef = useRef<HTMLElement>(null)
   const columnRef = useRef<HTMLDivElement>(null)
@@ -30,6 +40,11 @@ export function RunThread({ runId, workspaces, onOpen, onChanged }: Props) {
     let gone = false
     follow.current = true
     setError(null)
+    setPickedBackend(null)
+    setPickedModel(null)
+    setPickedMode(null)
+    setChosen([])
+    files.clear()
     setThread((now) => (now?.runs.some((r) => r.id === runId) ? now : null))
     runsApi.thread(runId).then(
       (next) => {
@@ -43,6 +58,10 @@ export function RunThread({ runId, workspaces, onOpen, onChanged }: Props) {
       gone = true
     }
   }, [runId])
+
+  useEffect(() => {
+    runsApi.runSkills().then(setSkills, () => setSkills([]))
+  }, [])
 
   // follow the agent as it works (and open at the latest message), unless the owner scrolled up to read
   useEffect(() => {
@@ -68,6 +87,15 @@ export function RunThread({ runId, workspaces, onOpen, onChanged }: Props) {
     if (status) onChanged()
   }, [status, onChanged])
 
+  // the agent and model the next message starts with: the last run's, until the owner picks others
+  const start = last ? lastChoice(last) : { backend: '', model: '', mode: 'agent' as const }
+  const picked = { backend: pickedBackend ?? start.backend, model: pickedModel ?? start.model, mode: pickedMode ?? start.mode }
+  const agents = useMemo(() => backendOptions(runner), [runner])
+  const models = useMemo(() => {
+    const offered = modelsFor(runner, picked.backend, ollamaModels)
+    return picked.model && !offered.includes(picked.model) ? [picked.model, ...offered] : offered
+  }, [runner, picked.backend, picked.model, ollamaModels])
+  const choice = followUpChoice(start, picked, chosen, files.ids)
   const act = async (action: () => Promise<Run>, sameThread: boolean): Promise<boolean> => {
     setBusy(true)
     setError(null)
@@ -91,6 +119,7 @@ export function RunThread({ runId, workspaces, onOpen, onChanged }: Props) {
 
   const first = thread?.runs[0]
   const actions = last ? lastRunActions(last) : null
+  const writable = !!actions && (actions.reply || actions.resume)
   const total = thread ? threadCost(thread.runs) : null
   const space = thread ? workspaces.find((w) => w.key === thread.workspace) : undefined
   const changed = thread ? [...thread.runs].reverse().find((r) => r.change_id) : undefined
@@ -99,6 +128,7 @@ export function RunThread({ runId, workspaces, onOpen, onChanged }: Props) {
     <article
       className="run-detail run-thread"
       ref={scrollRef}
+      {...(writable ? files.dropTarget : {})}
       aria-busy={!thread && !error ? 'true' : undefined}
       onScroll={(event) => {
         const el = event.currentTarget
@@ -133,31 +163,86 @@ export function RunThread({ runId, workspaces, onOpen, onChanged }: Props) {
       {error && <p className="answer-error">{error}</p>}
 
       {last && actions && (actions.reply || actions.resume || actions.restart) && (
-        <footer className="thread-bar">
+        <footer className="thread-bar" data-dropping={(writable && files.dropping) || undefined}>
+          {(actions.reply || actions.resume) && (
+              <details className="run-model">
+                <summary>{`Next message: ${agents.find((a) => a.id === picked.backend)?.label ?? picked.backend} · ${picked.model || 'default model'}${picked.mode === 'ask' ? ' · only plan' : ''}${picked.mode !== start.mode && picked.mode === 'agent' ? ' · do the work' : ''}`}</summary>
+                <div className="run-model-pick">
+                  <label className="visually-hidden" htmlFor="thread-agent">Agent for the next message</label>
+                  <select
+                    id="thread-agent"
+                    value={picked.backend}
+                    disabled={!!runner?.pin}
+                    onChange={(e) => {
+                      setPickedBackend(e.target.value)
+                      setPickedModel('')
+                    }}
+                  >
+                    {agents.some((a) => a.id === picked.backend) ? null : <option value={picked.backend}>{picked.backend}</option>}
+                    {agents.map((a) => (
+                      <option key={a.id} value={a.id}>{a.label}</option>
+                    ))}
+                  </select>
+                  <label className="visually-hidden" htmlFor="thread-model">Model for the next message</label>
+                  <select id="thread-model" value={picked.model} onChange={(e) => setPickedModel(e.target.value)}>
+                    <option value="">Default</option>
+                    {models.map((m) => (
+                      <option key={m} value={m}>{m}</option>
+                    ))}
+                  </select>
+                  <label className="visually-hidden" htmlFor="thread-mode">Mode for the next message</label>
+                  <select id="thread-mode" value={picked.mode} onChange={(e) => setPickedMode(e.target.value as 'agent' | 'ask')}>
+                    <option value="agent">Do the work</option>
+                    <option value="ask">Only plan</option>
+                  </select>
+                </div>
+              </details>
+          )}
+          {writable && <AttachList files={files.files} remove={files.remove} />}
           <div className="run-actions">
             {(actions.reply || actions.resume) && (
               <form
                 className="run-reply"
+                onPaste={files.onPaste}
                 onSubmit={(event) => {
                   event.preventDefault()
                   const words = text.trim()
-                  if (actions.reply && !words) return
-                  act(() => (actions.reply ? runsApi.reply(last.id, words) : runsApi.resume(last.id, words)), true).then((ok) => {
-                    if (ok) setText('')
+                  if (files.uploading || (actions.reply && !words && !chosen.length && !files.ids.length)) return
+                  const instead = chosen.length > 1 ? 'Do what the skills describe.' : chosen.length ? 'Do what the skill describes.' : 'See the attached files.'
+                  const sent = actions.reply && !words ? instead : words
+                  act(() => (actions.reply ? runsApi.reply(last.id, sent, choice) : runsApi.resume(last.id, sent, choice)), true).then((ok) => {
+                    if (ok) {
+                      setText('')
+                      setChosen([])
+                      files.clear()
+                      setPickedMode(null)
+                      setPickedBackend(null)
+                      setPickedModel(null)
+                    }
                   })
                 }}
               >
                 <label className="visually-hidden" htmlFor="thread-message">Message this conversation</label>
-                <input
+                <ReplyField
                   id="thread-message"
-                  value={text}
-                  placeholder={actions.reply ? 'Message this conversation' : 'Anything to add when it resumes (optional)'}
-                  onChange={(e) => setText(e.target.value)}
+                  text={text}
+                  placeholder={actions.stop ? 'Reply now: this stops the run and continues the conversation' : actions.reply ? 'Message this conversation, / for a skill' : 'Anything to add when it resumes (optional), / for a skill'}
+                  skills={skills}
+                  chosen={chosen}
+                  onText={setText}
+                  onChosen={setChosen}
                 />
-                <button type="submit" className="composer-send" disabled={busy || (actions.reply && !text.trim())}>
-                  {actions.reply ? 'Send' : 'Resume'}
+                <button type="submit" className="composer-send" disabled={busy || files.uploading || (actions.reply && !text.trim() && !chosen.length && !files.ids.length)}>
+                  {files.uploading ? 'Uploading…' : actions.reply ? 'Send' : 'Resume'}
                 </button>
               </form>
+            )}
+            {writable && <AttachButton attach={files.attach} />}
+            {choice?.backend && last && choice.backend !== start.backend && (
+              <p className="run-note">Another agent: the conversation so far is passed along as text.</p>
+            )}
+            {last.change_id && start.mode === 'ask' && picked.mode === 'agent' && (
+              <p className="run-note">Leaving plan-only in a project: the next message works on its own branch of every repo, and the conversation so far is passed along as text.</p>
             )}
             {actions.restart && (
               <button type="button" className="quiet" disabled={busy} onClick={() => act(() => runsApi.restart(last.id), false)}>

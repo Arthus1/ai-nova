@@ -50,6 +50,35 @@ def test_every_bundled_file_passes_nova_own_security_scan(path):
     assert result.verdict != "dangerous", (path, result.findings)
 
 
+@pytest.mark.parametrize("path", FILES, ids=lambda p: p.relative_to(ROOT).as_posix())
+def test_no_bundled_file_puts_nova_token_on_a_command_line(path):
+    # process monitoring records full command lines: the token goes in as a header file (curl -H @file) or
+    # inside a program, never as `-H "X-Nova-Token: $T"` or `$(cat .../secret)`
+    text = path.read_text(encoding="utf-8")
+    assert "token_on_command_line" not in {f.pattern_id for f in scan(text).findings}, path
+    assert not re.search(r"\$\(cat [^)]*/secret\)|[?&]token=", text), path
+    assert "@~" not in text, path  # no ~ expansion after @: curl would look for a file named "~/..."
+
+
+def test_the_memory_audit_script_keeps_the_token_out_of_curl_arguments(tmp_path):
+    if not shutil.which("sqlite3"):
+        pytest.skip("sqlite3 is needed")
+    data, bin_dir, seen = tmp_path / "data", tmp_path / "bin", tmp_path / "seen"
+    data.mkdir()
+    bin_dir.mkdir()
+    (data / "secret").write_text("s3cret-token\n")
+    (data / "token-header").write_text("X-Nova-Token: s3cret-token\n")
+    memstore.open_memory(data / "memory.db").close()
+    fake = bin_dir / "curl"  # records its arguments, answers like NOVA
+    fake.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >> "{seen}"\necho \'{{"user_model":"x","results":[1]}}\'\n')
+    fake.chmod(0o755)
+    out = subprocess.run(["bash", str(ROOT / "dream" / "scripts" / "memory-audit.sh")], capture_output=True, text=True,
+                         env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "NOVA_DATA_DIR": str(data)})
+    assert "user model: OK" in out.stdout and "search: OK" in out.stdout, out.stdout + out.stderr
+    args = seen.read_text()
+    assert "s3cret-token" not in args and f"@{data}/token-header" in args
+
+
 def test_every_script_is_valid_bash():
     scripts = [p for p in FILES if p.suffix == ".sh"]
     assert scripts

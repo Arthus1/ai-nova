@@ -73,7 +73,7 @@ class Config:
     # the two endpoints a brain can live on, and the brain NOVA starts with
     ollama_url: str = OLLAMA_URL
     claude_bin: str = "claude"
-    claude_models: tuple[str, ...] = ("haiku", "sonnet", "opus")
+    claude_models: tuple[str, ...] = ("haiku", "sonnet", "opus", "fable")
     boot_brain: str = "ollama:qwen3.5:9b"
     num_predict: int = 300
     prompt_budget: int = 2500
@@ -133,7 +133,9 @@ class Config:
     codex_explicit: bool = False  # [codex] bin is set in nova.toml
     codex_models: tuple[str, ...] = ()  # empty: Codex picks its own default
     runs_max_parallel: int = 2
-    runs_timeout_minutes: int = 30
+    runs_timeout_minutes: int = 30  # without any step, the agent's or a sub-agent's
+    runs_max_minutes: int = 180  # the longest a run may take, however busy
+    runs_loop_repeat: int = 3  # [runs] loop_repeat: same call this many times in a row is a loop (0 = off)
     # memory (Phase 3)
     memory_budget_chars: int = 600000
     # Claude Code transcripts, for spend and tokens on the Overview
@@ -148,6 +150,11 @@ class Config:
     @property
     def token_path(self) -> Path:
         return self.data_dir / "secret"
+
+    @property
+    def token_header_path(self) -> Path:
+        """The token as a ready header line, for `curl -H @file` (keeps the token off command lines)."""
+        return self.data_dir / "token-header"
 
     @property
     def auth_headers(self) -> tuple[str, ...]:
@@ -367,10 +374,15 @@ def load_config(path: Path | None = None) -> Config:
     for key in ("opencode_model", "claude_model"):
         if key in run_cfg:
             values[f"runs_{key}"] = str(run_cfg[key])
-    for key in ("max_parallel", "timeout_minutes"):
+    for key in ("max_parallel", "timeout_minutes", "max_minutes"):
         if key in run_cfg:
             values[f"runs_{key}"] = int(run_cfg[key])
 
+    if "loop_repeat" in run_cfg:
+        repeat = run_cfg["loop_repeat"]
+        if isinstance(repeat, bool) or not isinstance(repeat, int) or repeat == 1 or repeat < 0:
+            raise ValueError(f"runs.loop_repeat must be 0 (off) or at least 2, got {repeat!r}")
+        values["runs_loop_repeat"] = repeat
     if "pin" in run_cfg:
         if run_cfg["pin"] not in PINNABLE:
             raise ValueError(f"runs.pin names {run_cfg['pin']!r}, but it must be one of {', '.join(PINNABLE)}")

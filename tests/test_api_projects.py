@@ -70,6 +70,57 @@ def test_reply_keeps_the_change(env, two):
     assert db.execute("SELECT count(*) FROM changes").fetchone()[0] == 1
 
 
+@pytest.mark.parametrize("closing,status", [("merge", "finished"), ("discard", "finished"), ("discard", "error")])
+def test_reply_after_the_change_closed_opens_a_fresh_one(env, two, closing, status):
+    client, db, _ = env
+    alive(db)
+    make_project(client, *two)
+    first = post(client, "/api/runs", {"prompt": "x", "project_id": "telemetry", "in_place": closing == "discard"}).json()
+    runs.update_run(db, first["id"], status=status, session_id="s1", backend="claude")
+    projects.prepare(db, projects.get_change(db, first["id"]), projects.get_project(db, "telemetry"))
+    assert post(client, f"/api/changes/{first['id']}/{closing}").status_code == 200
+    old = projects.get_change(db, first["id"])
+    assert old.state != "open"
+    route = "resume" if status == "error" else "reply"
+    again = post(client, f"/api/runs/{first['id']}/{route}", {"text": "and the docs"}).json()
+    assert again["change_id"] == again["id"] != first["id"]
+    assert again["workspace"] == str(projects.get_change(db, again["id"]).folder) != first["workspace"]
+    new = projects.get_change(db, again["id"])
+    assert new.state == "open" and new.in_place is old.in_place
+    run = runs.get_run(db, again["id"])
+    assert run.session_id is None and run.follow_up and run.parent_run_id == first["id"]
+    after = projects.get_change(db, first["id"])
+    assert after.state == old.state and after.repos == old.repos
+
+
+def test_reply_with_skills_after_the_change_closed_keeps_the_skill(env, two):
+    client, db, _ = env
+    alive(db)
+    make_project(client, *two)
+    first = post(client, "/api/runs", {"prompt": "x", "project_id": "telemetry"}).json()
+    runs.update_run(db, first["id"], status="finished", session_id="s1", backend="claude")
+    assert post(client, f"/api/changes/{first['id']}/discard").status_code == 200
+    again = post(client, f"/api/runs/{first['id']}/reply", {"text": "go", "skills": ["graft"]}).json()
+    assert again["change_id"] != first["id"] and again["skill"] == "graft"
+
+
+def test_leaving_plan_only_in_a_project_opens_a_change_with_branches(env, two):
+    client, db, _ = env
+    alive(db)
+    make_project(client, *two)
+    first = post(client, "/api/runs", {"prompt": "x", "project_id": "telemetry", "mode": "ask"}).json()
+    runs.update_run(db, first["id"], status="finished", session_id="s1", backend="claude")
+    assert projects.get_change(db, first["id"]).in_place is True
+    kept = post(client, f"/api/runs/{first['id']}/reply", {"text": "more"}).json()
+    assert kept["change_id"] == first["id"] and kept["mode"] == "ask"
+    work = post(client, f"/api/runs/{first['id']}/reply", {"text": "do it", "mode": "agent"}).json()
+    assert work["change_id"] == work["id"] != first["id"] and work["mode"] == "agent"
+    assert projects.get_change(db, work["id"]).in_place is False
+    run = runs.get_run(db, work["id"])
+    assert run.session_id is None and run.follow_up and run.parent_run_id == first["id"]
+    assert projects.get_change(db, first["id"]).state == "open"
+
+
 def test_restart_opens_a_new_change(env, two):
     client, db, _ = env
     alive(db)
@@ -100,6 +151,33 @@ def test_change_routes(env, two):
     assert merged.status_code == 200 and merged.json() == {"merged": ["cli"]}
     assert (Path(cli) / "new.txt").is_file()
     assert client.get(f"/api/changes/{run['id']}").json()["state"] == "merged"
+
+
+def test_outcome_of_a_project_run(env, two):
+    client, db, _ = env
+    alive(db)
+    make_project(client, *two)
+    run = post(client, "/api/runs", {"prompt": "x", "project_id": "telemetry"}).json()
+    runs.update_run(db, run["id"], status="finished")
+    change = projects.get_change(db, run["id"])
+    projects.prepare(db, change, projects.get_project(db, "telemetry"))
+    commit_in(change.folder / "cli", "new.txt", "hello\n")
+    commit_in(change.folder / "api", "b.txt", "b\n")
+    body = client.get(f"/api/runs/{run['id']}/outcome").json()
+    assert body["change"] == {"id": run["id"], "state": "open", "in_place": False, "files_changed": 2}
+    db.execute("DELETE FROM projects WHERE id = 'telemetry'")
+    db.commit()
+    assert client.get(f"/api/runs/{run['id']}/outcome").json()["change"] == {
+        "id": run["id"], "state": "open", "in_place": False, "files_changed": None}
+
+
+def test_outcome_of_an_in_place_run_does_not_claim_no_files(env, two):
+    client, db, _ = env
+    alive(db)
+    make_project(client, *two)
+    run = post(client, "/api/runs", {"prompt": "x", "project_id": "telemetry", "mode": "ask"}).json()
+    assert client.get(f"/api/runs/{run['id']}/outcome").json()["change"] == {
+        "id": run["id"], "state": "open", "in_place": True, "files_changed": None}
 
 
 def test_merge_and_discard_wait_for_runs(env, two):

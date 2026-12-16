@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { cost, elapsed, isFinal, runsApi, STATUS_WORDS, streamRun, timelineFrom, type Run, type RunEvent, type TimelineItem } from '../lib/runs'
+import { skillsLabel } from '../lib/skillpick'
 import { Markdown } from './Markdown'
 
 const STEP_MARK: Record<string, string> = { running: '◌', ok: '✓', failed: '✗', stopped: '–' }
@@ -22,6 +23,46 @@ function ToolRow({ item }: { item: Extract<TimelineItem, { kind: 'tool' }> }) {
         </div>
       )}
     </li>
+  )
+}
+
+/** A subagent: its steps while it works (folded once it is done), and its report. */
+function AgentRow({ item }: { item: Extract<TimelineItem, { kind: 'tool' }> }) {
+  const [picked, setPicked] = useState<boolean | null>(null) // null: open while it works
+  const open = picked ?? item.state === 'running'
+  const last = item.children.at(-1)
+  const report = item.state === 'running' ? null : item.result
+  // a background subagent's report is also the last thing it said
+  const inner = report && last?.kind === 'text' && last.text.trim() === report.trim() ? item.children.slice(0, -1) : item.children
+  const steps = inner.filter((i) => i.kind === 'tool').length
+  return (
+    <li className="tl-tool tl-agent" data-state={item.state}>
+      <button type="button" aria-expanded={open} onClick={() => setPicked(!open)}>
+        <span className="run-step-mark" aria-label={item.state}>{STEP_MARK[item.state]}</span>
+        <span className="run-step-tool">Subagent</span>
+        <span className="run-step-arg">{item.arg}</span>
+        <span className="tl-more">{steps} {steps === 1 ? 'step' : 'steps'} <span aria-hidden="true">{open ? '▾' : '▸'}</span></span>
+      </button>
+      {open && (
+        <div className="tl-agent-steps">
+          {item.input && <details><summary>What it was asked</summary><pre className="data">{item.input}</pre></details>}
+          <ol><Items items={inner} who="Subagent" /></ol>
+        </div>
+      )}
+      {report && <div className="tl-text tl-report"><h3>{item.arg || 'Subagent'}: {item.state === 'ok' ? 'report' : 'stopped, last words'}</h3><Markdown text={report} /></div>}
+    </li>
+  )
+}
+
+function Items({ items, who }: { items: TimelineItem[]; who: string }) {
+  return items.map((item) =>
+    item.kind === 'tool' ? (
+      item.tool === 'Agent' || item.tool === 'Task' || item.children.length > 0 ? <AgentRow key={item.key} item={item} /> : <ToolRow key={item.key} item={item} />
+    ) : item.kind === 'note' ? (
+      <li key={item.key} className="tl-note">{item.text}</li>
+    ) : (
+      <li key={item.key} className="tl-text"><h3>{who}</h3><Markdown text={item.text} /></li>
+    ),
   )
 }
 
@@ -87,8 +128,9 @@ export function RunTurn({ run, last, onRun }: Props) {
   }, [final])
 
   const timeline = timelineFrom(events, final)
-  // Jev's alerts arrive as notes while the run works; they matter only while it still runs
-  const alerts = final ? [] : events.filter((e) => e.kind === 'note' && e.data?.alert)
+  // Alerts arrive as notes while the run works; Jev's matter only while it still runs, but a step a gate
+  // blocked was never done, so that one stays
+  const alerts = events.filter((e) => e.kind === 'note' && e.data?.alert && (!final || e.data.jev === 'gate_block'))
   const toolCount = timeline.filter((i) => i.kind === 'tool').length
   const live = run.status === 'running' || run.status === 'cancelling'
   const explanation = last ? why(run) : null
@@ -111,15 +153,7 @@ export function RunTurn({ run, last, onRun }: Props) {
           )}
         </div>
         <ol>
-          {timeline.map((item) =>
-            item.kind === 'tool' ? (
-              <ToolRow key={item.key} item={item} />
-            ) : item.kind === 'note' ? (
-              <li key={item.key} className="tl-note">{item.text}</li>
-            ) : (
-              <li key={item.key} className="tl-text"><h3>Agent</h3><Markdown text={item.text} /></li>
-            ),
-          )}
+          <Items items={timeline} who="Agent" />
           {timeline.length === 0 && run.output && (
             <li className="tl-text"><h3>Agent</h3><Markdown text={run.output} /></li>
           )}
@@ -139,7 +173,9 @@ export function RunTurn({ run, last, onRun }: Props) {
       {alerts.length > 0 && (
         <div className="run-alert" role="status">
           {alerts.map((e) => <p key={e.seq}>{e.data.text}</p>)}
-          <p className="run-why">Jev only advises: the run keeps going until you stop it or reply.</p>
+          {final
+            ? <p className="run-why">The run went on without that step. Do it yourself, or reply below to have the agent try another way.</p>
+            : <p className="run-why">Jev only advises: the run keeps going until you stop it or reply. What the agent asks is at the end of its last message, above; a reply below stops this run and continues the conversation.</p>}
         </div>
       )}
 
@@ -150,6 +186,7 @@ export function RunTurn({ run, last, onRun }: Props) {
         {run.backend && <span className="data">{run.backend} · {run.model}</span>}
         {run.cost_usd != null && <span className="data">{cost(run.cost_usd)}</span>}
         {run.input_tokens > 0 && <span className="data">{(run.input_tokens + run.output_tokens).toLocaleString()} tokens</span>}
+        {run.skill && <span>{skillsLabel(run.skill)}</span>}
         {run.mode === 'ask' && <span>plan only</span>}
         <span className="data">{run.id}</span>
       </p>

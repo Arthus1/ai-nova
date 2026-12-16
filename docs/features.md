@@ -16,16 +16,16 @@ and listen for "hey NOVA". Everything runs on your machine unless you pick a clo
   nothing.
 - **Remember.** "Remember that …", "keep in mind …", "note to self …" or "don't let me forget …" stores a
   memory fact in NOVA's memory, and the answer reads back exactly what was saved ("Saved: …"). It understands
-  what you point at: "remember this song" keeps the title and YouTube link that is playing, "remember the last
-  playlist" the last one played, and "remember that" its own last answer. Too little to keep ("remember
+  what you point at: "remember this song" and "save the link to this playlist into your brain" keep the title and YouTube
+  link that is playing, "remember the last playlist" the last one played, and "remember that" its own last answer. Too little to keep ("remember
   playlist") gets a question, and a fact that is already there gets "Already saved". The fact appears in the
   graph at once.
 - **Player.** "Play some lofi music", "play the video …": NOVA searches YouTube with yt-dlp and plays the top
   result with mpv on this machine (sound only unless you ask for a video); "pause", "next", "louder" and "stop"
   work while it plays. "Play it again" replays the last item (kept across restarts) without a new search, and
   "play my saved playlist" plays one you remembered, by its link; with several, name it ("my saved indie
-  playlist") or NOVA lists them. Agents play through the `media_*` tools.
-- **Brain switch.** Any model installed in Ollama, or Claude (haiku, sonnet, opus) through the
+  playlist") or NOVA lists them. "Show me my favorite playlists" reads out the saved ones. Agents play through the `media_*` tools.
+- **Brain switch.** Any model installed in Ollama, or Claude (haiku, sonnet, opus, fable) through the
   Claude Code CLI on your subscription. A Claude brain is marked "in the cloud" and lasts until
   you switch back or NOVA restarts.
 - **Talks.** Every conversation, with sources and timings per answer. The list can be dragged wider (kept in the
@@ -36,7 +36,7 @@ and listen for "hey NOVA". Everything runs on your machine unless you pick a clo
   model, executed by NOVA's own runner. Start one with the **Run** button (Ctrl+Enter), with
   "start a run: …", "/run …" or "/<skill> …" (these ask once before starting), or from the Runs
   room. Each run shows its steps ticking off, elapsed time, tokens and cost; Stop, Reply (same
-  agent session), Resume after a failure, Restart. A run that fails on opencode is retried once
+  agent session, also while the run is still going: the reply stops it first; the next message can use another model, skills, plan-only or do-the-work, or another agent that gets the conversation so far as text; leaving plan-only in a project opens a fresh change with branches), Resume after a failure, Restart. A run that fails on opencode is retried once
   on Claude; a Claude run that hits its usage limit is retried once on opencode.
   The list can be dragged wider (the width is kept in the browser). Each run records who started it
   (`source`: you, schedule, review, script, check); **Clean up** deletes all automated runs, all finished runs or
@@ -47,14 +47,18 @@ and listen for "hey NOVA". Everything runs on your machine unless you pick a clo
   groups a run with its replies and resumes (`GET /api/runs/sessions?q=`); a result opens the session's
   newest run, where Reply continues it. A finished run also shows the shell line that continues it in a
   terminal (`terminal_command`; none for local or Ollama runs, or when the run's folder is gone).
-  Attach text, images or PDFs to a new run (Attach files, drop them on the form, or paste an
-  image; 10 MB each, 10 per run). They are kept in `~/.local/share/nova/uploads/`; small text is
+  Attach text, images or PDFs to a new run, or to a reply or resume in a conversation (Attach
+  files, drop them on the form or the conversation, or paste an image; 10 MB each, 10 per message). They are kept in `~/.local/share/nova/uploads/`; small text is
   put in the prompt, the rest is named by path, and a PDF also gets its text from `pdftotext`
   (poppler) so a model that can't read PDFs still has it. The runner deletes them once no run
   needs them: 14 days after the last run that used them ended, or a day after an upload that
   never made it into a run (removing a file from the form, or Cancel, deletes it at once).
+  When a conversation is passed on as text (another agent, or after its project change was merged),
+  the files of its earlier messages are named by path too.
 - **Projects** (Runs room, Projects tab). A project is several git repos that form one system (say
-  a CLI, the API it reports to and a web app), with a few lines on how they fit together. A run
+  a CLI, the API it reports to and a web app), with a few lines on how they fit together. A repo
+  folder that does not exist yet is created when you save the project, as a git repo with one empty
+  commit. A run
   on a project gets a fresh worktree of each repo on the branch `nova/<run-id>`, in
   `~/.local/share/nova/projects/`, plus a `CLAUDE.md`/`AGENTS.md` describing the parts. After the
   agent finishes, NOVA commits anything left over and runs each repo's test command. The run page
@@ -147,7 +151,8 @@ need no login; favorites and your own recipes use your Lidl session.
 
 ## Requirements
 
-- Linux (tested on Fedora 45, Ubuntu 26.04, Debian 13 and Arch Linux; macOS is not supported yet).
+- Linux (tested on Fedora 45, Ubuntu 26.04, Debian 13 and Arch Linux), or Windows 11 through WSL 2 with systemd
+  (tested with the `FedoraLinux-45` image; see [Windows (WSL)](../README.md#windows-wsl)). macOS is not supported yet.
 - `git`, `uv` and Node.js with `npm` (Fedora: `sudo dnf install git uv nodejs-npm curl`; Debian or Ubuntu:
   `sudo apt install git curl npm`, plus uv from https://docs.astral.sh/uv/; Arch: `sudo pacman -S git uv nodejs npm curl`).
 - Optional: Ollama (a local model), Home Assistant, an agent CLI (Claude Code, opencode 2, Cursor, Codex).
@@ -203,6 +208,10 @@ command check, which also covers an automation that would run a shell command or
 with `[runs] pin = "<backend>"` in `nova.toml`: every run and chore then goes to it, with no fallback. Agents
 reach NOVA's memory, skills, Home, Kitchen and player through the MCP server `bin/nova-mcp.py`, registered with
 every installed agent by `uv run nova agents install mcp` (`uv run nova agents status` shows where it is set up).
+An agent in a run has no question tool, since nobody is watching live: when a decision is hard to undo, it stops and asks at the end of its final message, and your reply continues the conversation.
+A run is stopped after 30 minutes without any step, its own or a subagent's (`[runs] timeout_minutes`), and after 3 hours
+however busy it is (`max_minutes`); Resume continues it. Claude Code's own limit, which stops background subagents 10 minutes
+after the main agent's last turn, is switched off in runs. NOVA shows the steps of Claude's subagents only, not those of opencode, Cursor or Codex.
 
 ## Security notes
 
@@ -210,7 +219,10 @@ every installed agent by `uv run nova agents install mcp` (`uv run nova agents s
 - Using it from the LAN is opt-in (`[remote]`): HTTPS with a certificate NOVA makes, and a password you set with
   `uv run nova password`. Everything on the LAN listener except the login page requires a session.
 - Agents and hooks call NOVA with a token (`X-Nova-Token`), made on the first start in
-  `~/.local/share/nova/secret`.
+  `~/.local/share/nova/secret`. The token stays off command lines, which endpoint monitoring records: NOVA's own
+  programs set the header themselves, and shell callers pass the header file NOVA keeps next to the token
+  (`curl -H @"$HOME/.local/share/nova/token-header"`). The skill scan warns (`token_on_command_line`) when a skill
+  writes the token's value into a command.
 - Every outbound HTTP call goes through one gate with a registered reason. `uv run nova drill` runs one turn
   and lists every connection it opened and what needs the network.
 - Skills are scanned before anything is written, and agents write them only through NOVA's `skill_*` tools.
@@ -230,6 +242,7 @@ every installed agent by `uv run nova agents install mcp` (`uv run nova agents s
 | `uv run nova preflight` | Real calls against the running core; exits 1 on any failure |
 | `uv run nova drill` | One turn, every connection it opened, and what needs the network |
 | `scripts/install-service.sh` | Write systemd user units for the core and the runner (does not enable them) |
+| `scripts/install.sh --wsl-keepalive yes --wsl-voice yes --wsl-mic-hold yes` | On WSL: the Windows Startup keep-alive, Voice through WSLg, the microphone hold (each is asked when not given) |
 
 ## Development
 

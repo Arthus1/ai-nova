@@ -32,7 +32,7 @@ Do not stop at the report: scaffold drafts for up to the top **3** candidates of
 - **Create it through NOVA** so the security scan runs, never by writing the file:
   ```bash
   curl -s -X POST http://127.0.0.1:4700/api/skills/manage \
-    -H "Content-Type: application/json" -H "X-Nova-Token: $(cat ~/.local/share/nova/secret)" \
+    -H "Content-Type: application/json" -H @"$HOME/.local/share/nova/token-header" \
     -d '{"action":"create","name":"<skill-name>","domain":"<domain>","content":"<full SKILL.md>"}'
   ```
   The content has frontmatter (`name`, `description` that says what and when and folds in the trigger phrases) and a body with a purpose line and numbered steps from the "automates" bullets. Do not set `status` yourself: NOVA marks it a draft. If the call fails (name taken, scan blocked), mark that candidate report-only.

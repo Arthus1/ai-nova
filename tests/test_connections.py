@@ -24,6 +24,7 @@ class FakeMachine:
         self.claude_installed = True
         self.mcp = {"memory": ["memory_search", "memory_store"], "nova": ["home_control", "skill_patch"],
                     "graft": ["graft_ask", "graft_grep", "graft_map"]}
+        self.runner_unit = (3, "inactive\n")
         self.calls = []
         self.clock = 1_800_000_000.0
 
@@ -35,6 +36,8 @@ class FakeMachine:
             return 0, json.dumps(self.auth)
         if argv[1:] == ["--version"]:
             return {"cursor-agent": self.cursor, "codex": self.codex}.get(argv[0], self.opencode)
+        if argv[1:] == ["--user", "is-active", "nova-runner"]:
+            return self.runner_unit
         return 127, ""
 
     def which(self, program):
@@ -345,3 +348,26 @@ async def test_cursor_and_codex_down_when_configured_but_missing_or_broken(setup
     found = by_id(await s["checker"].check(fresh=True))
     assert found["cursor"]["state"] == "down" and "configured at cursor-agent but not found" in found["cursor"]["detail"]
     assert found["codex"]["state"] == "down" and "does not answer --version" in found["codex"]["detail"]
+
+
+async def test_a_runner_that_has_not_beaten_yet_is_starting_when_systemd_says_active(setup):
+    s = setup
+    s["machine"].runner_unit = (0, "active\n")
+    found = by_id(await s["checker"].check(fresh=True))["runner"]
+    assert found["state"] == "warn" and found["detail"].startswith("starting:")
+    s["machine"].runner_unit = (3, "inactive\n")
+    found = by_id(await s["checker"].check(fresh=True))["runner"]
+    assert found["state"] == "down" and "systemctl --user start nova-runner" in found["detail"]
+
+
+async def test_a_runner_that_is_not_ok_is_not_reused_from_the_cache(setup):
+    s = setup
+    s["machine"].runner_unit = (0, "active\n")
+    assert by_id(await s["checker"].check())["runner"]["state"] == "warn"
+    heartbeat(s["db"], 1)
+    assert by_id(await s["checker"].check())["runner"]["state"] == "ok"  # no fresh=True: it was asked again
+    assert by_id(await s["checker"].check())["runner"]["state"] == "ok"
+    s["db"].execute("DELETE FROM runner_heartbeat")
+    s["db"].commit()
+    assert by_id(await s["checker"].check())["runner"]["state"] == "ok"  # ok is still reused for QUICK_S
+    assert {c["id"]: c["state"] for c in s["checker"].latest()}["runner"] == "ok"

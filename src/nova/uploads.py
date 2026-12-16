@@ -136,6 +136,11 @@ def _line(meta: dict) -> str:
             return _fenced(name, Path(path).read_text(encoding="utf-8"))
         except OSError:
             return f'<attachment name="{name}" kind="text" /> (the file is gone)'
+    return _by_path(meta)
+
+
+def _by_path(meta: dict) -> str:
+    name, kind, path = meta["name"], meta["kind"], meta["path"]
     pages = f' pages="{meta["pages"]}"' if meta.get("pages") else ""
     text = f' text="{meta["text_path"]}"' if meta.get("text_path") else ""
     return f'<attachment name="{name}" kind="{kind}"{pages} path="{path}"{text} />'
@@ -146,6 +151,30 @@ def prompt_block(attachments: list[dict]) -> str:
         return ""
     lines = [_line(m) for m in attachments]
     return "Attached files (read the ones given by path with your file-reading tool):\n" + "\n".join(lines)
+
+
+def earlier_block(files: list[tuple[int, dict]], limit: int) -> str:
+    """The files of a conversation's earlier messages, as (message number, file) oldest first, for an agent that
+    gets the conversation as text. By path only, each file once (its newest message); the newest within `limit`."""
+    newest: dict[str, tuple[int, dict]] = {}
+    for number, meta in reversed(files):
+        newest.setdefault(meta["id"], (number, meta))
+    lines: list[str] = []
+    used = 0
+    for number, meta in newest.values():
+        gone = "" if Path(meta["path"]).is_file() else " (the file is gone)"
+        line = f"message {number}: {_by_path(meta)}{gone}"
+        used += len(line) + 1
+        if used > limit:
+            break
+        lines.append(line)
+    if not newest:
+        return ""
+    left = len(newest) - len(lines)
+    if left:
+        lines.append(f"({left} older files left out)")
+    return ("--- files attached to the earlier messages ---\n"
+            "(read one with your file-reading tool if you need it)\n" + "\n".join(reversed(lines)))
 
 
 def media_type(meta: dict) -> str:

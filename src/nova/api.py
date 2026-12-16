@@ -474,6 +474,25 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
     def find(run_id: str) -> runs.Run | None:
         return runs.get_run(db, run_id)
 
+    def chosen_skills(body: dict, legacy: bool = False) -> str | None | JSONResponse:
+        """The skills a run asks for, joined (None for none); `legacy`: the single `skill` key also counts."""
+        if "skills" in body:
+            wanted = body["skills"]
+            if not isinstance(wanted, list) or not all(isinstance(s, str) for s in wanted):
+                return _error(400, "skills must be a list of skill names")
+            wanted = list(dict.fromkeys(s.strip() for s in wanted if s.strip()))
+        else:
+            wanted = [body["skill"]] if legacy and body.get("skill") else []
+        if not wanted:
+            return None  # most replies name none: no need to list the skills
+        if len(wanted) > runskills.MAX_SKILLS:
+            return _error(400, f"a run can use at most {runskills.MAX_SKILLS} skills")
+        known = skill_names(db) | {s["id"] for s in runskills.catalog(cfg)}
+        unknown = [s for s in wanted if s not in known]
+        if unknown:
+            return _error(400, f"there is no skill called {unknown[0]!r}")
+        return runskills.join(wanted)
+
     @app.post("/api/runs")
     async def create_run(request: Request):
         body = await _body(request)
@@ -497,20 +516,9 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
         model = body.get("model") or None
         if model is not None and not (isinstance(model, str) and valid_model(model)):
             return _error(400, "that model name is not allowed")
-        if "skills" in body:
-            wanted = body["skills"]
-            if not isinstance(wanted, list) or not all(isinstance(s, str) for s in wanted):
-                return _error(400, "skills must be a list of skill names")
-            wanted = list(dict.fromkeys(s.strip() for s in wanted if s.strip()))
-        else:
-            wanted = [body["skill"]] if body.get("skill") else []
-        if len(wanted) > runskills.MAX_SKILLS:
-            return _error(400, f"a run can use at most {runskills.MAX_SKILLS} skills")
-        known = skill_names(db) | {s["id"] for s in runskills.catalog(cfg)}
-        unknown = [s for s in wanted if s not in known]
-        if unknown:
-            return _error(400, f"there is no skill called {unknown[0]!r}")
-        skill = runskills.join(wanted)
+        skill = chosen_skills(body, legacy=True)
+        if isinstance(skill, JSONResponse):
+            return skill
         workspace = body.get("workspace") or None
         if workspace is not None and not (isinstance(workspace, str) and Path(workspace).expanduser().is_dir()):
             return _error(400, "the workspace folder does not exist")
@@ -681,6 +689,24 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
             return _error(404, "no such run")
         return {"run": run_json(run), "events": runs.events_after(db, run_id, 0)}
 
+    @app.get("/api/runs/{run_id}/outcome")
+    async def run_outcome(run_id: str):
+        run = find(run_id)
+        if run is None:
+            return _error(404, "no such run")
+        card = runs.outcome(db, run)
+        change = projects.get_change(db, run.change_id) if run.change_id else None
+        if change is not None:
+            try:
+                status = await on_own_connection(lambda _own, ch, project: projects.status(ch, project), change.id)
+                # an in-place change has no branch to compare with: unknown, not 0
+                files = None if change.in_place else sum(len(r["files"]) for r in status["repos"])
+            except Exception:  # noqa: BLE001 - the project is gone or git failed: still give the card
+                files = None
+            card["change"] = {"id": change.id, "state": change.state, "in_place": change.in_place,
+                              "files_changed": files}
+        return card
+
     @app.get("/api/runs/{run_id}/events")
     async def run_events(run_id: str, request: Request, after: int = 0):
         if find(run_id) is None:
@@ -717,12 +743,66 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
             record_receipt(db, run)  # tell a chat that its run never started
         return run_json(run)  # final or already cancelling: nothing to do
 
-    def follow_up(run: runs.Run, prompt: str) -> JSONResponse:
-        """A new run in the same agent session, on the backend that owns the session."""
-        return queue(prompt=prompt, mode=run.mode, backend_choice=run.backend or run.backend_choice,
-                     model_choice=run.model or run.model_choice, workspace=run.workspace,
-                     session_id=run.session_id, parent_run_id=run.id, conversation_id=run.conversation_id, source=run.source,
-                     change_id=run.change_id)
+    def switches(run: runs.Run, backend: str | None) -> bool:
+        """Does `backend` move the conversation to an agent that cannot resume this run's session?
+        Automatic never does (the runner reads the session's owner); claude and ollama share sessions."""
+        prev = run.backend or run.backend_choice
+        return bool(backend) and "auto" not in (backend, prev) and backend != prev and {backend, prev} != {"claude", "ollama"}
+
+    def follow_up(run: runs.Run, prompt: str, backend: str | None = None, model: str | None = None,
+                  skill: str | None = None, mode: str | None = None,
+                  attachments: list[dict] | None = None) -> JSONResponse:
+        """A new run in the same agent session, on the backend that owns the session (or the one picked)."""
+        prev = run.backend or run.backend_choice
+        if backend and backend != prev:
+            backend_choice, model_choice = backend, model
+        else:
+            backend_choice = prev
+            model_choice = model or run.model or run.model_choice
+        # another agent cannot resume this session: the runner passes the conversation along as text instead
+        session_id = None if switches(run, backend) else run.session_id
+        mode = mode or run.mode
+        change = projects.get_change(db, run.change_id) if run.change_id else None
+        # a plan-only change is in place (the owner's own checkouts): leaving plan-only there must not edit them
+        leaving = change is not None and change.in_place and run.mode == "ask" and mode == "agent"
+        if change is not None and (change.state != "open" or leaving):
+            # merged, discarded or left plan-only: the reply gets a fresh change (and no session:
+            # a session belongs to its folder; the runner hands the conversation over as text)
+            project = projects.get_project(db, change.project_id)
+            if project is None:
+                return _error(409, "This run's project no longer exists.")
+            return project_run(project, change.in_place and not leaving, prompt=prompt, skill=skill, mode=mode,
+                               backend_choice=backend_choice, model_choice=model_choice, session_id=None,
+                               parent_run_id=run.id, conversation_id=run.conversation_id, source=run.source,
+                               attachments=attachments, follow_up=True)
+        return queue(prompt=prompt, skill=skill, mode=mode, backend_choice=backend_choice,
+                     model_choice=model_choice, workspace=run.workspace,
+                     session_id=session_id, parent_run_id=run.id, conversation_id=run.conversation_id, source=run.source,
+                     change_id=run.change_id, attachments=attachments, follow_up=True)
+
+    def picked(body: dict) -> tuple[str | None, str | None, str | None, str | None, list[dict]] | JSONResponse:
+        """The backend, model, skills, mode (None for each it leaves out) and files of a reply or resume."""
+        backend = body.get("backend") or None
+        if backend is not None:
+            if backend not in CHOICES:
+                return _error(400, "backend must be " + ", ".join(CHOICES[:-1]) + " or " + CHOICES[-1])
+            try:
+                check_pin(cfg, backend)
+            except RunRefused as exc:
+                return _error(400, str(exc))
+        model = body.get("model") or None
+        if model is not None and not (isinstance(model, str) and valid_model(model)):
+            return _error(400, "that model name is not allowed")
+        skill = chosen_skills(body)
+        if isinstance(skill, JSONResponse):
+            return skill
+        mode = body.get("mode") or None
+        if mode not in (None, "agent", "ask"):
+            return _error(400, "mode must be agent or ask")
+        files = attached(body.get("attachments") or [])
+        if isinstance(files, str):
+            return _error(400, files)
+        return backend, model, skill, mode, files
 
     @app.post("/api/runs/{run_id}/reply")
     async def reply_run(run_id: str, request: Request):
@@ -733,11 +813,19 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
         text = body.get("text")
         if not isinstance(text, str) or not text.strip():
             return _error(400, "text is required")
-        if run.status not in runs.FINAL:
+        choice = picked(body)
+        if isinstance(choice, JSONResponse):
+            return choice
+        active = run.status not in runs.FINAL
+        if active and (run.status == "queued" or not run.session_id):
             return _error(409, "Wait for the run to finish, or stop it first.")
-        if not run.session_id:
+        if not run.session_id and not switches(run, choice[0]):
             return _error(409, NO_SESSION)
-        return follow_up(run, text.strip())
+        if active:
+            # an agent that asked its question can stay alive for minutes (a background command it left):
+            # the reply stops that run, and the runner starts the reply only once it is over
+            run = runs.request_stop(db, run_id)
+        return follow_up(run, text.strip(), *choice)
 
     @app.post("/api/runs/{run_id}/resume")
     async def resume_run(run_id: str, request: Request):
@@ -746,14 +834,17 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
             return _error(404, "no such run")
         if run.status not in ("error", "cancelled"):
             return _error(409, "Only a run that failed or was stopped can be resumed.")
-        if not run.session_id:
-            return _error(409, NO_SESSION)
         body = await _body(request) or {}
+        choice = picked(body)
+        if isinstance(choice, JSONResponse):
+            return choice
+        if not run.session_id and not switches(run, choice[0]):
+            return _error(409, NO_SESSION)
         extra = body.get("text") if isinstance(body.get("text"), str) else ""
         why = run.error or "it was stopped."
         prompt = (f"The previous attempt stopped: {why} Continue from where it stopped; "
                   "do not repeat finished steps.")
-        return follow_up(run, prompt + (f"\n\n{extra.strip()}" if extra.strip() else ""))
+        return follow_up(run, prompt + (f"\n\n{extra.strip()}" if extra.strip() else ""), *choice)
 
     @app.post("/api/runs/{run_id}/restart")
     async def restart_run(run_id: str):

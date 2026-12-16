@@ -20,7 +20,7 @@ from .config import Config
 from .runs import Run
 
 _MODEL = re.compile(r"^[A-Za-z0-9._:/@+-]+$")
-_CLAUDE_MODEL = re.compile(r"^(haiku|sonnet|opus|claude-)", re.IGNORECASE)
+_CLAUDE_MODEL = re.compile(r"^(haiku|sonnet|opus|fable|claude-)", re.IGNORECASE)
 # what Claude Code prints when its usage limit is reached
 _LIMIT = re.compile(r"hit your [\w -]*limit|usage limit reached|limit reached\|\d{9,}|rate_limit_error.*?usage",
                     re.IGNORECASE)
@@ -93,6 +93,8 @@ def resume_id(run: Run, backend: str) -> tuple[str | None, str | None]:
         owner = "opencode" if sid.startswith("ses_") else "claude"
     if owner != backend and not {owner, backend} <= {"claude", "ollama"}:
         return None, f"that session belongs to {owner}, not {backend}"
+    if backend in ("claude", "ollama") and sid.startswith("ses_"):
+        return None, "that is an opencode session"
     if backend == "opencode" and not sid.startswith("ses_"):
         return None, "that is not an opencode session"
     if backend == "codex" and run.mode == "ask":
@@ -194,17 +196,19 @@ def agent_command(run: Run, backend: str, cfg: Config, run_dir: Path,
         argv += ["--agent", "plan"] if run.mode == "ask" else ["--auto"]
         if session:
             argv += ["--session", session]
+        # a headless run has nobody to answer opencode's question tool: it cancels the question and the
+        # agent guesses, so the tool is denied and the prompt tells the agent to ask in its final message
+        config: dict = {"permission": {"question": "deny"}}
         if model.startswith("ollama/"):
             name = model.removeprefix("ollama/")
             ctx = (ollama_ctx or default_ollama_ctx(cfg))(name) or 4096
             # Ollama's /v1 ignores per-request num_ctx: declare the real window so opencode
             # compacts before Ollama silently truncates; slim mode keeps the prompt small
-            env["OPENCODE_CONFIG_CONTENT"] = json.dumps({
-                "provider": {"ollama": {"models": {name: {
-                    "name": name, "limit": {"context": ctx, "output": min(ctx // 4, 4096)}}}}},
-            })
+            config["provider"] = {"ollama": {"models": {name: {
+                "name": name, "limit": {"context": ctx, "output": min(ctx // 4, 4096)}}}}}
             env["OPENCODE_DISABLE_CLAUDE_CODE_SKILLS"] = "1"
             env["OPENCODE_DISABLE_EXTERNAL_SKILLS"] = "1"
+        env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)
         return argv, env
 
     if backend == "cursor":
@@ -231,6 +235,9 @@ def agent_command(run: Run, backend: str, cfg: Config, run_dir: Path,
         argv += ["--fallback-model", FALLBACK_CLAUDE_MODEL]
     if session:
         argv += ["--resume", session]
+    # by itself Claude Code stops sub-agents still working 10 min after the main agent's last turn, and the run
+    # then looks finished: the runner's own limits decide instead
+    env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] = "0"
     if backend == "ollama":
         env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)  # the subscription token must not reach Ollama
         env.update({"ANTHROPIC_BASE_URL": cfg.ollama_url, "ANTHROPIC_AUTH_TOKEN": "ollama",

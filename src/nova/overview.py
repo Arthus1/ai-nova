@@ -48,7 +48,7 @@ def _chat(db: sqlite3.Connection, since: datetime) -> dict:
         if isinstance(first, (int, float)) and first > 0:
             firsts.append(first)
         model = (row["model"] or "").lower()
-        if model.startswith("claude") or model in ("haiku", "sonnet", "opus"):
+        if model.startswith("claude") or model in ("haiku", "sonnet", "opus", "fable"):
             cloud += 1
         else:
             local += 1

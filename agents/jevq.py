@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures as cf
+import os
+import stat
 import sys
 import time
 from pathlib import Path
@@ -34,9 +36,17 @@ LINE_CHARS = 240     # long lines are cut (minified JS, base64 …)
 D = jevlib.DATA_NOTE
 
 
+def has_stdin() -> bool:
+    """Whether something was piped in. An agent's shell hands its commands an open socket that never ends:
+    reading it would hang until the agent's own time limit."""
+    return not (sys.stdin.isatty() or stat.S_ISSOCK(os.fstat(sys.stdin.fileno()).st_mode))
+
+
 def read_input(path: str | None) -> str:
     if path:
         return Path(path).read_text(errors="replace")
+    if not has_stdin():
+        raise SystemExit("jevq: nothing to read; give --file or pipe the text in.")
     return sys.stdin.read()
 
 
@@ -144,7 +154,7 @@ def main() -> int:
             return find(a.goal, read_input(a.file), a.top, a.context)
         if a.cmd == "check":
             return check(a.question, read_input(a.file))
-        text = read_input(a.file) if (a.file or not sys.stdin.isatty()) else ""
+        text = read_input(a.file) if (a.file or has_stdin()) else ""
         return pick(a.question, a.option, text)
     except jevlib.JevError as exc:
         print(f"jevq: Jev unavailable ({exc}); read the input yourself.", file=sys.stderr)

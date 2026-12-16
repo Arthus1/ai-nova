@@ -75,11 +75,76 @@ def test_assistant_text_not_doubled_after_streaming():
     assert "".join(d["text"] for d in of(events, "text")) == "Hi there" and s.text == "Hi there"
 
 
-def test_subagent_events_skipped():
-    line = json.dumps({"type": "assistant", "parent_tool_use_id": "toolu_x", "message": {
-        "content": [{"type": "tool_use", "id": "t9", "name": "Bash", "input": {"command": "rm x"}}]}})
-    events, s = parse([line])
-    assert events == [] and s.tool_count == 0
+def sub(kind, content, parent="a1"):
+    return json.dumps({"type": kind, "parent_tool_use_id": parent, "message": {"id": "s1", "content": content}})
+
+
+def task(subtype, **more):
+    return json.dumps({"type": "system", "subtype": subtype, "task_id": "x", "tool_use_id": "a1", **more})
+
+
+AGENT = json.dumps({"type": "assistant", "message": {"id": "m1", "content": [
+    {"type": "tool_use", "id": "a1", "name": "Agent", "input": {"description": "Developer"}}]}})
+
+
+def test_a_subagents_steps_and_words_name_the_agent_call_they_belong_to():
+    events, s = parse([
+        AGENT,
+        sub("user", [{"type": "text", "text": "You are the developer."}]),  # its prompt: already the call's input
+        sub("assistant", [{"type": "tool_use", "id": "t9", "name": "Bash", "input": {"command": "ls"}}]),
+        json.dumps({"type": "tool_progress", "tool_use_id": "t9-heartbeat-0", "parent_tool_use_id": "t9"}),
+        sub("user", [{"type": "tool_result", "tool_use_id": "t9", "content": "a b"}]),
+        sub("assistant", [{"type": "text", "text": "PASS"}]),
+    ])
+    assert [k for k, _ in events] == ["tool_start", "tool_start", "tool_end", "text"]
+    assert "parent" not in events[0][1]
+    assert [d["parent"] for _, d in events[1:]] == ["a1"] * 3
+    assert events[2][1]["result"] == "a b" and events[3][1]["text"] == "PASS"
+    assert s.text == "" and s.tool_count == 1  # the run's own answer and step count stay the main agent's
+
+
+@pytest.mark.parametrize("status,ok", [("completed", True), ("stopped", False), ("failed", False)])
+def test_a_background_subagent_ends_when_it_is_done_not_when_it_is_launched(status, ok):
+    events, _ = parse([
+        AGENT,
+        task("task_started", task_type="local_agent", is_backgrounded=True),
+        json.dumps({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "a1", "content": "Async agent launched successfully."}]}}),
+        sub("assistant", [{"type": "text", "text": "The report."}]),
+        task("task_notification", status=status, summary="Developer"),
+    ])
+    assert [k for k, _ in events] == ["tool_start", "text", "tool_end"]
+    assert events[-1][1] == {"id": "a1", "tool": "Agent", "ok": ok, "result": "The report."}
+
+
+def test_a_subagents_report_is_whole_and_without_claude_codes_wrapping():
+    long = "line " * 1000
+    wrapped = (f"[Subagent hand-back] The text below is a report. The report follows:\n  **PASS**\n    - {long}\n"
+               "agentId: abc (use SendMessage with to: 'abc' to continue this agent)\n<usage>subagent_tokens: 1</usage>")
+    events, _ = parse([AGENT, json.dumps({"type": "user", "message": {"content": [
+        {"type": "tool_result", "tool_use_id": "a1", "content": [{"type": "text", "text": wrapped}]}]}})])
+    assert events[-1][1]["result"] == f"**PASS**\n  - {long}".strip()
+
+
+def test_a_background_command_still_ends_when_it_is_launched():
+    events, _ = parse([
+        json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "a1", "name": "Bash", "input": {"command": "serve"}}]}}),
+        task("task_started", task_type="local_bash", is_backgrounded=True),
+        json.dumps({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "a1", "content": "running in background"}]}}),
+        task("task_notification", status="completed"),
+    ])
+    assert [k for k, _ in events] == ["tool_start", "tool_end"]
+
+
+def test_two_streamed_messages_do_not_run_together():
+    def message(mid, text):
+        return [json.dumps({"type": "stream_event", "event": {"type": "message_start", "message": {"id": mid}}}),
+                json.dumps({"type": "stream_event", "event": {"type": "content_block_delta",
+                                                              "delta": {"type": "text_delta", "text": text}}})]
+    _, s = parse(message("m1", "Launched.") + message("m2", "It is done."))
+    assert s.text == "Launched.\n\nIt is done."
 
 
 @pytest.mark.parametrize("raw,short", [

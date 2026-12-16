@@ -131,6 +131,21 @@ def test_verdict_reasons(change, status, text):
     assert found["status"] == status and any(text in r["text"] for r in found["reasons"])
 
 
+def test_a_runner_that_is_starting_is_a_warning_not_an_error():
+    found = with_(lambda d: d["services"]["runner"].update(heartbeat_age_s=None))
+    assert found["status"] == "warn" and [r["text"] for r in found["reasons"]] == ["The runner is starting (no heartbeat yet)"]
+    found = with_(lambda d: d["services"]["runner"].update(heartbeat_age_s=None, state="inactive"))
+    assert found["status"] == "error" and any("heartbeat is missing" in r["text"] for r in found["reasons"])
+
+
+def test_is_wsl(tmp_path):
+    none = tmp_path / "WSLInterop"
+    assert not system.is_wsl({}, none) and not system.is_wsl({"WSL_DISTRO_NAME": ""}, none)
+    assert system.is_wsl({"WSL_DISTRO_NAME": "FedoraLinux-45"}, none)
+    none.write_text("")
+    assert system.is_wsl({}, none)  # the systemd user environment has no WSL_DISTRO_NAME
+
+
 def test_the_endpoint(cfg, monkeypatch):
     from fastapi.testclient import TestClient
     from nova.api import create_app

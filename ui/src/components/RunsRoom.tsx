@@ -343,7 +343,7 @@ export function RunsRoom({ runs, runner, ollamaModels, openId, onOpen, onChanged
             }}
           />
         ) : openId ? (
-          <RunThread runId={openId} workspaces={spaces ?? []} onOpen={open} onChanged={onChanged} />
+          <RunThread runId={openId} runner={runner} ollamaModels={ollamaModels} workspaces={spaces ?? []} onOpen={open} onChanged={onChanged} />
         ) : (
           <div className="run-detail" />
         )}

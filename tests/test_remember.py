@@ -197,3 +197,46 @@ async def test_trailing_punctuation_after_the_last_reference_still_resolves(corp
 def test_trailing_punctuation_after_whats_playing_resolves():
     made = compose("what's playing.", playing={"title": TITLE, "url": URL}, last=None, today=TODAY)
     assert made.fact == f'Liked "{TITLE}" (playing on 2026-12-01). {URL}'
+
+
+# -- the owner's sentences of December 2026: the words were stored instead of the playlist
+
+@pytest.mark.parametrize("words", [
+    "link to the currently played playlist", "the link to the currently played playlist into your brain",
+    "the url of this song", "the playlist that's currently played", "this playlist in the AI brain.",
+    "the name of the current track to your memory", "playlist that is playing now to the AI brain",
+    "this playlist to my favorites",
+])
+def test_a_link_to_what_plays_is_the_players_item(words):
+    made = compose(words, playing={"title": TITLE, "url": URL}, last=None, today=TODAY)
+    assert (made.fact, made.tags) == (f'Liked "{TITLE}" (playing on 2026-12-01). {URL}', ["music"])
+
+
+def test_a_link_to_what_plays_with_nothing_playing_asks():
+    made = compose("link to the currently played playlist", playing=None, last=None, today=TODAY)
+    assert made.fact is None and made.ask.startswith("Nothing is playing right now")
+
+
+@pytest.mark.parametrize("words", ["link to the playlist", "the name of the song", "the url"])
+def test_words_that_only_point_at_something_are_never_a_fact(words):
+    made = compose(words, playing={"title": TITLE, "url": URL}, last=None, today=TODAY)
+    assert made.fact is None and made.ask.startswith('What about "')
+
+
+@pytest.mark.parametrize("words", ["link to the wiki is on the fridge", "this song is played at every wedding",
+                                   "I moved my notes into my brain"])
+def test_facts_with_those_words_are_still_stored_as_said(words):
+    assert compose(words, playing={"title": TITLE, "url": URL}, last=None, today=TODAY).fact == words
+
+
+@pytest.mark.parametrize("sentence", ["save this playlist to my favorites", "Add this song to my favourites.",
+                                      "save this playlist into your brain", "nova, save this song in memory"])
+async def test_saving_what_plays_to_the_favorites_or_the_brain(corpus_cfg, sentence):
+    deps, kept = setup(corpus_cfg, TITLE)
+    await events(deps, sentence)
+    assert kept == [(f'Liked "{TITLE}" (playing on 2026-12-01). {URL}', ["music"])]
+
+
+@pytest.mark.parametrize("sentence", ["add this song", "add this to my favorites list of films", "add this task to my backlog"])
+def test_other_adding_is_not_a_remember(sentence):
+    assert chat.route(sentence)[0] == "chat"

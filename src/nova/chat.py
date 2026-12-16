@@ -20,7 +20,7 @@ from .backends import pick_backend
 from .brain import BrainError, BrainStats
 from .config import Config
 from .index import Hit, Index
-from .memory import MemoryFailed
+from .memory import INTO_MEMORY, MemoryFailed
 from .net import Outbound
 
 REMEMBER_PREFIXES = ("remember that", "note to self", "don't let me forget", "dont let me forget")
@@ -34,6 +34,7 @@ _REMEMBER = re.compile(
     r"|(?:last|previous)\s+(?:song|track|playlist|video|music)\b"
     rf"|{_NOW_REF})))|note to self\b|note that\b|keep in mind(?:\s+that)?\b"
     r"|save\s+(?=(?:this|that)(?:\s+(?:song|track|playlist|video|music))?\s*[.!]?\s*$)"
+    rf"|(?:save|add)\s+(?=this\s+(?:song|track|playlist|video|music)\s+{INTO_MEMORY}\s*[.!]?\s*$)"
     r"|don['’]?t let me forget\b)[\s,:]*(.*)$",
     re.IGNORECASE | re.DOTALL,
 )

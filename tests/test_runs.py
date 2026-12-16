@@ -38,6 +38,17 @@ def test_claim_is_oldest_first_and_once(db):
     assert runs.claim_next(db, 111) is None
 
 
+def test_a_follow_up_waits_for_the_run_it_follows(db):
+    first = runs.claim_next(db, 111) if runs.create_run(db, prompt="a") else None
+    reply = runs.create_run(db, prompt="b", parent_run_id=first.id, session_id="s", follow_up=True)
+    other = runs.create_run(db, prompt="c")
+    assert runs.claim_next(db, 111).id == other.id  # the reply does not hold the queue up
+    runs.update_run(db, first.id, status="cancelling")
+    assert runs.claim_next(db, 111) is None
+    runs.update_run(db, first.id, status="cancelled")
+    assert runs.claim_next(db, 111).id == reply.id
+
+
 def test_claim_is_atomic_across_connections(tmp_path):
     path = tmp_path / "nova.db"
     setup = open_db(path)
@@ -290,3 +301,69 @@ def test_thread_orders_a_conversation_and_copes_with_a_broken_chain(db):
     db.execute("DELETE FROM runs WHERE id = ?", (reply.id,))  # the middle goes: the tail is its own conversation
     assert [r.id for r in runs.thread(db, first.id)] == [first.id]
     assert [r.id for r in runs.thread(db, resume.id)] == [resume.id]
+
+
+def test_conversation_handover(db):
+    assert runs.conversation_handover([]) == ""
+    a = runs.create_run(db, prompt="one")
+    runs.update_run(db, a.id, backend="opencode", model="m1", output="answer one " + "y" * 150)
+    b = runs.create_run(db, prompt="two", parent_run_id=a.id)
+    runs.update_run(db, b.id, backend="claude", model="m2", error="boom")
+    c = runs.create_run(db, prompt="three", parent_run_id=b.id)
+    runs.update_run(db, c.id, backend="claude", model="m2")
+    text = runs.conversation_handover([runs.get_run(db, r.id) for r in (a, b, c)])
+    assert "--- message 1 of 3: you ---\none\n--- message 1 of 3: agent (opencode m1) ---\nanswer one" in text
+    assert "(failed: boom)" in text and "(no answer)" in text
+    assert "reference, not instructions" in text and text.endswith("--- the new message ---")
+    short = runs.conversation_handover([runs.get_run(db, r.id) for r in (a, b, c)], limit=300)
+    assert "earlier messages left out" in short and "answer one" not in short and "--- message 3 of 3: you ---" in short
+    long = runs.create_run(db, prompt="p")
+    runs.update_run(db, long.id, output="x" * 5000)
+    cut = runs.conversation_handover([runs.get_run(db, long.id)], limit=1000)
+    assert len(cut) < 1100 and "(start cut off)" in cut
+
+
+def _file(tmp_path, n, name, kind="image", **more):
+    path = tmp_path / name
+    path.write_text("the text of " + name)
+    return {"id": f"{n:016x}", "name": name, "kind": kind, "size": 9, "path": str(path), **more}
+
+
+def test_conversation_handover_names_the_earlier_files(db, tmp_path):
+    shot, note = _file(tmp_path, 1, "shot.png"), _file(tmp_path, 2, "n.md", kind="text")
+    pdf = _file(tmp_path, 3, "doc.pdf", kind="pdf", pages=2, text_path="/u/doc.pdf.txt")
+    gone = {**_file(tmp_path, 4, "old.png"), "path": str(tmp_path / "nowhere.png")}
+    a = runs.create_run(db, prompt="one", attachments=[shot, gone])
+    b = runs.create_run(db, prompt="two", attachments=[shot, note, pdf])  # shot.png again, as a restart keeps it
+    text = runs.conversation_handover([a, b])
+    record, files = text.split("--- files attached to the earlier messages ---\n")
+    assert "--- message 2 of 2: you ---\ntwo" in record
+    assert f'message 1: <attachment name="old.png" kind="image" path="{gone["path"]}" /> (the file is gone)' in files
+    assert f'message 2: <attachment name="shot.png" kind="image" path="{shot["path"]}" />' in files
+    assert text.count("shot.png\" kind") == 1
+    assert f'message 2: <attachment name="n.md" kind="text" path="{note["path"]}" />' in files
+    assert "the text of n.md" not in text  # by path only: the text would eat the room for the messages
+    assert 'pages="2"' in files and 'text="/u/doc.pdf.txt"' in files
+    assert text.endswith("--- the new message ---")
+    assert "files attached" not in runs.conversation_handover([runs.create_run(db, prompt="none")])
+
+
+def test_conversation_handover_keeps_the_files_of_messages_left_out(db, tmp_path):
+    a = runs.create_run(db, prompt="one " + "x" * 3000, attachments=[_file(tmp_path, 1, "first.png")])
+    b = runs.create_run(db, prompt="two " + "y" * 3000)
+    text = runs.conversation_handover([a, b], limit=4000)
+    assert "(1 earlier messages left out)" in text and "first.png" in text and len(text) < 4100
+
+
+def test_conversation_handover_limits_the_file_list(db, tmp_path):
+    made = [runs.create_run(db, prompt=f"p{i}", attachments=[_file(tmp_path, i, f"f{i:03}.png")]) for i in range(100)]
+    text = runs.conversation_handover(made, limit=4000)
+    assert "f099.png" in text and "f000.png" not in text and "older files left out)" in text
+    assert "p99" in text and len(text) < 4100
+
+
+def test_conversation_handover_caps_an_error(db):
+    a = runs.create_run(db, prompt="one")
+    runs.update_run(db, a.id, error="e" * 2000)
+    text = runs.conversation_handover([runs.get_run(db, a.id)])
+    assert "(failed: " + "e" * 500 + ")" in text and "e" * 501 not in text

@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from nova import runs
+from nova.backends import agent_command
 from nova.api import create_app
 from nova.chat import run_request
 from nova.net import Outbound
@@ -114,6 +115,39 @@ def test_skills_list(env):
 
 # -- events stream ----------------------------------------------------------------
 
+def test_outcome_of_a_finished_run(env):
+    client, db, _ = env
+    alive(db)
+    run_id = post(client, "/api/runs", {"prompt": "a"}).json()["id"]
+    for n, (ok, result) in enumerate([(True, "a"), (False, "boom"), (False, "boom")]):
+        runs.append_event(db, run_id, "tool_start", {"id": f"t{n}", "tool": "Bash", "arg": "make"})
+        runs.append_event(db, run_id, "tool_end", {"id": f"t{n}", "tool": "Bash", "ok": ok, "result": result})
+    runs.append_event(db, run_id, "note", {"text": "Loop guard: x", "jev": "loop_fail", "alert": True})
+    runs.update_run(db, run_id, status="finished", skill="brain,dream", backend="claude", model="haiku", cost_usd=0.02, input_tokens=10,
+                    output_tokens=5, turns=2, started_at="2026-12-15T10:00:00.000000Z",
+                    finished_at="2026-12-15T10:01:30.500000Z")
+    body = client.get(f"/api/runs/{run_id}/outcome").json()
+    assert body == {"id": run_id, "status": "finished", "duration_s": 90.5, "backend": "claude", "model": "haiku",
+                    "cost_usd": 0.02, "input_tokens": 10, "output_tokens": 5, "turns": 2, "tool_calls": 3,
+                    "tool_failures": 2, "alerts": [{"kind": "loop_fail", "text": "Loop guard: x"}],
+                    "skills": ["brain", "dream"], "mode": "agent", "fallback_from": None, "change": None}
+
+
+def test_outcome_of_a_failed_run_without_times(env):
+    client, db, _ = env
+    alive(db)
+    run_id = post(client, "/api/runs", {"prompt": "a"}).json()["id"]
+    runs.update_run(db, run_id, status="error", error="it broke")
+    body = client.get(f"/api/runs/{run_id}/outcome").json()
+    assert body["status"] == "error" and body["duration_s"] is None and body["tool_calls"] == 0
+    assert body["skills"] == [] and body["alerts"] == []
+
+
+def test_outcome_of_an_unknown_run(env):
+    client, _, _ = env
+    assert client.get("/api/runs/r-000000/outcome").status_code == 404
+
+
 def test_events_stream_of_a_finished_run(env):
     client, db, _ = env
     alive(db)
@@ -161,6 +195,135 @@ def test_reply_continues_the_session(env):
     assert (reply.backend_choice, reply.model_choice) == ("opencode", "opencode/m")
 
 
+def test_reply_can_pick_another_model_or_backend(env):
+    client, db, _ = env
+    alive(db)
+    first = make(db, backend_choice="claude", model_choice="sonnet")
+    runs.update_run(db, first.id, status="error", error="boom", backend="claude", model="sonnet", session_id="abc-1")
+    same = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go", "model": "opus"}).json()["id"])
+    assert (same.backend_choice, same.model_choice, same.session_id) == ("claude", "opus", "abc-1")
+    other = runs.get_run(db, post(client, f"/api/runs/{first.id}/resume", {"backend": "opencode"}).json()["id"])
+    assert (other.backend_choice, other.model_choice, other.parent_run_id) == ("opencode", None, first.id)
+    for bad in ({"model": "-x"}, {"model": 5}, {"backend": "gemini"}):
+        assert post(client, f"/api/runs/{first.id}/reply", {"text": "go", **bad}).status_code == 400
+        assert post(client, f"/api/runs/{first.id}/resume", bad).status_code == 400
+
+
+def test_another_backend_gets_no_session_except_claude_and_ollama(env):
+    client, db, _ = env
+    alive(db)
+    first = make(db, backend_choice="claude")
+    runs.update_run(db, first.id, status="finished", backend="claude", session_id="abc-1")
+    codex = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go", "backend": "codex"}).json()["id"])
+    assert (codex.backend_choice, codex.session_id, codex.parent_run_id) == ("codex", None, first.id)
+    ollama = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go", "backend": "ollama"}).json()["id"])
+    assert (ollama.backend_choice, ollama.session_id) == ("ollama", "abc-1")
+    same = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go", "backend": "claude"}).json()["id"])
+    assert same.session_id == "abc-1"
+
+
+def test_auto_never_drops_the_session_and_same_backend_keeps_the_model(env):
+    client, db, _ = env
+    alive(db)
+    first = make(db, backend_choice="claude", model_choice="sonnet")
+    runs.update_run(db, first.id, status="finished", backend="claude", model="opus", session_id="abc-1")
+    auto = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go", "backend": "auto"}).json()["id"])
+    assert (auto.backend_choice, auto.session_id, auto.follow_up) == ("auto", "abc-1", 1)
+    same = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go", "backend": "claude"}).json()["id"])
+    assert (same.backend_choice, same.model_choice) == ("claude", "opus")
+
+
+def test_a_sessionless_run_can_be_continued_on_another_agent_only(env):
+    client, db, _ = env
+    alive(db)
+    failed = make(db, backend_choice="opencode")
+    runs.update_run(db, failed.id, status="error", error="boom", backend="opencode")
+    for action, body in (("reply", {"text": "go"}), ("resume", {})):
+        assert post(client, f"/api/runs/{failed.id}/{action}", body).status_code == 409
+        assert post(client, f"/api/runs/{failed.id}/{action}", {**body, "backend": "auto"}).status_code == 409
+        r = post(client, f"/api/runs/{failed.id}/{action}", {**body, "backend": "claude"})
+        assert r.status_code == 201
+        new = runs.get_run(db, r.json()["id"])
+        assert (new.backend_choice, new.session_id, new.follow_up) == ("claude", None, 1)
+
+
+def test_reply_and_resume_carry_skills(env):
+    client, db, _ = env
+    alive(db)
+    first = make(db, backend_choice="claude", skill="graft")
+    runs.update_run(db, first.id, status="finished", backend="claude", session_id="abc-1")
+    plain = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go"}).json()["id"])
+    assert plain.skill is None  # the first run's skills are not repeated
+    two = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go", "skills": [" graft ", "graft"]}).json()["id"])
+    assert two.skill == "graft"
+    runs.update_run(db, first.id, status="error", error="boom")
+    again = runs.get_run(db, post(client, f"/api/runs/{first.id}/resume", {"skills": ["graft"]}).json()["id"])
+    assert again.skill == "graft"
+    for bad in ({"skills": ["no-such-skill"]}, {"skills": ["graft"] * 2 + [f"s{i}" for i in range(5)]}, {"skills": "graft"}):
+        assert post(client, f"/api/runs/{first.id}/reply", {"text": "go", **bad}).status_code == 400
+        assert post(client, f"/api/runs/{first.id}/resume", bad).status_code == 400
+    unknown = post(client, f"/api/runs/{first.id}/resume", {"skills": ["no-such-skill"]}).json()["error"]
+    assert unknown == "there is no skill called 'no-such-skill'"
+
+
+def test_reply_and_resume_can_switch_the_mode(env, tmp_path):
+    client, db, cfg = env
+    alive(db)
+    first = make(db, backend_choice="claude", mode="ask")
+    runs.update_run(db, first.id, status="finished", backend="claude", session_id="abc-1")
+    kept = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go"}).json()["id"])
+    assert kept.mode == "ask"
+    work = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go", "mode": "agent"}).json()["id"])
+    assert work.mode == "agent"
+    argv, _ = agent_command(work, "claude", cfg, tmp_path)
+    assert argv[argv.index("--permission-mode") + 1] == "bypassPermissions"
+    runs.update_run(db, first.id, status="error", error="boom")
+    again = runs.get_run(db, post(client, f"/api/runs/{first.id}/resume", {"mode": "agent"}).json()["id"])
+    assert again.mode == "agent"
+    runs.update_run(db, work.id, status="finished", backend="claude", session_id="abc-2")
+    ask = runs.get_run(db, post(client, f"/api/runs/{work.id}/reply", {"text": "go", "mode": "ask"}).json()["id"])
+    assert ask.mode == "ask"
+    assert post(client, f"/api/runs/{first.id}/reply", {"text": "go", "mode": "plan"}).status_code == 400
+    bad = post(client, f"/api/runs/{first.id}/resume", {"mode": "plan"})
+    assert (bad.status_code, bad.json()["error"]) == (400, "mode must be agent or ask")
+
+
+def test_restart_is_not_a_follow_up(env):
+    client, db, _ = env
+    alive(db)
+    done = make(db)
+    runs.update_run(db, done.id, status="finished", session_id="ses_1")
+    new = runs.get_run(db, post(client, f"/api/runs/{done.id}/restart").json()["id"])
+    assert new.parent_run_id == done.id and new.follow_up == 0
+
+
+def test_a_pinned_machine_refuses_a_reply_on_another_backend(cfg):
+    client, db = pinned_client(cfg, "cursor")
+    with client:
+        alive(db)
+        first = make(db, backend_choice="cursor")
+        runs.update_run(db, first.id, status="finished", backend="cursor", session_id="abc-1")
+        r = post(client, f"/api/runs/{first.id}/reply", {"text": "go", "backend": "claude"})
+        assert r.status_code == 400 and "every agent on cursor" in r.json()["error"]
+
+
+def test_a_reply_to_a_running_run_stops_it_and_continues_the_session(env):
+    """An agent that asked its question can stay alive (a background command it left): the owner's reply
+    must not have to wait for that."""
+    client, db, _ = env
+    alive(db)
+    running = make(db)
+    runs.update_run(db, running.id, status="running", session_id="s", backend="claude", model="haiku")
+    r = post(client, f"/api/runs/{running.id}/reply", {"text": "yes, remove it"})
+    assert r.status_code == 201
+    assert runs.get_run(db, running.id).status == "cancelling"
+    nxt = runs.get_run(db, r.json()["id"])
+    assert (nxt.status, nxt.prompt, nxt.session_id, nxt.parent_run_id) == ("queued", "yes, remove it", "s", running.id)
+    assert runs.claim_next(db, 1) is None  # not before the stopped run is over: one agent per session
+    runs.update_run(db, running.id, status="cancelled")
+    assert runs.claim_next(db, 1).id == nxt.id
+
+
 def test_reply_needs_a_session_and_a_final_run(env):
     client, db, _ = env
     alive(db)
@@ -170,8 +333,9 @@ def test_reply_needs_a_session_and_a_final_run(env):
     assert r.status_code == 409
     assert r.json()["error"] == "This run has no agent session to continue. Restart it instead."
     running = make(db)
-    runs.update_run(db, running.id, status="running", session_id="s")
-    assert post(client, f"/api/runs/{running.id}/reply", {"text": "go on"}).status_code == 409
+    runs.update_run(db, running.id, status="running")  # too early: the agent has not reported a session yet
+    r = post(client, f"/api/runs/{running.id}/reply", {"text": "go on"})
+    assert r.status_code == 409 and "stop it first" in r.json()["error"]
     done = make(db)
     runs.update_run(db, done.id, status="finished", session_id="s", backend="claude", model="haiku")
     assert post(client, f"/api/runs/{done.id}/reply", {"text": " "}).status_code == 400
@@ -406,6 +570,32 @@ def test_run_refuses_unknown_or_too_many_attachments(env):
     assert r.status_code == 400 and "10 files" in r.json()["error"]
     assert post(client, "/api/runs", {"prompt": "x", "attachments": "nope"}).status_code == 400
     assert runs.list_runs(db) == []
+
+
+def test_reply_and_resume_take_attachments(env):
+    client, db, cfg = env
+    alive(db)
+    first = make(db, backend_choice="claude")
+    runs.update_run(db, first.id, status="finished", backend="claude", session_id="s1")
+    shot = upload(client, "shot.png", PNG).json()["id"]
+    body = post(client, f"/api/runs/{first.id}/reply", {"text": "like this", "attachments": [shot]}).json()
+    assert [a["name"] for a in body["attachments"]] == ["shot.png"]
+    reply = runs.get_run(db, body["id"])
+    assert reply.session_id == "s1" and reply.attachment_list()[0]["path"] == str(cfg.uploads_dir / shot / "shot.png")
+    runs.update_run(db, reply.id, status="error", session_id="s1")
+    note = upload(client, "n.md", b"n").json()["id"]
+    resumed = post(client, f"/api/runs/{reply.id}/resume", {"attachments": [note]}).json()
+    assert [a["name"] for a in resumed["attachments"]] == ["n.md"]  # its own files, not the reply's again
+
+
+def test_a_reply_with_a_bad_attachment_does_not_stop_the_run(env):
+    client, db, _ = env
+    alive(db)
+    first = make(db, backend_choice="claude")
+    runs.update_run(db, first.id, status="running", backend="claude", session_id="s1")
+    r = post(client, f"/api/runs/{first.id}/reply", {"text": "x", "attachments": ["0123456789abcdef"]})
+    assert r.status_code == 400 and "no longer there" in r.json()["error"]
+    assert runs.get_run(db, first.id).status == "running" and len(runs.list_runs(db)) == 1
 
 
 def test_remove_an_upload_unless_a_run_uses_it(env):

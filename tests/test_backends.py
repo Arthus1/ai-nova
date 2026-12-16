@@ -83,6 +83,15 @@ def test_opencode_argv_and_session(cfg, db, tmp_path):
                     "-m", "opencode/other", "--agent", "plan", "--session", "ses_9"]
 
 
+def test_a_new_model_keeps_the_session(cfg, db, tmp_path):
+    argv, _ = agent_command(make(db, backend_choice="claude", model_choice="opus", session_id="abc-123"),
+                            "claude", cfg, tmp_path)
+    assert after(argv, "--model") == "opus" and after(argv, "--resume") == "abc-123"
+    argv, _ = agent_command(make(db, backend_choice="opencode", model_choice="opencode/other", session_id="ses_7"),
+                            "opencode", cfg, tmp_path)
+    assert after(argv, "-m") == "opencode/other" and after(argv, "--session") == "ses_7"
+
+
 def test_claude_session_is_not_passed_to_opencode(cfg, db, tmp_path):
     argv, _ = agent_command(make(db, session_id="b68390b4"), "opencode", cfg, tmp_path)
     assert "--session" not in argv
@@ -98,11 +107,31 @@ def test_ollama_env(cfg, db, tmp_path, monkeypatch):
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in env
 
 
+def test_opencode_denies_the_question_tool(cfg, db, tmp_path):
+    _, env = agent_command(make(db, backend_choice="opencode", model_choice="opencode/deepseek-v4.1-flash-free"),
+                           "opencode", cfg, tmp_path)
+    assert json.loads(env["OPENCODE_CONFIG_CONTENT"]) == {"permission": {"question": "deny"}}
+
+
+def test_opencode_ollama_config_has_the_provider_and_the_denied_question(cfg, db, tmp_path):
+    _, env = agent_command(make(db, backend_choice="opencode", model_choice="ollama/qwen3.5:9b"),
+                           "opencode", cfg, tmp_path, ollama_ctx=lambda name: 8192)
+    conf = json.loads(env["OPENCODE_CONFIG_CONTENT"])
+    assert conf["permission"] == {"question": "deny"}
+    assert conf["provider"]["ollama"]["models"]["qwen3.5:9b"]["limit"] == {"context": 8192, "output": 2048}
+
+
 def test_claude_env_drops_redirects(cfg, db, tmp_path, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:11434")
     monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "ollama")
     _, env = agent_command(make(db, backend_choice="claude"), "claude", cfg, tmp_path)
     assert "ANTHROPIC_BASE_URL" not in env and "ANTHROPIC_AUTH_TOKEN" not in env
+
+
+def test_claude_waits_for_its_background_subagents(cfg, db, tmp_path):
+    """Claude Code stops them 10 min after its last turn unless told not to; NOVA has its own limits."""
+    _, env = agent_command(make(db, backend_choice="claude"), "claude", cfg, tmp_path)
+    assert env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] == "0"
 
 
 def test_run_env_ids(cfg, db, tmp_path):
@@ -264,7 +293,7 @@ def test_other_agents_get_no_claude_or_jev_secrets(cfg, db, tmp_path, monkeypatc
     assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "secret" and "ANTHROPIC_API_KEY" not in env
 
 
-@pytest.mark.parametrize("model", ["haiku", "sonnet", "opus", "claude-sonnet-5-5"])
+@pytest.mark.parametrize("model", ["haiku", "sonnet", "opus", "fable", "claude-sonnet-5-5"])
 def test_cursor_and_codex_do_not_get_a_claude_model(cfg, db, model):
     run = make(db, model_choice=model)
     assert model_for(run, "cursor", cfg) == "auto" and model_for(run, "codex", cfg) == ""
@@ -275,3 +304,10 @@ def test_cursor_and_codex_do_not_get_a_claude_model(cfg, db, model):
                                      ("--x/y", False), ("plain", False), ("a b/c", False)])
 def test_opencode_model_lines(line, ok):
     assert listed_model(line) is ok
+
+
+def test_fable_is_a_claude_model(cfg, db):
+    run = make(db, model_choice="fable")
+    assert pick_backend(run, cfg) == "claude" and model_for(run, "claude", cfg) == "fable"
+    argv, _ = agent_command(run, "claude", cfg, cfg.runs_dir)
+    assert argv[argv.index("--model") + 1] == "fable"

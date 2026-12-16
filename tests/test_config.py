@@ -13,7 +13,7 @@ def test_defaults(tmp_path):
     assert cfg.ollama_url == "http://127.0.0.1:11434"
     assert cfg.num_predict == 300
     assert cfg.claude_bin == "claude"
-    assert cfg.claude_models == ("haiku", "sonnet", "opus")
+    assert cfg.claude_models == ("haiku", "sonnet", "opus", "fable")
     assert cfg.prompt_budget == 2500
     assert cfg.vault_include == ("AI Brain",)
     assert cfg.vault_dir is None
@@ -54,7 +54,7 @@ num_predict = 200
     assert cfg.num_predict == 200
 
 
-@pytest.mark.parametrize("boot", ["nope", "openai:gpt", "claude:fable", "ollama:", "ollama:--flag", "ollama:a b"])
+@pytest.mark.parametrize("boot", ["nope", "openai:gpt", "claude:nope", "ollama:", "ollama:--flag", "ollama:a b"])
 def test_bad_boot_brain_raises(tmp_path, boot):
     f = tmp_path / "nova.toml"
     f.write_text(f'[brain]\nboot = "{boot}"\n')
@@ -125,18 +125,31 @@ def test_runs_defaults(tmp_path, monkeypatch):
     assert cfg.runs_opencode_model == "opencode/deepseek-v4.1-flash-free"
     assert cfg.runs_claude_model == "haiku"
     assert cfg.runs_max_parallel == 2
-    assert cfg.runs_timeout_minutes == 30
+    assert cfg.runs_timeout_minutes == 30 and cfg.runs_max_minutes == 180
+    assert cfg.runs_loop_repeat == 3
     assert cfg.runs_dir == cfg.data_dir / "runs"
 
 
 def test_runs_overrides(tmp_path):
     f = tmp_path / "nova.toml"
     f.write_text('[runs]\nworkspace = "~/w"\nopencode_bin = "/x/oc"\nopencode_model = "opencode/m"\n'
-                 'claude_model = "sonnet"\nmax_parallel = 1\ntimeout_minutes = 5\n')
+                 'claude_model = "sonnet"\nmax_parallel = 1\ntimeout_minutes = 5\nmax_minutes = 60\n')
     cfg = load_config(f)
     assert (cfg.runs_workspace, cfg.runs_opencode_bin, cfg.runs_opencode_model) == (
         Path.home() / "w", "/x/oc", "opencode/m")
-    assert (cfg.runs_claude_model, cfg.runs_max_parallel, cfg.runs_timeout_minutes) == ("sonnet", 1, 5)
+    assert (cfg.runs_claude_model, cfg.runs_max_parallel, cfg.runs_timeout_minutes, cfg.runs_max_minutes) == (
+        "sonnet", 1, 5, 60)
+
+
+def test_loop_repeat(tmp_path):
+    f = tmp_path / "nova.toml"
+    for text, want in (("5", 5), ("0", 0)):
+        f.write_text(f"[runs]\nloop_repeat = {text}\n")
+        assert load_config(f).runs_loop_repeat == want
+    for bad in ("1", "-1", '"3"', "true"):
+        f.write_text(f"[runs]\nloop_repeat = {bad}\n")
+        with pytest.raises(ValueError, match=r"runs\.loop_repeat"):
+            load_config(f)
 
 
 def test_known_questions(tmp_path):

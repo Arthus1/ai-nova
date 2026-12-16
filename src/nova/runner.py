@@ -12,6 +12,7 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -24,7 +25,7 @@ from pathlib import Path
 import httpx
 
 from . import jev as jevmod
-from . import projects, reviewq, runs, schedules, uploads
+from . import loopguard, projects, reviewq, runs, schedules, uploads
 from .agentstream import StreamParser, Summary
 from .backends import (RunRefused, agent_command, auth_error, build_prompt, listed_model, model_for, pick_backend,
                        resume_id, usage_limit)
@@ -43,6 +44,9 @@ CHORES_EVERY_S = 30  # schedules and the review queue are looked at twice a minu
 SWEEP_EVERY_S = 3600
 ERR_CHECK_S = 0.5  # how often a running opencode's stderr is looked at
 ERR_TAIL_CHARS = 4000
+ASK_RULE = ("Nobody is watching this run live, and it has no question tool. If a decision is hard to undo, or changes "
+            "what gets done, stop and ask it at the end of your final message: the owner's reply continues this "
+            "conversation. For anything else, choose and state your assumption.")
 OPENCODE_LIMIT = "opencode's free usage limit is reached."  # attached files no run needs any more
 
 
@@ -148,7 +152,7 @@ def sweep_orphans(db) -> int:
 
 class Runner:
     def __init__(self, cfg: Config, *, poll_s: float = 1.0, stall_s: dict | None = None,
-                 kill_grace_s: float = 10.0, timeout_s: float | None = None,
+                 kill_grace_s: float = 10.0, timeout_s: float | None = None, max_s: float | None = None,
                  drain_s: float = DRAIN_SECONDS, list_models: bool = True,
                  chores_every_s: float = CHORES_EVERY_S, jev=_REAL_JEV, notify=None):
         self.cfg = cfg
@@ -159,10 +163,12 @@ class Runner:
         self.notify = notify or desktop_notify
         self._watch_at: dict[str, float] = {}
         self._watching: set[str] = set()
+        self._guards: dict[str, tuple[loopguard.Guard, int]] = {}  # run id -> guard, last event seq
         self.poll_s = poll_s
         self.stall_s = stall_s or {"opencode": 90.0, "ollama": 600.0}
         self.kill_grace_s = kill_grace_s
         self.timeout_s = timeout_s if timeout_s is not None else cfg.runs_timeout_minutes * 60
+        self.max_s = max_s if max_s is not None else max(cfg.runs_max_minutes * 60, self.timeout_s)
         self.drain_s = drain_s
         self.list_models = list_models
         self.db = open_db(cfg.db_path)
@@ -232,11 +238,14 @@ class Runner:
             task = asyncio.create_task(self.execute(run))
             self.active[run.id] = task
             task.add_done_callback(lambda _t, run_id=run.id: self._done(run_id))
+        self._loop_guard()
         self._supervise()
 
     def _done(self, run_id: str) -> None:
         self.active.pop(run_id, None)
         self._watch_at.pop(run_id, None)
+        _guard, seq = self._guards.pop(run_id, None) or (None, 0)
+        self._gate_blocks(run_id, runs.events_after(self.db, run_id, seq))  # a block in the run's last seconds
 
     # -- Jev ------------------------------------------------------------------
 
@@ -270,6 +279,40 @@ class Runner:
         runs.append_event(self.db, run.id, "note", {"text": text, "jev": decision.lane})
         return result, fallback
 
+    def _loop_guard(self) -> None:
+        """Alert (once per kind) when a running agent repeats a failing or polling call; never acts on the run."""
+        self._guards = {run_id: g for run_id, g in self._guards.items() if run_id in self.active}
+        for run_id in list(self.active):
+            guard, seq = self._guards.get(run_id) or (loopguard.Guard(self.cfg.runs_loop_repeat), 0)
+            if not seq:  # first look, maybe after a restart: what was already alerted stays quiet
+                guard.hit = {a["kind"] for a in runs.alerts(self.db, [run_id]).get(run_id, [])}
+            events = runs.events_after(self.db, run_id, seq)
+            if events:
+                seq = events[-1]["seq"]
+            self._guards[run_id] = (guard, seq)
+            self._gate_blocks(run_id, events)
+            for kind in guard.feed(events):
+                what = (f"made the same failing call {guard.repeat} times in a row" if kind == "loop_fail"
+                        else "keeps repeating the same call with only waits in between")
+                tool = re.sub(r"[^\w.:-]", "", guard.tool[kind])[:60]  # the agent names it: keep markup out of the notification
+                text = f"Loop guard: this run {what} (`{tool}`)."
+                runs.append_event(self.db, run_id, "note", {"text": text, "jev": kind, "alert": True})
+                self.notify("A NOVA run needs a look", f"Run {run_id}: {text} Open Runs in NOVA to check.")
+
+    def _gate_blocks(self, run_id: str, events: list[dict]) -> None:
+        """Alert when a gate refused a call of this run (once per reason): the owner may have to do that step."""
+        reasons = dict.fromkeys(r for r in map(loopguard.gate_block, events) if r)
+        if not reasons:
+            return
+        told = {a["text"] for a in runs.alerts(self.db, [run_id]).get(run_id, []) if a["kind"] == "gate_block"}
+        for reason in reasons:
+            reason = re.sub(r"[<>`]", "", reason)[:300]  # it comes through the agent: keep markup out
+            text = f"A gate blocked a command of this run, so that step was not done: {reason}"
+            if text not in told:
+                told.add(text)
+                runs.append_event(self.db, run_id, "note", {"text": text, "jev": "gate_block", "alert": True})
+                self.notify("A NOVA run needs a look", f"Run {run_id}: {text} Open Runs in NOVA to check.")
+
     def _supervise(self) -> None:
         """Every few minutes, ask Jev whether a running run needs the owner (never acts on it)."""
         if self.jev is None or self.cfg.jev_supervise == "off":
@@ -291,7 +334,7 @@ class Runner:
         for event in events[-60:]:
             data, kind = event["data"], event["kind"]
             if kind == "text":
-                lines.append(data.get("text", ""))
+                lines.append(("[subagent] " if data.get("parent") else "") + data.get("text", ""))
             elif kind == "tool_start":
                 lines.append(f"[{data.get('tool')}] {data.get('arg') or ''}".strip())
             elif kind == "tool_end":
@@ -391,8 +434,13 @@ class Runner:
             self._info = await asyncio.to_thread(self._probe)
             self._info_at = now
         if self.list_models and self._info.get("opencode") and (not self._models_at or now - self._models_at > MODELS_EVERY_S):
+            if not self._models_at:  # opencode's first `models` starts its service and can take seconds: say we are alive first
+                self._beat()
             self._models_at = now
             self._models = await asyncio.to_thread(self._opencode_models)
+        self._beat()
+
+    def _beat(self) -> None:
         runs.write_heartbeat(self.db, os.getpid(), len(self.active), {
             "backends": self._info, "pin": self.cfg.runs_pin,
             "models": {"claude": list(self.cfg.claude_models), "opencode": self._models,
@@ -431,14 +479,30 @@ class Runner:
         run_dir = self.cfg.runs_dir / run.id
         run_dir.mkdir(parents=True, exist_ok=True)
         prompt = build_prompt(run)
+        sid, why_not = resume_id(run, backend)
+        earlier: list[runs.Run] = []
+        if run.follow_up and sid is None:
+            # a reply with no session to resume: pass the conversation so far along as text
+            for r in runs.thread(self.db, run.id) or []:
+                if r.id == run.id:
+                    break
+                earlier.append(r)
+        handover = runs.conversation_handover(earlier)
+        if handover:
+            prompt = f"{handover}\n\n{prompt}"
+        if sid is None and backend != "local":
+            prompt = f"{prompt}\n\n{ASK_RULE}"
         (run_dir / "prompt").write_text(prompt, encoding="utf-8")
         try:
             argv, env = agent_command(run, backend, self.cfg, run_dir)
         except RunRefused as exc:
             return Attempt("error", str(exc), empty_summary())
         model = model_for(run, backend, self.cfg)
-        _, why_not = resume_id(run, backend)
-        if why_not:
+        if handover:
+            runs.append_event(self.db, run.id, "note", {"text": (
+                f"Continuing on {backend}: {why_not or 'the earlier session cannot be used'}; the conversation "
+                f"so far is passed along ({len(earlier)} earlier {"message" if len(earlier) == 1 else "messages"}).")})
+        elif why_not:
             runs.append_event(self.db, run.id, "note", {"text": f"Starting fresh: {why_not}."})
         if self._stop_asked(run.id):
             return Attempt("cancelled", None, empty_summary())
@@ -469,7 +533,7 @@ class Runner:
             stall_kind = "ollama" if model.startswith("ollama/") else "opencode"
             stall = self.stall_s[stall_kind]
         parser = StreamParser(backend)
-        started = last_flush = time.monotonic()
+        started = last_flush = last_step = time.monotonic()
         first_output: float | None = None
         text = ""
         with open(run_dir / "raw.jsonl", "a", encoding="utf-8") as raw:
@@ -489,6 +553,10 @@ class Runner:
                     if decoded.strip() and first_output is None:
                         first_output = now
                     for kind, data in parser.feed(decoded):
+                        last_step = now
+                        if data.get("parent"):  # a sub-agent's: it can come in the middle of the agent's own words
+                            runs.append_event(self.db, run.id, kind, data)
+                            continue
                         if kind == "text":
                             text += data["text"]
                             continue
@@ -504,11 +572,13 @@ class Runner:
                     runs.update_run(self.db, run.id, output=parser.text, tool_count=parser.tool_count,
                                     session_id=parser.session_id or run.session_id)
                 # only a run that never says anything is stuck: opencode reports a tool when it
-                # ends, so a long command is silent too (the overall timeout covers that)
+                # ends, so a long command is silent too (the timeout covers that)
                 if stall is not None and first_output is None and now - started > stall:
                     self._kill(run.id, "stall")
-                if now - started > self.timeout_s:
+                if now - last_step > self.timeout_s:
                     self._kill(run.id, "timeout")
+                if now - started > self.max_s:
+                    self._kill(run.id, "max")
                 # opencode logs the free usage limit to stderr and then hangs, even mid-run:
                 # stop it at once so the run fails over instead of waiting for the timeout
                 if backend == "opencode" and now - err_checked > ERR_CHECK_S:
@@ -533,9 +603,14 @@ class Runner:
             kind = "ollama" if model.startswith("ollama/") else "opencode"
             return Attempt("error", f"opencode produced no output for {stall:g} s ({STALL_HINTS[kind]}).",
                            summary, stderr, stalled=True)
-        if reason == "timeout":
-            return Attempt("error", f"Stopped after {human_duration(self.timeout_s)}.", summary, stderr,
-                           timed_out=True)
+        if reason in ("timeout", "max"):
+            if parser.answered and not summary.error:  # only something it left running kept it open
+                self._notes(run.id, ["The agent had answered, but a command it started was still running in the "
+                                     "background: NOVA stopped it."])
+                return Attempt("finished", None, summary, stderr)
+            said = (f"Stopped after {human_duration(self.timeout_s)} without any step." if reason == "timeout" else
+                    f"Stopped after {human_duration(self.max_s)}, the longest a run may take ([runs] max_minutes).")
+            return Attempt("error", said, summary, stderr, timed_out=True)
         if code == 0 and not summary.error:
             return Attempt("finished", None, summary, stderr)
         error = auth_error(backend, f"{summary.error or ''}\n{stderr}") \
@@ -603,6 +678,8 @@ class Runner:
         project = projects.get_project(self.db, change.project_id) if change else None
         if change is None or project is None:
             raise projects.ProjectError("This run's project or change no longer exists.")
+        if change.state != "open":
+            raise projects.ProjectError(f"This run's change was already {change.state}.")
         if not change.folder.exists():
             self._notes(run.id, await self._in_thread(projects.prepare, change, project))
             change = projects.get_change(self.db, run.change_id)
