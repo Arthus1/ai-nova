@@ -125,7 +125,7 @@ def test_runs_defaults(tmp_path, monkeypatch):
     assert cfg.runs_opencode_model == "opencode/deepseek-v4.1-flash-free"
     assert cfg.runs_claude_model == "haiku"
     assert cfg.runs_max_parallel == 2
-    assert cfg.runs_timeout_minutes == 30
+    assert cfg.runs_timeout_minutes == 30 and cfg.runs_max_minutes == 180
     assert cfg.runs_loop_repeat == 3
     assert cfg.runs_dir == cfg.data_dir / "runs"
 
@@ -133,11 +133,12 @@ def test_runs_defaults(tmp_path, monkeypatch):
 def test_runs_overrides(tmp_path):
     f = tmp_path / "nova.toml"
     f.write_text('[runs]\nworkspace = "~/w"\nopencode_bin = "/x/oc"\nopencode_model = "opencode/m"\n'
-                 'claude_model = "sonnet"\nmax_parallel = 1\ntimeout_minutes = 5\n')
+                 'claude_model = "sonnet"\nmax_parallel = 1\ntimeout_minutes = 5\nmax_minutes = 60\n')
     cfg = load_config(f)
     assert (cfg.runs_workspace, cfg.runs_opencode_bin, cfg.runs_opencode_model) == (
         Path.home() / "w", "/x/oc", "opencode/m")
-    assert (cfg.runs_claude_model, cfg.runs_max_parallel, cfg.runs_timeout_minutes) == ("sonnet", 1, 5)
+    assert (cfg.runs_claude_model, cfg.runs_max_parallel, cfg.runs_timeout_minutes, cfg.runs_max_minutes) == (
+        "sonnet", 1, 5, 60)
 
 
 def test_loop_repeat(tmp_path):

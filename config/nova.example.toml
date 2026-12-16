@@ -48,7 +48,8 @@
 # claude_model = "haiku"                            # default model for Claude runs
 # max_parallel = 2                                  # runs at the same time
 # local_agent = "~/bin/local-memory-agent.py"         # the program for local/ollama runs (none: refused)
-# timeout_minutes = 30
+# timeout_minutes = 30                              # stop a run that showed no step (its own or a sub-agent's) for this long
+# max_minutes = 180                                 # the longest a run may take, however busy it is
 # loop_repeat = 3                                   # alert when a run makes the same failing or polling call this many times in a row (0 = off)
 
 # Questions the chat must keep answering from the right notes. `nova preflight` fails when a

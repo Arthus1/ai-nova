@@ -209,6 +209,9 @@ with `[runs] pin = "<backend>"` in `nova.toml`: every run and chore then goes to
 reach NOVA's memory, skills, Home, Kitchen and player through the MCP server `bin/nova-mcp.py`, registered with
 every installed agent by `uv run nova agents install mcp` (`uv run nova agents status` shows where it is set up).
 An agent in a run has no question tool, since nobody is watching live: when a decision is hard to undo, it stops and asks at the end of its final message, and your reply continues the conversation.
+A run is stopped after 30 minutes without any step, its own or a subagent's (`[runs] timeout_minutes`), and after 3 hours
+however busy it is (`max_minutes`); Resume continues it. Claude Code's own limit, which stops background subagents 10 minutes
+after the main agent's last turn, is switched off in runs. NOVA shows the steps of Claude's subagents only, not those of opencode, Cursor or Codex.
 
 ## Security notes
 

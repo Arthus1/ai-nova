@@ -235,6 +235,9 @@ def agent_command(run: Run, backend: str, cfg: Config, run_dir: Path,
         argv += ["--fallback-model", FALLBACK_CLAUDE_MODEL]
     if session:
         argv += ["--resume", session]
+    # by itself Claude Code stops sub-agents still working 10 min after the main agent's last turn, and the run
+    # then looks finished: the runner's own limits decide instead
+    env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] = "0"
     if backend == "ollama":
         env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)  # the subscription token must not reach Ollama
         env.update({"ANTHROPIC_BASE_URL": cfg.ollama_url, "ANTHROPIC_AUTH_TOKEN": "ollama",

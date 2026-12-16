@@ -138,7 +138,8 @@ A run is one task for one coding agent, started and watched by NOVA. Open the **
 You can also start one from the chat or by voice ("start a run: fix the failing date test in nova"), or as a
 schedule ("every Monday at 9"); both are read back and wait for your yes.
 
-While it runs, the run page shows every step the agent takes, the model, tokens, cost and time. **Stop** ends it;
+While it runs, the run page shows every step the agent takes, the model, tokens, cost and time. A subagent's steps (Claude) sit
+under the step that started it, and its whole report stays on the page. **Stop** ends it;
 **Reply to this run** continues the same agent session ("also update the docs"); the reply bar can pick another model, or
 another agent, for the next message (another agent gets the conversation so far as text, not its session); a failed or stopped run can be resumed (when it
 got an agent session) or restarted from scratch. On *Automatic*, an opencode run that fails or returns nothing is

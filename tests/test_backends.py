@@ -128,6 +128,12 @@ def test_claude_env_drops_redirects(cfg, db, tmp_path, monkeypatch):
     assert "ANTHROPIC_BASE_URL" not in env and "ANTHROPIC_AUTH_TOKEN" not in env
 
 
+def test_claude_waits_for_its_background_subagents(cfg, db, tmp_path):
+    """Claude Code stops them 10 min after its last turn unless told not to; NOVA has its own limits."""
+    _, env = agent_command(make(db, backend_choice="claude"), "claude", cfg, tmp_path)
+    assert env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] == "0"
+
+
 def test_run_env_ids(cfg, db, tmp_path):
     run = make(db)
     _, env = agent_command(run, "opencode", cfg, tmp_path)

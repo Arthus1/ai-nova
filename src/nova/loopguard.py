@@ -36,9 +36,9 @@ class Guard:
         self.repeat = repeat
         self.hit: set[str] = set()
         self.tool: dict[str, str] = {}  # kind -> the tool that looped
-        self._calls: dict[str, tuple[str, str]] = {}  # tool id -> (tool, arg), until it ends
-        self._fails: dict[tuple[str, str], tuple[str, int]] = {}  # signature -> (last result, streak)
-        self._poll: tuple[str, str] | None = None
+        self._calls: dict[str, tuple[str, str, str]] = {}  # tool id -> (tool, arg, sub-agent), until it ends
+        self._fails: dict[tuple[str, str, str], tuple[str, int]] = {}  # signature -> (last result, streak)
+        self._poll: tuple[str, str, str] | None = None
         self._polls = 0
         self._waited = False
 
@@ -49,13 +49,14 @@ class Guard:
             return found
         for event in events:
             data = event["data"]
+            who = str(data.get("parent") or "")  # two sub-agents making the same call are no loop
             if event["kind"] == "tool_start":
                 tool, arg = str(data.get("tool") or ""), str(data.get("arg") or "")
-                self._calls[str(data.get("id"))] = (tool, arg)
+                self._calls[str(data.get("id"))] = (tool, arg, who)
                 if is_wait(tool, arg):
                     self._waited = True
                     continue
-                sig = (tool, arg)
+                sig = (tool, arg, who)
                 again = sig == self._poll and (self._waited or SLEEP_IN.search(arg) is not None)
                 self._polls = self._polls + 1 if again else 1
                 self._poll, self._waited = sig, False
@@ -63,7 +64,7 @@ class Guard:
                     found.append("loop_poll")
                     self.tool.setdefault("loop_poll", tool)
             elif event["kind"] == "tool_end":
-                sig = self._calls.pop(str(data.get("id")), (str(data.get("tool") or ""), ""))
+                sig = self._calls.pop(str(data.get("id")), (str(data.get("tool") or ""), "", who))
                 if data.get("ok"):
                     self._fails.pop(sig, None)
                     continue

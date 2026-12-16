@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import json
 import re
+import textwrap
 from dataclasses import dataclass
 
 ARG_KEYS = ("command", "file_path", "filePath", "path", "pattern", "query", "url", "description")
 ARG_CHARS = 160
 RESULT_CHARS = 2000
+REPORT_CHARS = 20000  # a sub-agent's final report
 INPUT_CHARS = 4000  # a tool's full input, for the live run view
 OPENCODE_TYPES = {"step_start", "step_finish", "tool_use", "text", "error", "reasoning"}
 
@@ -74,6 +76,15 @@ def result_text(content: object) -> str:
     return "" if content is None else str(content)
 
 
+# what Claude Code wraps a sub-agent's report in, for the main agent
+_REPORT_HEAD = re.compile(r"\A.{0,2000}?The report follows:\n", re.S)
+_REPORT_TAIL = re.compile(r"\nagentId: \S+ \(use SendMessage.*\Z", re.S)
+
+
+def agent_report(text: str) -> str:
+    return textwrap.dedent(_REPORT_TAIL.sub("", _REPORT_HEAD.sub("", text))).strip()
+
+
 class StreamParser:
     def __init__(self, backend: str | None = None) -> None:
         self.backend = backend
@@ -91,6 +102,10 @@ class StreamParser:
         self._streamed: set[str] = set()
         self._message: str | None = None
         self._turn = ""  # Cursor: the words of the current turn so far
+        self.answered = False  # Claude: the agent gave its result and has not gone on since
+        self._gap = False  # Claude: a new message began, so its words start a new paragraph
+        self._background: dict[str, str | None] = {}  # background Agent calls still going -> the call they are in
+        self._said: dict[str, str] = {}  # Agent call -> its sub-agent's latest words
 
     # -- helpers ------------------------------------------------------------
 
@@ -98,18 +113,21 @@ class StreamParser:
         self.text += text
         out.append(("text", {"text": text}))
 
-    def _start(self, tool_id: str, name: str, args: object, out: list[Event]) -> None:
+    def _start(self, tool_id: str, name: str, args: object, out: list[Event], parent: str | None = None) -> None:
         tool = short_tool(name)
-        self.tool_count += 1
+        if parent is None:
+            self.tool_count += 1
         self._tools[tool_id] = tool
         out.append(("tool_start", {"id": tool_id, "tool": tool,
                                    "arg": tool_arg(tool, args if isinstance(args, dict) else {}),
-                                   "input": tool_input(args)}))
+                                   "input": tool_input(args), **({"parent": parent} if parent else {})}))
 
-    def _end(self, tool_id: str, content: object, failed: bool, out: list[Event]) -> None:
+    def _end(self, tool_id: str, content: object, failed: bool, out: list[Event], parent: str | None = None) -> None:
         tool = self._tools.pop(tool_id, "tool")
-        out.append(("tool_end", {"id": tool_id, "tool": tool, "ok": not failed,
-                                 "result": result_text(content)[:RESULT_CHARS]}))
+        result = result_text(content)
+        result = agent_report(result)[:REPORT_CHARS] if tool in ("Agent", "Task") else result[:RESULT_CHARS]
+        out.append(("tool_end", {"id": tool_id, "tool": tool, "ok": not failed, "result": result,
+                                 **({"parent": parent} if parent else {})}))
 
     # -- formats ------------------------------------------------------------
 
@@ -259,25 +277,66 @@ class StreamParser:
         elif kind == "error" and ev.get("message"):
             self.error = str(ev["message"])
 
+    def _claude_results(self, ev: dict, out: list[Event], parent: str | None = None) -> None:
+        for block in (ev.get("message") or {}).get("content") or []:
+            if isinstance(block, dict) and block.get("type") == "tool_result":
+                call = str(block.get("tool_use_id"))
+                if call in self._background:  # only "launched": the call ends when its sub-agent does
+                    self._background[call] = parent
+                else:
+                    self._end(call, block.get("content"), bool(block.get("is_error")), out, parent)
+
+    def _claude_subagent(self, ev: dict, parent: str, out: list[Event]) -> None:
+        """What a sub-agent does and says: events that name the Agent call it belongs to. They are no part of
+        the run's answer or step count."""
+        if ev.get("type") == "user":
+            self._claude_results(ev, out, parent)
+        elif ev.get("type") == "assistant":
+            for block in (ev.get("message") or {}).get("content") or []:
+                if not isinstance(block, dict):
+                    continue
+                if block.get("type") == "text" and block.get("text"):
+                    self._said[parent] = block["text"]
+                    out.append(("text", {"text": block["text"], "parent": parent}))
+                elif block.get("type") == "tool_use":
+                    self._start(str(block.get("id")), str(block.get("name") or "tool"), block.get("input"), out, parent)
+
+    def _claude_task(self, ev: dict, out: list[Event]) -> None:
+        """A background sub-agent was launched, or is done."""
+        call = str(ev.get("tool_use_id"))
+        if ev["subtype"] == "task_started":
+            if ev.get("task_type") == "local_agent" and ev.get("is_backgrounded"):
+                self._background[call] = None
+        elif call in self._background:
+            parent = self._background.pop(call)
+            self._end(call, self._said.get(call) or ev.get("summary") or "", ev.get("status") != "completed", out, parent)
+
     def _claude(self, ev: dict, out: list[Event]) -> None:
         sid = ev.get("session_id")
         if isinstance(sid, str) and sid:
             self.session_id = sid
         if ev.get("parent_tool_use_id"):
-            return  # a sub-agent's inner steps; its result reaches the parent as one tool result
+            self._claude_subagent(ev, str(ev["parent_tool_use_id"]), out)
+            return
         kind = ev.get("type")
+        if kind in ("assistant", "stream_event"):
+            self.answered = False
         if kind == "system" and ev.get("subtype") == "init":
             self.model = ev.get("model") or self.model
+        elif kind == "system" and ev.get("subtype") in ("task_started", "task_notification"):
+            self._claude_task(ev, out)
         elif kind == "stream_event":
             inner = ev.get("event") or {}
             if inner.get("type") == "message_start":
                 self._message = (inner.get("message") or {}).get("id")
+                self._gap = bool(self.text)
             elif inner.get("type") == "content_block_delta":
                 delta = inner.get("delta") or {}
                 if delta.get("type") == "text_delta" and delta.get("text"):
                     if self._message:
                         self._streamed.add(self._message)
-                    self._say(delta["text"], out)
+                    self._say(("\n\n" if self._gap else "") + delta["text"], out)
+                    self._gap = False
         elif kind == "assistant":
             message = ev.get("message") or {}
             for block in message.get("content") or []:
@@ -290,11 +349,9 @@ class StreamParser:
                     self._start(str(block.get("id")), str(block.get("name") or "tool"),
                                 block.get("input"), out)
         elif kind == "user":
-            for block in (ev.get("message") or {}).get("content") or []:
-                if isinstance(block, dict) and block.get("type") == "tool_result":
-                    self._end(str(block.get("tool_use_id")), block.get("content"),
-                              bool(block.get("is_error")), out)
+            self._claude_results(ev, out)
         elif kind == "result":
+            self.answered = True
             self.turns = int(ev.get("num_turns") or self.turns or 0)
             for key in ("total_cost_usd", "cost_usd"):
                 if ev.get(key) is not None:
