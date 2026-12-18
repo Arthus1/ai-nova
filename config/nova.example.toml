@@ -37,6 +37,7 @@
 # url = "http://127.0.0.1:8092"    # optional: a llama.cpp server (llama-server, or one started by ramalama).
 #                                  # Its model joins the brain switch and the opencode run models as
 #                                  # "llamacpp/<model>". See docs/llama-cpp.md.
+#                                  # `nova llamacpp install --model <file.gguf>` sets up and starts such a server.
 
 [claude]
 # bin = "claude"                   # the Claude Code CLI; uses your subscription login, no API key

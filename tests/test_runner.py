@@ -236,6 +236,16 @@ async def test_stall_watchdog_stops_silent_opencode(cfg, db, agents):
     assert done.error.startswith("opencode produced no output for 0.6 s")
 
 
+async def test_stall_watchdog_gives_a_llamacpp_model_the_local_model_limit(cfg, db, agents):
+    from dataclasses import replace
+    agents.script("opencode", {"lines": [], "hang": True})
+    run = runs.create_run(db, prompt="x", backend_choice="opencode", model_choice="llamacpp/qwen4")
+    await run_one(replace(cfg, llamacpp_url="http://127.0.0.1:8092"), db, stall_s={"opencode": 30, "ollama": 0.3})
+    done = runs.get_run(db, run.id)
+    assert done.status == "error"
+    assert done.error.startswith("opencode produced no output for 0.3 s (local model too slow or stuck?)")
+
+
 async def test_stall_watchdog_ignores_claude(cfg, db, agents):
     agents.script("claude", {"lines": [claude_lines()[0]] + claude_lines()[1:], "sleep": 0.3})
     run = runs.create_run(db, prompt="x", backend_choice="claude")
@@ -751,6 +761,24 @@ def test_only_the_agents_a_machine_has_are_reported(cfg, tmp_path):
     # named in nova.toml but missing: reported as down
     named = replace(bare, codex_bin=gone, codex_explicit=True)
     assert make_runner(named)._probe()["codex"] is False
+
+
+def test_the_ollama_backend_is_up_when_only_the_llamacpp_server_answers(cfg, monkeypatch):
+    from dataclasses import replace
+    import httpx
+    seen = []
+
+    def get(url, **kw):
+        seen.append(url)
+        if url.startswith("http://127.0.0.1:8092"):
+            return httpx.Response(200, request=httpx.Request("GET", url))
+        raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr("nova.runner.httpx.get", get)
+    down = replace(cfg, ollama_url="http://127.0.0.1:9")
+    assert make_runner(down)._probe()["ollama"] is False
+    assert make_runner(replace(down, llamacpp_url="http://127.0.0.1:8092"))._probe()["ollama"] is True
+    assert "http://127.0.0.1:8092/health" in seen
 
 
 async def test_a_reply_on_another_agent_gets_the_conversation(cfg, db, agents):

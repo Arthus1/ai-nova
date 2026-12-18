@@ -107,6 +107,38 @@ def test_ollama_env(cfg, db, tmp_path, monkeypatch):
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in env
 
 
+def test_claude_code_on_the_llamacpp_server_follows_the_boot_brain(cfg, db, tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "secret-oauth")
+    cfg = replace(cfg, llamacpp_url="http://127.0.0.1:8092", boot_brain="llamacpp:qwen4")
+    run = make(db, backend_choice="ollama")
+    assert model_for(run, "ollama", cfg) == "llamacpp/qwen4"
+    argv, env = agent_command(run, "ollama", cfg, tmp_path)
+    assert after(argv, "--model") == "qwen4"
+    assert env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:8092"
+    assert env["ANTHROPIC_AUTH_TOKEN"] == "llamacpp" and env["ANTHROPIC_API_KEY"] == ""
+    assert env["ENABLE_TOOL_SEARCH"] == "false" and "CLAUDE_CODE_OAUTH_TOKEN" not in env
+
+
+def test_an_explicit_llamacpp_choice_is_kept_and_an_ollama_model_has_no_tool_search_switch(cfg, db, tmp_path):
+    cfg = replace(cfg, llamacpp_url="http://127.0.0.1:8092")
+    assert model_for(make(db, model_choice="llamacpp/qwen4"), "ollama", cfg) == "llamacpp/qwen4"
+    _, env = agent_command(make(db, backend_choice="ollama", model_choice="qwen3.5:9b"), "ollama", cfg, tmp_path)
+    assert env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:11434" and "ENABLE_TOOL_SEARCH" not in env
+
+
+def test_claude_code_on_a_llamacpp_model_is_refused_without_a_server(cfg, db, tmp_path):
+    with pytest.raises(RunRefused, match=r"\[llamacpp\] url"):
+        agent_command(make(db, backend_choice="ollama", model_choice="llamacpp/qwen4"), "ollama", cfg, tmp_path)
+
+
+def test_the_memory_pass_follows_a_llamacpp_boot_brain(cfg, db, tmp_path):
+    cfg = replace(cfg, runs_local_agent="/bin/agent", llamacpp_url="http://127.0.0.1:8092", boot_brain="llamacpp:qwen4")
+    _, env = agent_command(make(db, model_choice="local/ollama"), "local", cfg, tmp_path)
+    assert env["LLAMACPP_URL"] == "http://127.0.0.1:8092" and env["LOCAL_MEMORY_MODEL"] == "qwen4"
+    _, env = agent_command(make(db, model_choice="local/ollama"), "local", replace(cfg, boot_brain="ollama:x"), tmp_path)
+    assert "LLAMACPP_URL" not in env and "LOCAL_MEMORY_MODEL" not in env
+
+
 def test_opencode_denies_the_question_tool(cfg, db, tmp_path):
     _, env = agent_command(make(db, backend_choice="opencode", model_choice="opencode/deepseek-v4.1-flash-free"),
                            "opencode", cfg, tmp_path)

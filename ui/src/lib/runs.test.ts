@@ -117,6 +117,7 @@ describe('backend and model choices', () => {
   it('lists the models of the chosen backend', () => {
     expect(modelsFor(info, 'opencode', ['llama3'])).toEqual(['opencode/a', 'anthropic/b', 'ollama/llama3'])
     expect(modelsFor(info, 'opencode', ['llama3'], ['qwen4'])).toEqual(['opencode/a', 'anthropic/b', 'ollama/llama3', 'llamacpp/qwen4'])
+    expect(modelsFor(info, 'ollama', ['llama3'], ['qwen4'])).toEqual(['llama3', 'llamacpp/qwen4'])
     expect(modelsFor(info, 'cursor')).toEqual(['auto'])
     expect(modelsFor(info, 'codex')).toEqual([])
     expect(modelsFor(info, 'auto')).toEqual(['haiku', 'opencode/a', 'anthropic/b'])

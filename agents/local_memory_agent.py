@@ -15,7 +15,8 @@ Every scheduled run (default every 6h, see scheduler/config.yaml):
      (opencode/deepseek; override with LOCAL_MEMORY_CONSOLIDATE_BACKEND) with the
      digests of sessions that need synthesis (user model, Obsidian promotion), if any.
 
-Env: OLLAMA_URL (http://127.0.0.1:11434), LOCAL_MEMORY_MODEL (qwen3.5:9b),
+Env: OLLAMA_URL (http://127.0.0.1:11434), LLAMACPP_URL (empty; when set, a llama.cpp server answers instead of Ollama),
+LOCAL_MEMORY_MODEL (qwen3.5:9b),
 LOCAL_MEMORY_MAX_SESSIONS (15), LOCAL_MEMORY_BUDGET_S (1500),
 LOCAL_MEMORY_CONSOLIDATE_BACKEND (opencode), LOCAL_MEMORY_CONSOLIDATE_MODEL
 (opencode/deepseek-v4.1-flash-free; haiku when the backend is claude), LOCAL_MEMORY_LOOKBACK_DAYS (14).
@@ -38,6 +39,7 @@ import nova_client  # noqa: E402
 import nova_settings  # noqa: E402
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+LLAMACPP_URL = os.environ.get("LLAMACPP_URL", "").rstrip("/")
 MODEL = os.environ.get("LOCAL_MEMORY_MODEL", "qwen3.5:9b")
 MAX_SESSIONS = int(os.environ.get("LOCAL_MEMORY_MAX_SESSIONS", "15"))
 BUDGET_S = int(os.environ.get("LOCAL_MEMORY_BUDGET_S", "1500"))
@@ -216,8 +218,36 @@ _cpu_mode = False
 CPU_TEXT_BUDGET = 7000
 
 
+def _generate_llamacpp(prompt: str, context: list | None) -> tuple[dict, list]:
+    """One turn on the llama.cpp server; the returned messages continue the conversation (its prompt cache keeps that cheap)."""
+    messages = (context or []) + [{"role": "user", "content": prompt}]
+    body = {"model": MODEL, "messages": messages, "temperature": 0.1,
+            "response_format": {"type": "json_object"}, "chat_template_kwargs": {"enable_thinking": False}}
+    req = urllib.request.Request(f"{LLAMACPP_URL}/v1/chat/completions", json.dumps(body).encode(),
+                                 {"Content-Type": "application/json"})
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=900) as resp:
+                reply = json.load(resp)["choices"][0]["message"]
+            break
+        except (KeyError, IndexError, TypeError):  # a 200 without a message: an empty answer
+            return {}, messages
+        except urllib.error.HTTPError as exc:
+            if exc.code < 500 or attempt == 2:
+                raise
+            time.sleep(5)
+    try:
+        content = reply.get("content") or ""
+        data = json.loads(content or "{}")
+    except json.JSONDecodeError:
+        data = {}
+    return (data if isinstance(data, dict) else {}), messages + [{"role": "assistant", "content": content}]
+
+
 def _generate(prompt: str, context: list | None = None) -> tuple[dict, list | None]:
     global _cpu_mode
+    if LLAMACPP_URL:
+        return _generate_llamacpp(prompt, context)
     options: dict = {"num_ctx": 8192, "temperature": 0.1}
     if _cpu_mode:
         options["num_gpu"] = 0

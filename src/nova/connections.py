@@ -126,6 +126,17 @@ class Connections:
             return "ok", "answering; no model loaded right now (one loads on first use)"
         return "ok", "loaded: " + ", ".join(m.get("name", "?") for m in loaded)
 
+    async def llamacpp(self) -> tuple[str, str]:
+        url = self.cfg.llamacpp_url
+        try:
+            response = await self._get(f"{url}/v1/models")
+            response.raise_for_status()
+            names = [m.get("id", "?") for m in response.json().get("data") or []]
+        except (httpx.HTTPError, ValueError) as exc:
+            start = ": systemctl --user start nova-llamacpp" if (urlparse(url).hostname or "") in LOOPBACK_HOSTS else ""
+            return "down", f"not answering at {url} ({type(exc).__name__}){start}"
+        return "ok", "answering; serves " + (", ".join(names) or "no model")
+
     async def claude(self) -> tuple[str, str]:
         code, text = await asyncio.to_thread(self.machine.run, [self.cfg.claude_bin, "auth", "status"], LIMIT_S - 1)
         if code == 127:  # only listed when installed or named in nova.toml: so this is a mistake
@@ -318,6 +329,8 @@ class Connections:
     def probes(self) -> list[Probe]:
         quick = [
             ("ollama", "Brains", "Ollama", QUICK_S, self.ollama, LIMIT_S),
+            *([("llamacpp", "Brains", "llama.cpp server", QUICK_S, self.llamacpp, LIMIT_S)]
+              if self.cfg.llamacpp_url else []),
             *self._agent_probes(),
             ("nova", "Services", "NOVA core", QUICK_S, self.nova, LIMIT_S),
             ("runner", "Services", "NOVA runner", QUICK_S, self.runner, LIMIT_S),

@@ -7,23 +7,42 @@ tensors stay on disk, speculative decoding).
 
 ## Set it up
 
-1. Start a server. Any `llama-server` works; NOVA only needs its address.
-2. In `~/.config/nova/nova.toml`:
+On Linux with Podman, NOVA can start the server itself, as a Podman Quadlet user service with the context
+window and thread count chosen from your hardware:
 
-   ```toml
-   [llamacpp]
-   url = "http://127.0.0.1:8092"
-   ```
+```bash
+nova llamacpp install --model ~/models/qwen4/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf --alias qwen4
+```
 
-3. Restart NOVA. The server's model shows in the brain switch as `llamacpp:<model>` and in the opencode run
-   models as `llamacpp/<model>`. `[brain] boot = "llamacpp:<model>"` makes it the brain NOVA starts on.
+Keep the model in a folder of its own, because the container gets that whole folder read-only. For a split model name the first part. `--dry-run` only prints the unit; `--ctx`, `--port` (default 8092) and
+`--image` override the choices; `nova llamacpp uninstall` stops and removes the service. The first start pulls
+the image, so give it a few minutes (`systemctl --user status nova-llamacpp`). NOVA does not write
+`nova.toml`: the command prints the lines to add.
 
-The model name is the one the server reports at `/v1/models`: give the server a short `--alias`, since a name
-with spaces is not offered. For runs, NOVA reads the context window the server was started with (`/props`) and
-tells opencode, so opencode compacts before the server would cut the conversation.
+Any other `llama-server` works too; NOVA only needs its address. In `~/.config/nova/nova.toml`:
 
-Not covered: the memory pass (`local/ollama`) and the Claude-Code-on-a-local-model backend still use Ollama, and
-NOVA does not start or stop the server.
+```toml
+[llamacpp]
+url = "http://127.0.0.1:8092"
+
+[brain]
+boot = "llamacpp:qwen4"   # optional: make it the brain NOVA starts on
+```
+
+Restart NOVA. The server's model shows in the brain switch as `llamacpp:<model>` and in the opencode run
+models as `llamacpp/<model>`. The model name is the one the server reports at `/v1/models`: give the server a
+short `--alias`, since a name with spaces is not offered. For opencode runs, NOVA reads the context window the
+server was started with (`/props`) and tells opencode, so opencode compacts before the server would cut the
+conversation.
+
+With `boot = "llamacpp:<model>"`, the memory pass (`local/ollama`) and "Claude Code on a local model" use that
+server and model too. Choose `llamacpp/<model>` in the run form to use it for one run. Claude Code needs a 64k
+window: its first prompt is about 38,800 tokens, so a server started with less is too small (the installer
+picks 65536 when the GPU memory allows it). NOVA sets `ENABLE_TOOL_SEARCH=false` for these runs, because Qwen4's
+chat template rejects the `tool_reference` parts Claude Code sends otherwise.
+
+Ollama stays the default and keeps working next to the server: with `[llamacpp] url` unset nothing changes, and
+with it set, Ollama models are still offered everywhere.
 
 ## Tested: Qwen4-35B-A3B on a 16 GB integrated GPU (2026-12-18)
 
@@ -49,6 +68,7 @@ What was measured, against `qwen3.5:9b` (Q4_K_M) on the same machine:
 | 13 small tool-call, logic and code tasks, thinking off | 10 passed, 142 s | 10 passed, 67 s |
 | The same tasks, thinking on | 8 passed, 1043 s | 11 passed, 183 s |
 | opencode run fixing two bugs until the tests pass | done, 407 s (`ollama/qwen3.5-agent`) | done, 193 s |
+| Claude Code run fixing the same two bugs | not run | done, 170 s (64k window; first prompt 38,800 tokens, 126 s to read) |
 
 Notes from the test:
 

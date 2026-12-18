@@ -33,7 +33,7 @@ from .config import Config
 from .store import open_db
 
 RESTART_ERROR = "Stopped by a runner restart. Resume continues in the same session."
-STALL_HINTS = {"opencode": "free model unavailable?", "ollama": "local Ollama model too slow or stuck?"}
+STALL_HINTS = {"opencode": "free model unavailable?", "ollama": "local model too slow or stuck?"}
 DRAIN_SECONDS = 600
 STREAM_LIMIT = 8 * 1024 * 1024
 OUTPUT_FLUSH_S = 0.5
@@ -409,6 +409,11 @@ class Runner:
         except httpx.HTTPError:
             ollama = False
         cfg = self.cfg
+        if not ollama and cfg.llamacpp_url:  # the "ollama" backend (Claude Code on a local model) also runs on that server
+            try:
+                ollama = httpx.get(f"{cfg.llamacpp_url}/health", timeout=1, trust_env=False).status_code == 200
+            except httpx.HTTPError:
+                pass
         # which coding agents a machine has is its own choice: only those installed or named in nova.toml are
         # reported, so a missing one never reads as "not available" (a named but missing one does)
         agents = {
@@ -530,7 +535,7 @@ class Runner:
         stall = None
         err_seen, err_tail, err_checked = 0, "", 0.0  # how far stderr was read (opencode limit watch)
         if backend == "opencode":
-            stall_kind = "ollama" if model.startswith("ollama/") else "opencode"
+            stall_kind = "ollama" if model.startswith(("ollama/", "llamacpp/")) else "opencode"
             stall = self.stall_s[stall_kind]
         parser = StreamParser(backend)
         started = last_flush = last_step = time.monotonic()
@@ -600,7 +605,7 @@ class Runner:
         if reason == "limit":
             return Attempt("error", OPENCODE_LIMIT, summary, stderr)
         if reason == "stall":
-            kind = "ollama" if model.startswith("ollama/") else "opencode"
+            kind = "ollama" if model.startswith(("ollama/", "llamacpp/")) else "opencode"
             return Attempt("error", f"opencode produced no output for {stall:g} s ({STALL_HINTS[kind]}).",
                            summary, stderr, stalled=True)
         if reason in ("timeout", "max"):

@@ -1,10 +1,11 @@
-"""`nova serve | runner | index | agents | module | skills | kitchen | password | tls | preflight | drill | voice-diag`: the command line."""
+"""`nova serve | runner | index | agents | module | skills | kitchen | llamacpp | password | tls | preflight | drill | voice-diag`: the command line."""
 
 from __future__ import annotations
 
 import argparse
 import json
 from dataclasses import replace
+from pathlib import Path
 
 from .config import load_config
 
@@ -173,6 +174,14 @@ def main(argv: list[str] | None = None) -> int:
     skl.add_argument("--update", action="store_true", help="replace your copy of a same-named skill with the bundled one (still scanned)")
     kit = sub.add_parser("kitchen", help="the Lidl session for Monsieur Cuisine: login, status, discover, capture")
     kit.add_argument("action", choices=["login", "status", "discover", "capture"])
+    llc = sub.add_parser("llamacpp", help="run a llama.cpp server for NOVA as a Podman user service: install, uninstall")
+    llc.add_argument("action", choices=["install", "uninstall"])
+    llc.add_argument("--model", type=Path, help="the .gguf file to serve; for a split model name the first part")
+    llc.add_argument("--alias", default="local", help="the model name the server reports (default local)")
+    llc.add_argument("--ctx", type=int, help="context window (default: chosen from the GPU memory)")
+    llc.add_argument("--port", type=int, default=8092, help="port on 127.0.0.1 (default 8092)")
+    llc.add_argument("--image", help="container image (default: the upstream Vulkan one with a GPU, else the CPU one)")
+    llc.add_argument("--dry-run", action="store_true", help="only print the unit")
     sub.add_parser("password", help="set the password for signing in to NOVA from the LAN")
     sub.add_parser("tls", help="make or renew NOVA's LAN certificate and show where its CA file is")
     sub.add_parser("preflight", help="run every live check against the running core")
@@ -206,6 +215,23 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             print("[remote] is on, but no password is set: the LAN listener stays off. Run: nova password")
         uvicorn.run(create_app(cfg, jev=True), host=cfg.host, port=cfg.port, log_level="info")
+        return 0
+
+    if args.command == "llamacpp":
+        import subprocess
+
+        from . import llamacpp
+
+        if args.action == "install" and not args.model:
+            parser.error("llamacpp install needs --model")
+        try:
+            if args.action == "install":
+                print(llamacpp.install(args.model, args.alias, args.ctx, args.port, args.image, args.dry_run))
+            else:
+                print(llamacpp.uninstall())
+        except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+            print(exc)
+            return 1
         return 0
 
     if args.command == "password":

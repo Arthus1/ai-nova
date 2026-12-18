@@ -217,8 +217,10 @@ class LlamaCppBrain:
                         data = json.loads(payload)
                     except ValueError:
                         raise BrainError("The llama.cpp server sent a reply NOVA could not read.") from None
+                    if not isinstance(data, dict):
+                        raise BrainError("The llama.cpp server sent a reply NOVA could not read.")
                     if data.get("error"):
-                        raise BrainError(f"The llama.cpp server reported an error: {data['error']}")
+                        raise BrainError(f"The llama.cpp server reported an error: {str(data['error'])[:200]}")
                     usage = data.get("usage") or usage
                     for choice in data.get("choices") or []:
                         delta = (choice.get("delta") or {}).get("content") or ""

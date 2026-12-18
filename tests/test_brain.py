@@ -449,6 +449,11 @@ async def test_llamacpp_errors_are_plain_sentences():
         await collect(llamacpp_with(lambda r: httpx.Response(500, text="boom")).stream([], 300))
     with pytest.raises(BrainError, match="could not read"):
         await collect(llamacpp_with(lambda r: httpx.Response(200, content=b"data: {nope\n\n")).stream([], 300))
+    with pytest.raises(BrainError, match="could not read"):
+        await collect(llamacpp_with(lambda r: httpx.Response(200, content=b"data: [1]\n\n")).stream([], 300))
+    with pytest.raises(BrainError, match="reported an error: e{200}$"):
+        await collect(llamacpp_with(lambda r: httpx.Response(
+            200, content=b'data: {"error": "' + b"e" * 500 + b'"}\n\n')).stream([], 300))
     cut = sse(SSE[:2]).replace(b"data: [DONE]\n\n", b"")
     with pytest.raises(BrainError, match="stopped before the answer was complete"):
         await collect(llamacpp_with(lambda r: httpx.Response(200, content=cut)).stream([], 300))

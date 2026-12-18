@@ -141,6 +141,8 @@ def model_for(run: Run, backend: str, cfg: Config) -> str:
         if model:
             return model.removeprefix("ollama/")
         provider, _, boot_model = cfg.boot_brain.partition(":")
+        if provider == "llamacpp":
+            return f"llamacpp/{boot_model}"
         return boot_model if provider == "ollama" else ""
     if backend in ("cursor", "codex"):
         # a model another backend's list named (the chores carry opencode's free one) is not theirs
@@ -194,6 +196,9 @@ def agent_command(run: Run, backend: str, cfg: Config, run_dir: Path,
         if not cfg.runs_local_agent:
             raise RunRefused("No local agent is set up: set [runs] local_agent in nova.toml.")
         env.update({"MEMORY_URL": nova, "MEMORY_DB": str(cfg.memory_db)})
+        provider, _, boot_model = cfg.boot_brain.partition(":")
+        if provider == "llamacpp" and cfg.llamacpp_url:  # the memory pass uses the boot brain's server
+            env.update({"LLAMACPP_URL": cfg.llamacpp_url, "LOCAL_MEMORY_MODEL": boot_model})
         return [cfg.runs_local_agent], env
 
     if backend == "opencode":
@@ -253,7 +258,7 @@ def agent_command(run: Run, backend: str, cfg: Config, run_dir: Path,
         return argv + ["-"], env
 
     argv = [cfg.claude_bin, "-p", "--output-format", "stream-json", "--verbose",
-            "--include-partial-messages", "--model", model,
+            "--include-partial-messages", "--model", model.removeprefix("llamacpp/"),
             "--permission-mode", "plan" if run.mode == "ask" else "bypassPermissions"]
     if backend == "claude" and model != FALLBACK_CLAUDE_MODEL:
         argv += ["--fallback-model", FALLBACK_CLAUDE_MODEL]
@@ -263,9 +268,16 @@ def agent_command(run: Run, backend: str, cfg: Config, run_dir: Path,
     # then looks finished: the runner's own limits decide instead
     env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] = "0"
     if backend == "ollama":
-        env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)  # the subscription token must not reach Ollama
-        env.update({"ANTHROPIC_BASE_URL": cfg.ollama_url, "ANTHROPIC_AUTH_TOKEN": "ollama",
-                    "ANTHROPIC_API_KEY": ""})
+        env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)  # the subscription token must not reach the local server
+        if model.startswith("llamacpp/"):
+            if not cfg.llamacpp_url:
+                raise RunRefused("No llama.cpp server is set up: set [llamacpp] url in nova.toml.")
+            # Qwen4's chat template rejects the tool_reference parts Claude Code sends with tool search
+            env.update({"ANTHROPIC_BASE_URL": cfg.llamacpp_url, "ANTHROPIC_AUTH_TOKEN": "llamacpp",
+                        "ANTHROPIC_API_KEY": "", "ENABLE_TOOL_SEARCH": "false"})
+        else:
+            env.update({"ANTHROPIC_BASE_URL": cfg.ollama_url, "ANTHROPIC_AUTH_TOKEN": "ollama",
+                        "ANTHROPIC_API_KEY": ""})
     return argv, env
 
 

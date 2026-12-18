@@ -33,8 +33,8 @@ and listen for "hey NOVA". Everything runs on your machine unless you pick a clo
   browser). Each conversation records who started it (`source`: you, or check for `nova preflight`'s test questions);
   **Clean up** deletes all preflight ones, all of them or picked ones with their turns (`POST /api/conversations/delete`,
   `scope` or `ids`, `dry_run` to count), never one with a question waiting for a yes.
-- **Runs**. Agent runs on opencode (default), Claude, or Claude Code on a local Ollama
-  model, executed by NOVA's own runner. Start one with the **Run** button (Ctrl+Enter), with
+- **Runs**. Agent runs on opencode (default), Claude, or Claude Code on a local
+  model (Ollama or a llama.cpp server), executed by NOVA's own runner. Start one with the **Run** button (Ctrl+Enter), with
   "start a run: …", "/run …" or "/<skill> …" (these ask once before starting), or from the Runs
   room. Each run shows its steps ticking off, elapsed time, tokens and cost; Stop, Reply (same
   agent session, also while the run is still going: the reply stops it first; the next message can use another model, skills, plan-only or do-the-work, or another agent that gets the conversation so far as text; leaving plan-only in a project opens a fresh change with branches), Resume after a failure, Restart. A run that fails on opencode is retried once
