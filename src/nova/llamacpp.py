@@ -58,6 +58,10 @@ def unit_text(model: Path, alias: str, ctx: int, port: int, threads: int, gpu: b
         raise ValueError(f"The image {image!r} is not a container image name.")
     if re.search(r"[\s%:\"'\\$]", str(model)):
         raise ValueError(f"The model path {str(model)!r} has a space, newline or one of % : \" ' \\ $ in it; move the file.")
+    if not 1024 <= port <= 65535:
+        raise ValueError(f"The port {port} must be between 1024 and 65535.")
+    if not 1024 <= ctx <= 1048576:
+        raise ValueError(f"The context window {ctx} must be between 1024 and 1048576 tokens.")
     # by default llama-server lets any web page in the owner's browser read it, and /slots shows the prompts
     lines = ["[Unit]", f"Description=llama.cpp server for NOVA ({alias})", "", "[Container]",
              f"ContainerName={UNIT_NAME}", f"Image={image}"]

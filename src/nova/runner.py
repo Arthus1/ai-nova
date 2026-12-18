@@ -177,6 +177,7 @@ class Runner:
         self.kill_reason: dict[str, str] = {}
         self.stopping = 0
         self._info: dict = {}
+        self._ollama_up: bool | None = None  # Ollama itself, not the llama.cpp server; None until the first probe
         self._info_at = 0.0
         self._models: list[str] = []
         self._models_at = 0.0
@@ -402,12 +403,15 @@ class Runner:
 
     # -- heartbeat ------------------------------------------------------------
 
-    def _probe(self) -> dict:
+    def _ollama_answers(self, timeout: float = 1) -> bool:
         try:
-            httpx.get(f"{self.cfg.ollama_url}/api/tags", timeout=1, trust_env=False).raise_for_status()
-            ollama = True
+            httpx.get(f"{self.cfg.ollama_url}/api/tags", timeout=timeout, trust_env=False).raise_for_status()
         except httpx.HTTPError:
-            ollama = False
+            return False
+        return True
+
+    def _probe(self) -> dict:
+        ollama = self._ollama_up = self._ollama_answers()
         cfg = self.cfg
         if not ollama and cfg.llamacpp_url:  # the "ollama" backend (Claude Code on a local model) also runs on that server
             try:
@@ -503,6 +507,10 @@ class Runner:
         except RunRefused as exc:
             return Attempt("error", str(exc), empty_summary())
         model = model_for(run, backend, self.cfg)
+        if (backend == "ollama" and self._ollama_up is False and not model.startswith("llamacpp/")
+                and not await asyncio.to_thread(self._ollama_answers, 3)):  # the probe is up to a minute old
+            return Attempt("error", f"Ollama is not answering at {self.cfg.ollama_url}, so {model} cannot run: "
+                                    "start Ollama or pick a llamacpp/ model.", empty_summary())
         if handover:
             runs.append_event(self.db, run.id, "note", {"text": (
                 f"Continuing on {backend}: {why_not or 'the earlier session cannot be used'}; the conversation "

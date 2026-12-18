@@ -69,7 +69,8 @@ WantedBy=default.target
                                   {"image": "-v"}, {"image": "a b"}, {"image": "x\ny"}, {"image": ""},
                                   *({"model": Path(f"/m/x{c}.gguf")} for c in ':"\'\\$'),
                                   {"model": Path("/m/a b/x.gguf")}, {"model": Path("/m/x%h.gguf")},
-                                  {"model": Path("/m/x\n.gguf")}])
+                                  {"model": Path("/m/x\n.gguf")},
+                                  {"port": 99999}, {"port": 80}, {"port": 0}, {"ctx": -1}, {"ctx": 512}])
 def test_unit_text_refuses_what_would_break_the_unit_file(over):
     with pytest.raises(ValueError):
         unit(**over)
