@@ -8,6 +8,7 @@ import { backendOptions, modelsFor, runsApi, type NewRun, type RunnerInfo } from
 type Props = {
   runner: RunnerInfo | null
   ollamaModels: string[]
+  llamacppModels?: string[]
   onStarted(id: string): void
   onCancel(): void
   /** A prompt to start from (Backlog's Start a run). */
@@ -18,7 +19,7 @@ type Props = {
   initialProjectId?: string
 }
 
-export function NewRunForm({ runner, ollamaModels, onStarted, onCancel, initialPrompt = '', initialWorkspace = '', initialProjectId = '' }: Props) {
+export function NewRunForm({ runner, ollamaModels, llamacppModels, onStarted, onCancel, initialPrompt = '', initialWorkspace = '', initialProjectId = '' }: Props) {
   const [prompt, setPrompt] = useState(initialPrompt)
   const [chosen, setChosen] = useState<string[]>([])
   const [skills, setSkills] = useState<PickSkill[]>([])
@@ -47,7 +48,7 @@ export function NewRunForm({ runner, ollamaModels, onStarted, onCancel, initialP
   }, [])
 
   const options = useMemo(() => backendOptions(runner, 'Automatic (opencode, Claude if it fails)'), [runner])
-  const models = useMemo(() => (backend === 'auto' ? [] : modelsFor(runner, backend, ollamaModels)), [backend, runner, ollamaModels])
+  const models = useMemo(() => (backend === 'auto' ? [] : modelsFor(runner, backend, ollamaModels, llamacppModels)), [backend, runner, ollamaModels, llamacppModels])
 
   const submit = async () => {
     if (!prompt.trim() && !chosen.length) return

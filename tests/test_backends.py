@@ -311,3 +311,21 @@ def test_fable_is_a_claude_model(cfg, db):
     assert pick_backend(run, cfg) == "claude" and model_for(run, "claude", cfg) == "fable"
     argv, _ = agent_command(run, "claude", cfg, cfg.runs_dir)
     assert argv[argv.index("--model") + 1] == "fable"
+
+
+def test_opencode_llamacpp_config_points_opencode_at_the_server(cfg, db, tmp_path):
+    cfg = replace(cfg, llamacpp_url="http://127.0.0.1:8092")
+    _, env = agent_command(make(db, backend_choice="opencode", model_choice="llamacpp/qwen4"),
+                           "opencode", cfg, tmp_path, llamacpp_ctx=lambda: 32768)
+    conf = json.loads(env["OPENCODE_CONFIG_CONTENT"])
+    assert conf["permission"] == {"question": "deny"}
+    provider = conf["provider"]["llamacpp"]
+    assert provider["npm"] == "@ai-sdk/openai-compatible"
+    assert provider["options"]["baseURL"] == "http://127.0.0.1:8092/v1"
+    assert provider["models"]["qwen4"]["limit"] == {"context": 32768, "output": 4096}
+    assert env["OPENCODE_DISABLE_CLAUDE_CODE_SKILLS"] == "1"
+
+
+def test_opencode_llamacpp_is_refused_without_a_server(cfg, db, tmp_path):
+    with pytest.raises(RunRefused, match=r"\[llamacpp\] url"):
+        agent_command(make(db, backend_choice="opencode", model_choice="llamacpp/qwen4"), "opencode", cfg, tmp_path)

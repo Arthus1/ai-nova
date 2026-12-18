@@ -211,3 +211,14 @@ def test_unknown_pin_is_refused(tmp_path):
     f.write_text('[runs]\npin = "gemini"\n')
     with pytest.raises(ValueError, match="gemini"):
         load_config(f)
+
+
+def test_llamacpp_server_is_off_until_configured(tmp_path):
+    assert load_config(tmp_path / "missing.toml").llamacpp_url == ""
+    path = tmp_path / "nova.toml"
+    path.write_text('[llamacpp]\nurl = "http://127.0.0.1:8092/"\n[brain]\nboot = "llamacpp:qwen4"\n')
+    cfg = load_config(path)
+    assert (cfg.llamacpp_url, cfg.boot_brain) == ("http://127.0.0.1:8092", "llamacpp:qwen4")
+    path.write_text('[brain]\nboot = "llamacpp:qwen4"\n')
+    with pytest.raises(ValueError, match=r"\[llamacpp\] url is not set"):
+        load_config(path)

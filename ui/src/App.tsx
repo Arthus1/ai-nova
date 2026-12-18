@@ -92,6 +92,10 @@ export function App() {
     () => (brain?.options ?? []).filter((o) => o.provider === 'ollama').map((o) => o.model),
     [brain],
   )
+  const llamacppModels = useMemo(
+    () => (brain?.options ?? []).filter((o) => o.provider === 'llamacpp').map((o) => o.model),
+    [brain],
+  )
   const refreshRuns = useCallback(() => {
     runsApi.list().then(
       (list) => {
@@ -588,6 +592,7 @@ export function App() {
             runs={runList}
             runner={runner}
             ollamaModels={ollamaModels}
+            llamacppModels={llamacppModels}
             openId={openRunId}
             onOpen={setOpenRunId}
             onChanged={refreshRuns}

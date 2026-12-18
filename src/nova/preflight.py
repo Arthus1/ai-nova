@@ -336,9 +336,12 @@ def brain_check(brain: dict) -> Check:
     """Fail only when no brain answers; say how to get one."""
     name = "the brain is available"
     if not brain["reachable"]:
-        what = "Ollama is not answering" if brain["provider"] == "ollama" else "the Claude Code CLI was not found"
+        what = {"ollama": "Ollama is not answering", "llamacpp": "the llama.cpp server is not answering"}.get(
+            brain["provider"], "the Claude Code CLI was not found")
         return Check(name, "fail", f"{what}: {NO_BRAIN}")
     if not brain["present"]:
+        if brain["provider"] == "llamacpp":
+            return Check(name, "fail", f"the llama.cpp server does not serve {brain['model']}")
         return Check(name, "fail", f"model missing. Run: ollama pull {brain['model']}")
     return Check(name, "pass", f"{brain['live']} ({brain['where']})")
 
@@ -669,9 +672,11 @@ def honest_list(cfg: Config) -> list[str]:
         if url is None:
             lines.append(f"{reason}: {what} (address unknown to the drill)")
             continue
-        host = httpx.URL(url).host
-        if not is_loopback(host):
-            lines.append(f"{reason}: {what} → {host}")
+        # a brain reason also covers the llama.cpp server, when one is set
+        urls = [url, cfg.llamacpp_url] if reason.startswith("brain.") and url == cfg.ollama_url and cfg.llamacpp_url else [url]
+        for host in dict.fromkeys(httpx.URL(u).host for u in urls):
+            if not is_loopback(host):
+                lines.append(f"{reason}: {what} → {host}")
     return lines
 
 

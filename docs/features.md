@@ -25,7 +25,8 @@ and listen for "hey NOVA". Everything runs on your machine unless you pick a clo
   work while it plays. "Play it again" replays the last item (kept across restarts) without a new search, and
   "play my saved playlist" plays one you remembered, by its link; with several, name it ("my saved indie
   playlist") or NOVA lists them. "Show me my favorite playlists" reads out the saved ones. Agents play through the `media_*` tools.
-- **Brain switch.** Any model installed in Ollama, or Claude (haiku, sonnet, opus, fable) through the
+- **Brain switch.** Any model installed in Ollama, the model of a llama.cpp server when one is set
+  (`[llamacpp] url`, see [llama-cpp.md](llama-cpp.md)), or Claude (haiku, sonnet, opus, fable) through the
   Claude Code CLI on your subscription. A Claude brain is marked "in the cloud" and lasts until
   you switch back or NOVA restarts.
 - **Talks.** Every conversation, with sources and timings per answer. The list can be dragged wider (kept in the

@@ -1,7 +1,8 @@
 """The shelf of models NOVA can think with.
 
-Two endpoints: Ollama (every installed model, on this machine) and Claude (the
-Claude Code CLI on the owner's subscription, in the cloud).
+Three endpoints: Ollama (every installed model, on this machine), a llama.cpp server
+(optional; it runs models Ollama cannot load yet) and Claude (the Claude Code CLI on the
+owner's subscription, in the cloud).
 """
 
 from __future__ import annotations
@@ -155,6 +156,101 @@ class OllamaBrain:
             raise BrainError(f"Ollama answered {response.status_code} while loading {self.model}.")
 
 
+async def llamacpp_models(url: str, outbound: Outbound) -> list[str] | None:
+    """The models a llama.cpp server serves, or None when it does not answer."""
+    try:
+        response = await outbound.request("GET", f"{url}/v1/models", reason="brain.status")
+        return [m["id"] for m in response.json().get("data", []) if m.get("id")]
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+class LlamaCppBrain:
+    """A model behind llama.cpp's server (llama-server, also what ramalama starts): the OpenAI-style API."""
+
+    provider = "llamacpp"
+
+    def __init__(self, model: str, url: str, num_predict: int, outbound: Outbound):
+        self.id = f"llamacpp:{model}"
+        self.model = model
+        self.url = url
+        self.num_predict = num_predict
+        self.outbound = outbound
+        self.where = "local" if is_loopback(httpx.URL(url).host) else "network"
+
+    def _unreachable(self, exc: Exception) -> BrainError:
+        return BrainError(
+            f"The llama.cpp server is not answering at {self.url} ({type(exc).__name__}). Is it running?"
+        )
+
+    async def stream(self, messages: list[dict], num_predict: int) -> AsyncIterator[str | BrainStats]:
+        body = {
+            "model": self.model,
+            "messages": messages,
+            "stream": True,
+            "max_tokens": num_predict,
+            "stream_options": {"include_usage": True},
+            # as with Ollama's think=False: silent thinking would spend the whole answer budget
+            "chat_template_kwargs": {"enable_thinking": False},
+        }
+        usage: dict = {}
+        try:
+            async with self.outbound.stream(
+                "POST", f"{self.url}/v1/chat/completions", reason="brain.chat", json=body
+            ) as response:
+                if response.status_code != 200:
+                    text = (await response.aread()).decode(errors="replace")
+                    raise BrainError(f"The llama.cpp server answered {response.status_code}: {text[:200]}")
+                async for line in response.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    payload = line.removeprefix("data:").strip()
+                    if payload == "[DONE]":
+                        yield BrainStats(
+                            model=self.model,
+                            prompt_tokens=int(usage.get("prompt_tokens") or 0),
+                            output_tokens=int(usage.get("completion_tokens") or 0),
+                            load_ms=0,  # the server keeps its model loaded
+                        )
+                        return
+                    try:
+                        data = json.loads(payload)
+                    except ValueError:
+                        raise BrainError("The llama.cpp server sent a reply NOVA could not read.") from None
+                    if data.get("error"):
+                        raise BrainError(f"The llama.cpp server reported an error: {data['error']}")
+                    usage = data.get("usage") or usage
+                    for choice in data.get("choices") or []:
+                        delta = (choice.get("delta") or {}).get("content") or ""
+                        if delta:
+                            yield delta
+        except httpx.HTTPError as exc:
+            raise self._unreachable(exc) from None
+        raise BrainError("The llama.cpp server stopped before the answer was complete.")
+
+    async def status(self) -> dict:
+        served = await llamacpp_models(self.url, self.outbound)
+        if served is None:
+            return {"reachable": False, "present": False, "loaded": False}
+        present = self.model in served
+        return {"reachable": True, "present": present, "loaded": present}
+
+    async def load(self) -> None:
+        """Nothing to load (the server holds its model in memory): only check that it is the one asked for."""
+        try:
+            response = await self.outbound.request("GET", f"{self.url}/v1/models", reason="brain.load")
+            served = [m.get("id") for m in response.json().get("data", [])]
+        except httpx.HTTPError as exc:
+            raise self._unreachable(exc) from None
+        except (ValueError, AttributeError):
+            raise BrainError("The llama.cpp server sent a reply NOVA could not read.") from None
+        if self.model not in served:
+            raise BrainError(
+                f"The llama.cpp server at {self.url} serves {', '.join(map(str, served)) or 'no model'}, "
+                f"not {self.model}."
+            )
+
+
 def render_prompt(messages: list[dict]) -> tuple[str, str]:
     """Split chat messages into (system prompt, one prompt text) for a one-shot CLI call."""
     system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
@@ -288,18 +384,29 @@ class Shelf:
         if provider == "claude":
             return ClaudeBrain(model, self.cfg.claude_bin, self.cfg.data_dir / "claude",
                                self.outbound)
+        if provider == "llamacpp":
+            return LlamaCppBrain(model, self.cfg.llamacpp_url, self.cfg.num_predict, self.outbound)
         return OllamaBrain(model, self.cfg.ollama_url, self.cfg.num_predict, self.outbound)
 
     def get(self) -> Brain:
         return self._make(self.live)
 
     async def options(self) -> list[dict]:
-        """Every brain on offer right now: installed Ollama models, then Claude models."""
+        """Every brain on offer right now: installed Ollama models, a llama.cpp server's, then Claude models."""
         options: list[dict] = []
         probe = OllamaBrain("-", self.cfg.ollama_url, self.cfg.num_predict, self.outbound)
         for name in await ollama_models(self.cfg.ollama_url, self.outbound) or []:
             options.append({"id": f"ollama:{name}", "provider": "ollama", "model": name,
                             "where": probe.where})
+        if self.cfg.llamacpp_url:
+            where = LlamaCppBrain("-", self.cfg.llamacpp_url, self.cfg.num_predict, self.outbound).where
+            for name in await llamacpp_models(self.cfg.llamacpp_url, self.outbound) or []:
+                try:
+                    split_brain_id(f"llamacpp:{name}")
+                except ValueError:
+                    continue  # a served name (a path with spaces, say) that a brain id may not carry
+                options.append({"id": f"llamacpp:{name}", "provider": "llamacpp", "model": name,
+                                "where": where})
         if shutil.which(self.cfg.claude_bin):
             for name in self.cfg.claude_models:
                 options.append({"id": f"claude:{name}", "provider": "claude", "model": name,

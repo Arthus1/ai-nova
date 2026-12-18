@@ -25,19 +25,20 @@ def find_opencode() -> str:
     return shutil.which("opencode") or str(Path.home() / ".local" / "bin" / "opencode")
 
 
-PROVIDERS = ("ollama", "claude")
+PROVIDERS = ("ollama", "llamacpp", "claude")
 _MODEL_ID = re.compile(r"^[A-Za-z0-9._:/@+-]+$")
 
 
 def split_brain_id(brain_id: str) -> tuple[str, str]:
     """'ollama:qwen3.5:9b' -> ('ollama', 'qwen3.5:9b'). Raises ValueError for anything odd.
+    'llamacpp:<model>' names a model served by the llama.cpp server at [llamacpp] url.
 
     The model part ends up in a URL body or on a command line, so it is held to a
     strict alphabet and may not look like a flag.
     """
     provider, sep, model = brain_id.partition(":")
     if not sep or provider not in PROVIDERS:
-        raise ValueError(f"brain id {brain_id!r} must look like 'ollama:<model>' or 'claude:<model>'")
+        raise ValueError(f"brain id {brain_id!r} must look like 'ollama:<model>', 'llamacpp:<model>' or 'claude:<model>'")
     if not model or model.startswith("-") or not _MODEL_ID.match(model):
         raise ValueError(f"brain id {brain_id!r} has a model name NOVA will not pass on")
     return provider, model
@@ -72,6 +73,8 @@ class Config:
     env_file: Path | None = None
     # the two endpoints a brain can live on, and the brain NOVA starts with
     ollama_url: str = OLLAMA_URL
+    # a llama.cpp server (llama-server, or one started by ramalama): runs models Ollama cannot load yet; "": none
+    llamacpp_url: str = ""
     claude_bin: str = "claude"
     claude_models: tuple[str, ...] = ("haiku", "sonnet", "opus", "fable")
     boot_brain: str = "ollama:qwen3.5:9b"
@@ -409,6 +412,8 @@ def load_config(path: Path | None = None) -> Config:
     brain = raw.get("brain", {})
     if "url" in ollama:
         values["ollama_url"] = str(ollama["url"]).rstrip("/")
+    if "url" in raw.get("llamacpp", {}):
+        values["llamacpp_url"] = str(raw["llamacpp"]["url"]).rstrip("/")
     if "bin" in claude:
         values["claude_bin"] = str(_path(claude["bin"]))
     if "models" in claude:
@@ -429,6 +434,8 @@ def load_config(path: Path | None = None) -> Config:
         provider, model = split_brain_id(cfg.boot_brain)
     except ValueError as exc:
         raise ValueError(f"brain.boot: {exc}") from None
+    if provider == "llamacpp" and not cfg.llamacpp_url:
+        raise ValueError(f"brain.boot names {cfg.boot_brain!r}, but [llamacpp] url is not set")
     if provider == "claude" and model not in cfg.claude_models:
         raise ValueError(
             f"brain.boot names {cfg.boot_brain!r}, but the claude models are "

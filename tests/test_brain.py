@@ -5,7 +5,7 @@ from dataclasses import replace
 import httpx
 import pytest
 
-from nova.brain import BrainError, BrainStats, ClaudeBrain, OllamaBrain, Shelf, render_prompt
+from nova.brain import BrainError, BrainStats, ClaudeBrain, LlamaCppBrain, OllamaBrain, Shelf, render_prompt
 from nova.config import Config
 from nova.net import Outbound
 
@@ -391,3 +391,98 @@ async def test_shelf_describe(tmp_path):
     assert (info["provider"], info["model"], info["where"]) == ("ollama", "qwen3.5:9b", "local")
     assert (info["reachable"], info["present"], info["loaded"]) == (True, True, True)
     assert [o["id"] for o in info["options"]][:1] == ["ollama:qwen3.5:9b"] and len(info["options"]) == 6
+
+
+# -- llama.cpp server -------------------------------------------------------
+
+LLAMA_URL = "http://127.0.0.1:8092"
+SSE = [
+    {"choices": [{"delta": {"role": "assistant", "content": None}}]},
+    {"choices": [{"delta": {"content": "Hel"}}]},
+    {"choices": [{"delta": {"reasoning_content": "hm"}}]},
+    {"choices": [{"delta": {"content": "lo"}}]},
+    {"choices": [{"delta": {}, "finish_reason": "stop"}]},
+    {"choices": [], "usage": {"prompt_tokens": 47, "completion_tokens": 2}},
+]
+
+
+def sse(chunks):
+    return ("".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n").encode()
+
+
+def llamacpp_with(handler):
+    return LlamaCppBrain("qwen4", LLAMA_URL, 300, Outbound(httpx.MockTransport(handler)))
+
+
+def test_llamacpp_identity():
+    brain = llamacpp_with(lambda r: httpx.Response(200))
+    assert (brain.id, brain.provider, brain.model, brain.where) == (
+        "llamacpp:qwen4", "llamacpp", "qwen4", "local")
+    assert LlamaCppBrain("m", "http://nova-host:8092", 300, Outbound()).where == "network"
+
+
+async def test_llamacpp_stream_yields_deltas_then_stats():
+    seen = {}
+
+    def handler(request):
+        seen["url"] = str(request.url)
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, content=sse(SSE))
+
+    messages = [{"role": "system", "content": "p"}, {"role": "user", "content": "hi"}]
+    items = await collect(llamacpp_with(handler).stream(messages, 300))
+    assert items == ["Hel", "lo", BrainStats(model="qwen4", prompt_tokens=47, output_tokens=2, load_ms=0)]
+    assert seen["url"] == f"{LLAMA_URL}/v1/chat/completions"
+    body = seen["body"]
+    assert (body["model"], body["messages"], body["stream"], body["max_tokens"]) == ("qwen4", messages, True, 300)
+    assert body["chat_template_kwargs"] == {"enable_thinking": False}  # thinking would eat the budget
+    assert body["stream_options"] == {"include_usage": True}
+
+
+async def test_llamacpp_errors_are_plain_sentences():
+    def refused(request):
+        raise httpx.ConnectError("refused")
+
+    with pytest.raises(BrainError, match="llama.cpp server is not answering at http://127.0.0.1:8092"):
+        await collect(llamacpp_with(refused).stream([], 300))
+    with pytest.raises(BrainError, match="answered 500: boom"):
+        await collect(llamacpp_with(lambda r: httpx.Response(500, text="boom")).stream([], 300))
+    with pytest.raises(BrainError, match="could not read"):
+        await collect(llamacpp_with(lambda r: httpx.Response(200, content=b"data: {nope\n\n")).stream([], 300))
+    cut = sse(SSE[:2]).replace(b"data: [DONE]\n\n", b"")
+    with pytest.raises(BrainError, match="stopped before the answer was complete"):
+        await collect(llamacpp_with(lambda r: httpx.Response(200, content=cut)).stream([], 300))
+
+
+async def test_llamacpp_status_and_load():
+    served = lambda r: httpx.Response(200, json={"data": [{"id": "qwen4"}]})  # noqa: E731
+    assert await llamacpp_with(served).status() == {"reachable": True, "present": True, "loaded": True}
+    await llamacpp_with(served).load()
+    other = lambda r: httpx.Response(200, json={"data": [{"id": "other"}]})  # noqa: E731
+    assert await llamacpp_with(other).status() == {"reachable": True, "present": False, "loaded": False}
+    with pytest.raises(BrainError, match="serves other, not qwen4"):
+        await llamacpp_with(other).load()
+
+    def refused(request):
+        raise httpx.ConnectError("refused")
+
+    assert await llamacpp_with(refused).status() == {"reachable": False, "present": False, "loaded": False}
+    with pytest.raises(BrainError, match="not answering"):
+        await llamacpp_with(refused).load()
+
+
+async def test_shelf_offers_llamacpp_models_only_when_a_server_is_set(tmp_path):
+    def handler(request):
+        if request.url.port == 8092:
+            return httpx.Response(200, json={"data": [{"id": "qwen4"}, {"id": "bad name"}]})
+        return httpx.Response(200, json={"models": [{"name": "qwen3.5:9b"}]})
+
+    outbound = Outbound(httpx.MockTransport(handler))
+    base = Config(data_dir=tmp_path, claude_bin="/nonexistent/claude")
+    assert [o["id"] for o in await Shelf(base, outbound).options()] == ["ollama:qwen3.5:9b"]
+    shelf = Shelf(replace(base, llamacpp_url=LLAMA_URL), outbound)
+    options = await shelf.options()
+    assert [o["id"] for o in options] == ["ollama:qwen3.5:9b", "llamacpp:qwen4"]
+    assert options[1] == {"id": "llamacpp:qwen4", "provider": "llamacpp", "model": "qwen4", "where": "local"}
+    await shelf.switch("llamacpp:qwen4")
+    assert isinstance(shelf.get(), LlamaCppBrain) and shelf.get().url == LLAMA_URL

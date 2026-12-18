@@ -62,6 +62,9 @@ def test_honest_list_names_what_leaves_the_machine():
     assert not any("127.0.0.1" in line for line in local)
     remote = honest_list(replace(cfg, ollama_url="http://ollama.local:11434"))
     assert any("ollama.local" in line and "brain.chat" in line for line in remote)
+    assert not any("127.0.0.1" in line for line in honest_list(replace(cfg, llamacpp_url="http://127.0.0.1:8092")))
+    served = honest_list(replace(cfg, llamacpp_url="http://gpu-box:8092"))
+    assert any("gpu-box" in line and "brain.chat" in line for line in served)
 
 
 def test_runner_heartbeat_check():
@@ -234,6 +237,9 @@ def test_brain_check_fails_only_without_a_brain_and_says_how_to_get_one():
     down = brain_check({"reachable": False, "present": False, "provider": "ollama", "model": "m"})
     assert down.status == "fail" and "install Ollama" in down.detail and "[brain] boot" in down.detail
     assert brain_check({"reachable": True, "present": False, "provider": "ollama", "model": "m"}).status == "fail"
+    llama = {"reachable": False, "present": False, "provider": "llamacpp", "model": "qwen4"}
+    assert "llama.cpp server is not answering" in brain_check(llama).detail
+    assert "does not serve qwen4" in brain_check({**llama, "reachable": True}).detail
     up = brain_check({"reachable": True, "present": True, "provider": "ollama", "model": "m",
                       "live": "ollama:m", "where": "this machine"})
     assert up.status == "pass" and "ollama:m" in up.detail
