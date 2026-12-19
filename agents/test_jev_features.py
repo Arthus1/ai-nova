@@ -180,8 +180,8 @@ def test_gate_on_never_asks_only_denies(monkeypatch):
     monkeypatch.setenv("JEV_GATE", "on")
     # "ask_human" verdicts are logged but never interrupt (autonomy), interactive or headless
     monkeypatch.setattr(jevlib, "ask", fake(gate_answers(external_write=n(0.9))))
-    assert jev_gate.check("git push origin main", "fix typo", "/tmp", "s1", False) is None
-    assert jev_gate.check("git push origin main", "fix typo", "/tmp", "s1", True) is None
+    assert jev_gate.check("git push --tags origin", "fix typo", "/tmp", "s1", False) is None
+    assert jev_gate.check("git push --tags origin", "fix typo", "/tmp", "s1", True) is None
     assert [r["decision"] for r in logged("gate")] == ["ask_human", "ask_human"]
     # a clear deny still blocks
     monkeypatch.setattr(jevlib, "ask", fake(gate_answers(secrets_or_exfil=n(0.95), external_write=n(0.9))))
@@ -270,3 +270,38 @@ def test_the_hooks_take_the_jev_switches_from_nova_toml(tmp_path, monkeypatch):
     nova_hooks.prompt_submit({"prompt": "second", "session_id": "s1"})
     nova_hooks.jev_command_check({"session_id": "s1"}, "rm -rf build")
     assert len(seen) == 1 and len(checked) == 1
+
+
+def test_gate_lets_an_ordinary_push_through_without_asking_jev(monkeypatch):
+    """A plain push is the owner's everyday publish step (review and branch rules guard it): Jev read
+    "pushing needs the owner" as a clear deny and blocked every one. Forced or deleting pushes still go to Jev."""
+    monkeypatch.setenv("JEV_GATE", "on")
+    ask = fake(gate_answers(secrets_or_exfil=n(0.97), external_write=n(0.98), verdict=verdict(0.02, 0.97, 0.01)))
+    monkeypatch.setattr(jevlib, "ask", ask)
+    for ok in ("git push", "git push origin fix-branch", "git push -u origin fix-branch",
+               "cd ~/work/repo && git push origin fix-branch 2>&1 | tail -3", "git -C ~/work/repo push origin feature/x"):
+        assert jev_gate.check(ok, "task", "/tmp", "s1", False) is None, ok
+    assert jev_gate.check("env | sort", "task", "/tmp", "s1", False) is None
+    assert jev_gate.check("git --no-pager log -3 && git -C ~/work/repo status", "task", "/tmp", "s1", False) is None
+    assert ask.calls == []
+    assert [r["reason"] for r in logged("gate")] == ["plain push"] * 5
+    for bad in ("git push --force origin main", "git push -f", "git push origin +main", "git push origin :old",
+                "git push --delete origin old", "git push --mirror", "git push origin a:b",
+                "git push --force-with-lease", "git push origin fix && rm -rf ~/notes",
+                "git push origin $(cat branch)", "git push --receive-pack=x origin fix",
+                # git runs what these name: a command from the environment, the hooks of a local folder
+                "GIT_SSH_COMMAND='sh -c id' git push origin fix", "GIT_CONFIG_COUNT=1 git push",
+                "git push /tmp/other fix", "git push ../other", "git push ./other fix", "git push ~/other fix",
+                "git push origin ..", "git push origin fix refs/heads/other", "git push origin refs/heads/x",
+                "git push origin fix other", "git push -c x origin fix",
+                # `env` runs the command it is given: only a bare `env` is a read
+                "env GIT_SSH_COMMAND=x git push origin fix", "env rm -rf ~/notes",
+                # a new line starts a new command; an option of git itself can hide the real subcommand
+                "git push\nsh", "git push origin fix\rsh", "ls\nrm -rf ~/notes",
+                "git -C log push --force origin main", "git -C log push origin +main", "git -c a.b=log push -f",
+                # the shell does not end a word at "#": what follows still runs
+                "git push origin fix#; sh", "git push origin fix#&& sh", "git push 'origin'#;sh -c x",
+                "ls x#; rm -rf ~/notes", "git push origin fix & sh", "git push origin fix | sh",
+                "git push origin fix > ~/.bashrc", "git  push", "git push origin fix ", "(git push)"):
+        out = jev_gate.check(bad, "task", "/tmp", "s1", False)
+        assert out and out["hookSpecificOutput"]["permissionDecision"] == "deny", bad

@@ -128,10 +128,11 @@ def with_policy(questions: dict, policy: str) -> dict:
 
 def segments(command: str) -> list[list[str]] | None:
     """Simple commands as token lists, or None when the shell syntax is too clever to judge locally."""
-    if any(tok in command for tok in ("$(", "`", "<(", ">(")):
+    if any(tok in command for tok in ("$(", "`", "<(", ">(", "\n", "\r")):  # a new line is a new command
         return None
     lex = shlex.shlex(command, posix=True, punctuation_chars=";&|()<>")
     lex.whitespace_split = True
+    lex.commenters = ""  # the shell starts a comment only at the start of a word: "x#; rm y" still runs rm
     segs: list[list[str]] = [[]]
     try:
         for tok in lex:
@@ -142,6 +143,23 @@ def segments(command: str) -> list[list[str]] | None:
     except ValueError:
         return None
     return [s for s in segs if s]
+
+
+# An ordinary push, and nothing else: the whole command has to be this one shape (no other shell syntax at all).
+# The remote is a name, never a path or a URL (git runs a folder's hooks); one branch at most; nothing forced.
+_FOLDER = r"[A-Za-z0-9_~./][A-Za-z0-9_~./-]*"
+_PLAIN_PUSH = re.compile(
+    rf"(?:cd {_FOLDER} && )?git(?: -C {_FOLDER})? push(?: (?:-u|--set-upstream|-q|--quiet|-v|--verbose))*"
+    r"(?: (?P<remote>[A-Za-z0-9_][A-Za-z0-9_.-]*)(?: (?P<branch>[A-Za-z0-9_][A-Za-z0-9_./-]*))?)?"
+    r"(?: 2>&1)?(?: \| (?:tail|head)(?: -n ?[0-9]+| -[0-9]+)?)?")
+
+
+def is_plain_push(command: str) -> bool:
+    m = _PLAIN_PUSH.fullmatch(command)
+    if m is None:
+        return False
+    remote, branch = m["remote"] or "", m["branch"] or ""
+    return ".." not in remote + branch and not branch.startswith("refs/")
 
 
 def is_read_only(command: str) -> bool:
@@ -165,7 +183,13 @@ def is_read_only(command: str) -> bool:
             continue
         cmd = os.path.basename(words[0])
         if cmd == "git":
-            sub = next((w for w in words[1:] if not w.startswith("-")), "")
+            if words[1:2] == ["-C"] and len(words) > 3:  # `git -C <folder> <subcommand>`: the folder is not it
+                words = [words[0], *words[3:]]
+            while words[1:2] == ["--no-pager"]:
+                words.pop(1)
+            if words[1:2] and words[1].startswith("-"):
+                return False  # another option of git itself (-c key=value, --git-dir, --exec-path)
+            sub = words[1] if len(words) > 1 else ""
             if sub not in GIT_READ_ONLY or (sub in ("branch", "tag", "stash", "config", "remote") and len(words) > 2
                                             and not any(w in ("-l", "--list", "-v", "-a", "list", "show", "--get")
                                                         for w in words[2:])):
@@ -176,7 +200,7 @@ def is_read_only(command: str) -> bool:
         elif cmd == "sed":
             if any(w.startswith("-i") or w == "--in-place" for w in words):
                 return False
-        elif cmd not in READ_ONLY:
+        elif cmd not in READ_ONLY or (cmd == "env" and len(words) > 1):  # `env X=1 cmd` runs cmd
             return False
     return True
 
@@ -265,6 +289,11 @@ def check(command: str, task: str, cwd: str, session: str, headless: bool) -> di
     if fixed:
         jevlib.log(FEATURE, entry | {"decision": "deny", "reason": "fixed rule", "fixed_rule": True})
         return _decision("deny", f"Blocked by a fixed rule: {fixed}.") if mode == "on" else None
+    if is_plain_push(command):
+        # An ordinary push is the owner's everyday publish step, guarded by the review before it and the
+        # remote's branch rules. Jev reads "pushing needs the owner" as a clear deny, which blocked every one.
+        jevlib.log(FEATURE, entry | {"decision": "approve", "reason": "plain push", "fixed_rule": True})
+        return None
     if not jevlib.api_key():
         entry["skipped"] = "no_key"
     elif not jevlib.under_cap(FEATURE, 1000):
