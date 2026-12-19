@@ -244,3 +244,29 @@ def test_review_on_follows_jev(transcript, monkeypatch):
 # ── #4 jev-supervise ─────────────────────────────────────────────────────────
 
 
+
+
+def test_the_hooks_take_the_jev_switches_from_nova_toml(tmp_path, monkeypatch):
+    """`[jev] turn` and `gate` in nova.toml switch the hooks on: no environment variable is needed."""
+    import jev_turn
+    import nova_hooks
+
+    toml = tmp_path / "nova.toml"
+    toml.write_text('[jev]\nturn = "on"\ngate = "on"\n')
+    monkeypatch.setenv("NOVA_CONFIG", str(toml))
+    for name in ("JEV_TURN", "JEV_GATE", "NOVA_RUN_ID", "KB_DIR", "BRAIN_GATE_MODE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(nova_hooks, "STATE_DIR", tmp_path / "state")
+    seen = []
+    monkeypatch.setattr(jev_turn, "analyze", lambda prompt, session: seen.append(prompt))
+    nova_hooks.prompt_submit({"prompt": "why is the runner slow", "session_id": "s1"})
+    assert seen == ["why is the runner slow"]
+    assert nova_hooks.current_task({"session_id": "s1"}) == "why is the runner slow"  # the gate's task was saved
+    checked = []
+    monkeypatch.setattr(jev_gate, "check", lambda *a: checked.append(a[0]))
+    nova_hooks.jev_command_check({"session_id": "s1"}, "rm -rf build")
+    assert checked == ["rm -rf build"]
+    toml.write_text('[jev]\nturn = "off"\ngate = "off"\n')
+    nova_hooks.prompt_submit({"prompt": "second", "session_id": "s1"})
+    nova_hooks.jev_command_check({"session_id": "s1"}, "rm -rf build")
+    assert len(seen) == 1 and len(checked) == 1
