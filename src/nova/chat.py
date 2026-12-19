@@ -403,8 +403,9 @@ async def run_turn(deps: Deps, conversation_id: str | None, text: str,
         kind = "chat"
     elif kind == "chat":
         text = payload or text  # without a `chat:` prefix
+    said = ""  # all of the sentence, when a sorter cut the thing to remember out of it
     if command and command.kind == "remember":
-        kind, payload = "remember", command.fields["text"]
+        kind, payload, said = "remember", command.fields["text"], text
     timings = {"retrieve_ms": 0, "first_token_ms": 0, "total_ms": 0, "prompt_tokens": 0,
                "output_tokens": 0, "model": None, "trimmed": 0}
     answer = ""
@@ -425,7 +426,7 @@ async def run_turn(deps: Deps, conversation_id: str | None, text: str,
             status = "ok"
             receipt = None
             commands.acting()
-            outcome = await commands.remember_text(deps, conversation_id, payload, voice)
+            outcome = await commands.remember_text(deps, conversation_id, payload, voice, said)
             answer, status, receipt = outcome.answer, outcome.status, outcome.receipt
             if receipt:
                 sources = [receipt["node"]["id"]]

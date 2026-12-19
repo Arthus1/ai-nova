@@ -44,6 +44,10 @@ _DETERMINERS = {"a", "an", "the", "this", "that", "these", "those", "my", "our",
 _NOUNS = {"thing", "things", "stuff", "code", "playlist", "song", "track", "video", "music", "one"}
 # words that only point at a thing: "link to the currently played playlist" says nothing once the music is over
 _POINTERS = {"link", "url", "address", "title", "name", "to", "of", "for", "current", "currently", "playing", "played"}
+_MEDIA = {"song", "track", "playlist", "video", "music"}
+# with one of these in the sentence, a media noun means the one that plays ("that playlist URL", "this … playlist")
+_POINTING = {"this", "that", "current", "currently", "playing", "played"}
+_INTO_TAIL = re.compile(rf"\s+{INTO_MEMORY}$", re.IGNORECASE)
 MAX_FACT = 500
 NO_LAST = "Nothing has played yet, so I don't know which one you mean. Nothing was saved."
 NO_PLAYER = "Nothing is playing right now, so I don't know which one you mean. Nothing was saved."
@@ -54,8 +58,34 @@ def _plain(text: str) -> str:
     return " ".join(text.lower().replace("’", "'").split())
 
 
+def _words(text: str) -> list[str]:
+    return [w for w in (w.strip(".,!?:;'\"") for w in _plain(text).split()) if w]
+
+
+def _item(item: dict, today: date, rest: str = "") -> Composed:
+    title = f'"{item["title"].replace(chr(34), chr(39))}" (playing on {today.isoformat()})'
+    link = f" {item['url']}" if item.get("url") else ""
+    return Composed((f"{title}: {rest}." if rest else f"Liked {title}.") + link, ["music"])
+
+
+def _points_at_player(said: str, sentence: str, playing: dict | None, played: dict | None) -> bool | None:
+    """True: `said` only names what plays ("playlist URL", "this currently played playlist", "road to nowhere
+    playlist" while that plays). None: it does, and nothing plays. False: it is a fact of its own.
+    `sentence` is everything the owner said: a sorter keeps only the thing to remember and drops "this", "that"."""
+    words = _words(_INTO_TAIL.sub("", said.strip().rstrip(" \t.,!?:;")))
+    if not words or words[-1] not in _MEDIA | {"link", "url", "address", "title", "name"} or not _MEDIA & set(words):
+        return False  # not a bare name of some music: "this playlist is too slow" says something about it
+    if not _POINTING & set(_words(sentence) + words):
+        return False
+    named = [w for w in words if w not in _DETERMINERS | _NOUNS | _POINTERS]
+    item = playing or played
+    if named and not (item and set(named) <= set(re.findall(r"[a-z0-9]+", item["title"].lower()))):
+        return False  # other words than its title's: the owner's own description, stored as said
+    return True if playing else None
+
+
 def compose(text: str, *, playing: dict | None, last: tuple[str, str] | None, today: date,
-            played: dict | None = None) -> Composed:
+            played: dict | None = None, sentence: str = "") -> Composed:
     """The fact a remember request means, in code: "what's playing" becomes the player's item (title and link),
     "the last playlist" the last one played (`played`), a bare "that" the last answer.
     Too little to remember (under 3 words, or only a noun) is a question, never a save."""
@@ -67,10 +97,10 @@ def compose(text: str, *, playing: dict | None, last: tuple[str, str] | None, to
         item = played if found["last"] else playing
         if not item:
             return Composed(ask=NO_LAST if found["last"] else NO_PLAYER)
-        rest = rest.strip(" \t,.:;!-")
-        title = f'"{item["title"].replace(chr(34), chr(39))}" (playing on {today.isoformat()})'
-        link = f" {item['url']}" if item.get("url") else ""
-        return Composed((f"{title}: {rest}." if rest else f"Liked {title}.") + link, ["music"])
+        return _item(item, today, rest.strip(" \t,.:;!-"))
+    points = _points_at_player(said, sentence or said, playing, played)
+    if points is not False:
+        return _item(playing, today) if points else Composed(ask=NO_PLAYER)
     if _plain(said).strip(" .,!:;") in _LAST_ANSWER:
         if not last:
             return Composed(ask=NO_ANSWER)
