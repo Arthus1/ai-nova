@@ -22,6 +22,10 @@ function trouble(brain: BrainInfo): string | null {
   if (brain.provider === 'claude') {
     return brain.reachable ? null : 'The Claude Code CLI was not found on this machine.'
   }
+  if (brain.provider === 'llamacpp') {
+    if (!brain.reachable) return 'The llama.cpp server is not answering. Start it, then ask again.'
+    return brain.present ? null : 'The llama.cpp server does not serve this model.'
+  }
   if (!brain.reachable) return 'Ollama is not answering. Start it, then ask again.'
   if (!brain.present) return `This model is not installed. Run: ollama pull ${brain.model}`
   return null

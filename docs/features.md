@@ -25,15 +25,16 @@ and listen for "hey NOVA". Everything runs on your machine unless you pick a clo
   work while it plays. "Play it again" replays the last item (kept across restarts) without a new search, and
   "play my saved playlist" plays one you remembered, by its link; with several, name it ("my saved indie
   playlist") or NOVA lists them. "Show me my favorite playlists" reads out the saved ones. Agents play through the `media_*` tools.
-- **Brain switch.** Any model installed in Ollama, or Claude (haiku, sonnet, opus, fable) through the
+- **Brain switch.** Any model installed in Ollama, the model of a llama.cpp server when one is set
+  (`[llamacpp] url`, see [llama-cpp.md](llama-cpp.md)), or Claude (haiku, sonnet, opus, fable) through the
   Claude Code CLI on your subscription. A Claude brain is marked "in the cloud" and lasts until
   you switch back or NOVA restarts.
 - **Talks.** Every conversation, with sources and timings per answer. The list can be dragged wider (kept in the
   browser). Each conversation records who started it (`source`: you, or check for `nova preflight`'s test questions);
   **Clean up** deletes all preflight ones, all of them or picked ones with their turns (`POST /api/conversations/delete`,
   `scope` or `ids`, `dry_run` to count), never one with a question waiting for a yes.
-- **Runs**. Agent runs on opencode (default), Claude, or Claude Code on a local Ollama
-  model, executed by NOVA's own runner. Start one with the **Run** button (Ctrl+Enter), with
+- **Runs**. Agent runs on opencode (default), Claude, or Claude Code on a local
+  model (Ollama or a llama.cpp server), executed by NOVA's own runner. Start one with the **Run** button (Ctrl+Enter), with
   "start a run: …", "/run …" or "/<skill> …" (these ask once before starting), or from the Runs
   room. Each run shows its steps ticking off, elapsed time, tokens and cost; Stop, Reply (same
   agent session, also while the run is still going: the reply stops it first; the next message can use another model, skills, plan-only or do-the-work, or another agent that gets the conversation so far as text; leaving plan-only in a project opens a fresh change with branches), Resume after a failure, Restart. A run that fails on opencode is retried once

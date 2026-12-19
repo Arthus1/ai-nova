@@ -141,12 +141,14 @@ def model_for(run: Run, backend: str, cfg: Config) -> str:
         if model:
             return model.removeprefix("ollama/")
         provider, _, boot_model = cfg.boot_brain.partition(":")
+        if provider == "llamacpp":
+            return f"llamacpp/{boot_model}"
         return boot_model if provider == "ollama" else ""
     if backend in ("cursor", "codex"):
         # a model another backend's list named (the chores carry opencode's free one) is not theirs
         own = model if model and not model.startswith("opencode/") and not _CLAUDE_MODEL.match(model) else ""
         return own or ("auto" if backend == "cursor" else "")
-    # opencode: an explicit non-Claude model (opencode/…, ollama/…) wins
+    # opencode: an explicit non-Claude model (opencode/…, ollama/…, llamacpp/…) wins
     if model and "/" in model and not _CLAUDE_MODEL.match(model):
         return model
     return cfg.runs_opencode_model
@@ -164,8 +166,19 @@ def default_ollama_ctx(cfg: Config) -> Callable[[str], int | None]:
     return fetch
 
 
+def default_llamacpp_ctx(cfg: Config) -> Callable[[], int | None]:
+    def fetch() -> int | None:
+        try:
+            response = httpx.get(f"{cfg.llamacpp_url}/props", timeout=5, trust_env=False)
+            return int(response.json()["default_generation_settings"]["n_ctx"]) or None
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return None
+    return fetch
+
+
 def agent_command(run: Run, backend: str, cfg: Config, run_dir: Path,
-                  ollama_ctx: Callable[[str], int | None] | None = None) -> tuple[list[str], dict[str, str]]:
+                  ollama_ctx: Callable[[str], int | None] | None = None,
+                  llamacpp_ctx: Callable[[], int | None] | None = None) -> tuple[list[str], dict[str, str]]:
     if run.model_choice is not None and not valid_model(run.model_choice):
         raise RunRefused(f"{run.model_choice!r} is not a model name NOVA will pass on.")
     model = model_for(run, backend, cfg)
@@ -183,6 +196,9 @@ def agent_command(run: Run, backend: str, cfg: Config, run_dir: Path,
         if not cfg.runs_local_agent:
             raise RunRefused("No local agent is set up: set [runs] local_agent in nova.toml.")
         env.update({"MEMORY_URL": nova, "MEMORY_DB": str(cfg.memory_db)})
+        provider, _, boot_model = cfg.boot_brain.partition(":")
+        if provider == "llamacpp" and cfg.llamacpp_url:  # the memory pass uses the boot brain's server
+            env.update({"LLAMACPP_URL": cfg.llamacpp_url, "LOCAL_MEMORY_MODEL": boot_model})
         return [cfg.runs_local_agent], env
 
     if backend == "opencode":
@@ -208,6 +224,19 @@ def agent_command(run: Run, backend: str, cfg: Config, run_dir: Path,
                 "name": name, "limit": {"context": ctx, "output": min(ctx // 4, 4096)}}}}}
             env["OPENCODE_DISABLE_CLAUDE_CODE_SKILLS"] = "1"
             env["OPENCODE_DISABLE_EXTERNAL_SKILLS"] = "1"
+        elif model.startswith("llamacpp/"):
+            if not cfg.llamacpp_url:
+                raise RunRefused("No llama.cpp server is set up: set [llamacpp] url in nova.toml.")
+            name = model.removeprefix("llamacpp/")
+            # opencode does not know this server: name it, with the window the server was started with
+            ctx = (llamacpp_ctx or default_llamacpp_ctx(cfg))() or 4096
+            config["provider"] = {"llamacpp": {
+                "npm": "@ai-sdk/openai-compatible", "name": "llama.cpp",
+                "options": {"baseURL": f"{cfg.llamacpp_url}/v1", "apiKey": "none"},
+                "models": {name: {"name": name, "tool_call": True,
+                                  "limit": {"context": ctx, "output": min(ctx // 4, 4096)}}}}}
+            env["OPENCODE_DISABLE_CLAUDE_CODE_SKILLS"] = "1"
+            env["OPENCODE_DISABLE_EXTERNAL_SKILLS"] = "1"
         env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)
         return argv, env
 
@@ -229,7 +258,7 @@ def agent_command(run: Run, backend: str, cfg: Config, run_dir: Path,
         return argv + ["-"], env
 
     argv = [cfg.claude_bin, "-p", "--output-format", "stream-json", "--verbose",
-            "--include-partial-messages", "--model", model,
+            "--include-partial-messages", "--model", model.removeprefix("llamacpp/"),
             "--permission-mode", "plan" if run.mode == "ask" else "bypassPermissions"]
     if backend == "claude" and model != FALLBACK_CLAUDE_MODEL:
         argv += ["--fallback-model", FALLBACK_CLAUDE_MODEL]
@@ -239,9 +268,16 @@ def agent_command(run: Run, backend: str, cfg: Config, run_dir: Path,
     # then looks finished: the runner's own limits decide instead
     env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] = "0"
     if backend == "ollama":
-        env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)  # the subscription token must not reach Ollama
-        env.update({"ANTHROPIC_BASE_URL": cfg.ollama_url, "ANTHROPIC_AUTH_TOKEN": "ollama",
-                    "ANTHROPIC_API_KEY": ""})
+        env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)  # the subscription token must not reach the local server
+        if model.startswith("llamacpp/"):
+            if not cfg.llamacpp_url:
+                raise RunRefused("No llama.cpp server is set up: set [llamacpp] url in nova.toml.")
+            # Qwen4's chat template rejects the tool_reference parts Claude Code sends with tool search
+            env.update({"ANTHROPIC_BASE_URL": cfg.llamacpp_url, "ANTHROPIC_AUTH_TOKEN": "llamacpp",
+                        "ANTHROPIC_API_KEY": "", "ENABLE_TOOL_SEARCH": "false"})
+        else:
+            env.update({"ANTHROPIC_BASE_URL": cfg.ollama_url, "ANTHROPIC_AUTH_TOKEN": "ollama",
+                        "ANTHROPIC_API_KEY": ""})
     return argv, env
 
 

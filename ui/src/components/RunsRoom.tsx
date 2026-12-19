@@ -12,6 +12,7 @@ type Props = {
   runs: Run[]
   runner: RunnerInfo | null
   ollamaModels: string[]
+  llamacppModels?: string[]
   openId: string | null
   onOpen(id: string | null): void
   onChanged(): void
@@ -20,7 +21,7 @@ type Props = {
   onDraftTaken?(): void
 }
 
-export function RunsRoom({ runs, runner, ollamaModels, openId, onOpen, onChanged, draft = null, onDraftTaken }: Props) {
+export function RunsRoom({ runs, runner, ollamaModels, llamacppModels, openId, onOpen, onChanged, draft = null, onDraftTaken }: Props) {
   const [creating, setCreating] = useState(draft !== null)
   // a new chat from a workspace's "+" starts in that folder or project
   const [newIn, setNewIn] = useState<{ n: number; workspace?: string; projectId?: string }>({ n: 0 })
@@ -332,6 +333,7 @@ export function RunsRoom({ runs, runner, ollamaModels, openId, onOpen, onChanged
             initialProjectId={newIn.projectId}
             runner={runner}
             ollamaModels={ollamaModels}
+            llamacppModels={llamacppModels}
             onStarted={(id) => {
               setCreating(false)
               onChanged()
@@ -343,7 +345,7 @@ export function RunsRoom({ runs, runner, ollamaModels, openId, onOpen, onChanged
             }}
           />
         ) : openId ? (
-          <RunThread runId={openId} runner={runner} ollamaModels={ollamaModels} workspaces={spaces ?? []} onOpen={open} onChanged={onChanged} />
+          <RunThread runId={openId} runner={runner} ollamaModels={ollamaModels} llamacppModels={llamacppModels} workspaces={spaces ?? []} onOpen={open} onChanged={onChanged} />
         ) : (
           <div className="run-detail" />
         )}

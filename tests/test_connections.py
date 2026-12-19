@@ -57,7 +57,7 @@ class FakeMachine:
 @pytest.fixture
 def setup(cfg, tmp_path):
     ha = FakeHA()
-    state = {"ollama": True, "headroom": True, "tuya": {"success": True, "result": {"access_token": "T", "expire_time": 7200}},
+    state = {"ollama": True, "llamacpp": True, "headroom": True, "tuya": {"success": True, "result": {"access_token": "T", "expire_time": 7200}},
              "tuya_calls": 0}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -66,6 +66,10 @@ def setup(cfg, tmp_path):
             if not state["ollama"]:
                 raise httpx.ConnectError("refused")
             return httpx.Response(200, json={"models": [{"name": "qwen3.5:9b", "size_vram": 6_000_000_000}]})
+        if port == 8092:
+            if not state["llamacpp"]:
+                raise httpx.ConnectError("refused")
+            return httpx.Response(200, json={"data": [{"id": "qwen4"}]})
         if port == 8787:
             if not state["headroom"]:
                 raise httpx.ConnectError("refused")
@@ -217,6 +221,22 @@ async def test_ollama_is_off_only_when_it_would_run_here(setup):
     s["machine"].installed = set()
     s["checker"].cfg = replace(s["cfg"], ollama_url="http://192.0.2.50:11434")
     assert by_id(await s["checker"].check(fresh=True))["ollama"]["state"] == "down"  # elsewhere: down, not "not installed"
+
+
+async def test_llamacpp_is_listed_only_when_configured_and_says_what_it_serves(setup):
+    s = setup
+    assert "llamacpp" not in by_id(await s["checker"].check(fresh=True))
+    s["checker"].cfg = replace(s["cfg"], llamacpp_url="http://127.0.0.1:8092")
+    found = by_id(await s["checker"].check(fresh=True))
+    assert found["llamacpp"]["state"] == "ok" and found["llamacpp"]["detail"] == "answering; serves qwen4"
+    assert found["llamacpp"]["group"] == "Brains" and found["llamacpp"]["name"] == "llama.cpp server"
+    s["state"]["llamacpp"] = False
+    found = by_id(await s["checker"].check(fresh=True))
+    assert found["llamacpp"]["state"] == "down"
+    assert found["llamacpp"]["detail"] == (
+        "not answering at http://127.0.0.1:8092 (ConnectError): systemctl --user start nova-llamacpp")
+    s["checker"].cfg = replace(s["cfg"], llamacpp_url="http://192.0.2.50:8092")
+    assert "systemctl" not in by_id(await s["checker"].check(fresh=True))["llamacpp"]["detail"]
 
 
 async def test_headroom_is_listed_only_when_configured(setup):

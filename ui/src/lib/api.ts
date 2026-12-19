@@ -20,11 +20,11 @@ export type NodeDetail = GraphNode & {
   neighbours: Neighbour[]
 }
 
-export type BrainOption = { id: string; provider: 'ollama' | 'claude'; model: string; where: Where }
+export type BrainOption = { id: string; provider: 'ollama' | 'llamacpp' | 'claude'; model: string; where: Where }
 export type Where = 'local' | 'network' | 'cloud'
 export type BrainInfo = {
   live: string
-  provider: 'ollama' | 'claude'
+  provider: 'ollama' | 'llamacpp' | 'claude'
   model: string
   where: Where
   reachable: boolean

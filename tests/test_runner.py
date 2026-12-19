@@ -236,6 +236,16 @@ async def test_stall_watchdog_stops_silent_opencode(cfg, db, agents):
     assert done.error.startswith("opencode produced no output for 0.6 s")
 
 
+async def test_stall_watchdog_gives_a_llamacpp_model_the_local_model_limit(cfg, db, agents):
+    from dataclasses import replace
+    agents.script("opencode", {"lines": [], "hang": True})
+    run = runs.create_run(db, prompt="x", backend_choice="opencode", model_choice="llamacpp/qwen4")
+    await run_one(replace(cfg, llamacpp_url="http://127.0.0.1:8092"), db, stall_s={"opencode": 30, "ollama": 0.3})
+    done = runs.get_run(db, run.id)
+    assert done.status == "error"
+    assert done.error.startswith("opencode produced no output for 0.3 s (local model too slow or stuck?)")
+
+
 async def test_stall_watchdog_ignores_claude(cfg, db, agents):
     agents.script("claude", {"lines": [claude_lines()[0]] + claude_lines()[1:], "sleep": 0.3})
     run = runs.create_run(db, prompt="x", backend_choice="claude")
@@ -751,6 +761,85 @@ def test_only_the_agents_a_machine_has_are_reported(cfg, tmp_path):
     # named in nova.toml but missing: reported as down
     named = replace(bare, codex_bin=gone, codex_explicit=True)
     assert make_runner(named)._probe()["codex"] is False
+
+
+def test_a_service_started_at_boot_still_finds_the_agents_in_the_users_bin_folder(cfg, tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from nova.cli import add_user_bin
+    # a user service started at boot, before any login, gets this PATH: Claude Code in ~/.local/bin is not on it
+    home = tmp_path / "home"
+    agent = home / ".local" / "bin" / "boot-agent"
+    agent.parent.mkdir(parents=True)
+    agent.write_text("#!/bin/sh\n")
+    agent.chmod(0o755)
+    monkeypatch.setenv("PATH", "/usr/local/bin:/usr/bin")
+    boot = replace(cfg, ollama_url="http://127.0.0.1:9", claude_bin="boot-agent")
+    assert make_runner(boot)._probe()["claude"] is False
+    add_user_bin(home=home)
+    assert make_runner(boot)._probe()["claude"] is True
+    assert os.environ["PATH"] == f"/usr/local/bin:/usr/bin:{home / '.local' / 'bin'}"  # what is already there wins
+    add_user_bin(home=home)
+    assert os.environ["PATH"].count(str(home / ".local" / "bin")) == 1
+
+
+def test_the_ollama_backend_is_up_when_only_the_llamacpp_server_answers(cfg, monkeypatch):
+    from dataclasses import replace
+    import httpx
+    seen = []
+
+    def get(url, **kw):
+        seen.append(url)
+        if url.startswith("http://127.0.0.1:8092"):
+            return httpx.Response(200, request=httpx.Request("GET", url))
+        raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr("nova.runner.httpx.get", get)
+    down = replace(cfg, ollama_url="http://127.0.0.1:9")
+    assert make_runner(down)._probe()["ollama"] is False
+    assert make_runner(replace(down, llamacpp_url="http://127.0.0.1:8092"))._probe()["ollama"] is True
+    assert "http://127.0.0.1:8092/health" in seen
+
+
+async def test_an_ollama_model_is_refused_with_a_plain_sentence_while_only_the_llamacpp_server_answers(cfg, db, agents, monkeypatch):
+    from dataclasses import replace
+    import httpx
+
+    def get(url, **kw):
+        if url.startswith("http://127.0.0.1:8092"):
+            return httpx.Response(200, request=httpx.Request("GET", url))
+        raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr("nova.runner.httpx.get", get)
+    agents.script("claude", {"lines": claude_lines()})
+    both = replace(cfg, ollama_url="http://127.0.0.1:9", llamacpp_url="http://127.0.0.1:8092")
+    refused = runs.create_run(db, prompt="x", backend_choice="ollama", model_choice="qwen3.5:9b")
+    served = runs.create_run(db, prompt="x", backend_choice="ollama", model_choice="llamacpp/qwen4")
+    await run_one(both, db)
+    done = runs.get_run(db, refused.id)
+    assert done.status == "error"
+    assert done.error == ("Ollama is not answering at http://127.0.0.1:9, so qwen3.5:9b cannot run: "
+                          "start Ollama or pick a llamacpp/ model.")
+    assert runs.get_run(db, served.id).status == "finished"
+
+
+async def test_an_ollama_model_runs_when_ollama_came_back_since_the_last_probe(cfg, db, agents, monkeypatch):
+    from dataclasses import replace
+    import httpx
+    asked = []
+
+    def get(url, **kw):
+        asked.append(url)
+        if url.startswith("http://127.0.0.1:8092") or asked.count(url) > 1:  # Ollama is down for the first probe only
+            return httpx.Response(200, request=httpx.Request("GET", url))
+        raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr("nova.runner.httpx.get", get)
+    agents.script("claude", {"lines": claude_lines()})
+    both = replace(cfg, ollama_url="http://127.0.0.1:9", llamacpp_url="http://127.0.0.1:8092")
+    run = runs.create_run(db, prompt="x", backend_choice="ollama", model_choice="qwen3.5:9b")
+    await run_one(both, db)
+    assert runs.get_run(db, run.id).status == "finished"
 
 
 async def test_a_reply_on_another_agent_gets_the_conversation(cfg, db, agents):

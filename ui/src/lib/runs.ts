@@ -181,7 +181,7 @@ const BACKEND_LABELS: Record<BackendId, string> = {
   claude: 'Claude',
   cursor: 'Cursor',
   codex: 'Codex',
-  ollama: 'Claude Code on a local Ollama model',
+  ollama: 'Claude Code on a local model',
 }
 const CLAUDE_MODELS = ['haiku', 'sonnet', 'opus', 'fable']
 
@@ -193,11 +193,11 @@ export function backendOptions(runner: Pick<RunnerInfo, 'backends' | 'pin'> | nu
 }
 
 /** The models to offer for a backend (`auto`: Claude's and opencode's). */
-export function modelsFor(runner: Pick<RunnerInfo, 'models' | 'pin'> | null, backend: string, ollamaModels: string[] = []): string[] {
+export function modelsFor(runner: Pick<RunnerInfo, 'models' | 'pin'> | null, backend: string, ollamaModels: string[] = [], llamacppModels: string[] = []): string[] {
   const listed = (id: BackendId) => runner?.models?.[id] ?? (id === 'claude' ? CLAUDE_MODELS : [])
   const choice = runner?.pin ?? backend
-  if (choice === 'ollama') return ollamaModels
-  if (choice === 'opencode') return [...listed('opencode'), ...ollamaModels.map((m) => `ollama/${m}`)]
+  if (choice === 'ollama') return [...ollamaModels, ...llamacppModels.map((m) => `llamacpp/${m}`)]
+  if (choice === 'opencode') return [...listed('opencode'), ...ollamaModels.map((m) => `ollama/${m}`), ...llamacppModels.map((m) => `llamacpp/${m}`)]
   if (choice === 'claude' || choice === 'cursor' || choice === 'codex') return listed(choice)
   return [...listed('claude'), ...listed('opencode')]
 }

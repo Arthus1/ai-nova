@@ -26,12 +26,18 @@
 # history_turns = 4
 
 [brain]
-# boot = "ollama:qwen3.5:9b"  # the brain NOVA starts on: "ollama:<model>" or "claude:<model>".
+# boot = "ollama:qwen3.5:9b"  # the brain NOVA starts on: "ollama:<model>", "llamacpp:<model>" or "claude:<model>".
 #                             # Switching in the UI lasts until the next restart.
 # num_predict = 300           # answer budget in tokens for local models
 
 [ollama]
 # url = "http://127.0.0.1:11434"   # every model installed there is offered in the switch
+
+[llamacpp]
+# url = "http://127.0.0.1:8092"    # optional: a llama.cpp server (llama-server, or one started by ramalama).
+#                                  # Its model joins the brain switch and the opencode run models as
+#                                  # "llamacpp/<model>". See docs/llama-cpp.md.
+#                                  # `nova llamacpp install --model <file.gguf>` sets up and starts such a server.
 
 [claude]
 # bin = "claude"                   # the Claude Code CLI; uses your subscription login, no API key

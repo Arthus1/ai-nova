@@ -616,7 +616,7 @@ def _task_file(session: str) -> Path:
 def save_task(data: dict) -> None:
     """Remember the latest prompt so the Jev command check knows what the work is."""
     prompt = str(data.get("prompt") or "").strip()
-    if not prompt or prompt.startswith("<") or os.environ.get("JEV_GATE", "off") == "off":
+    if not prompt or prompt.startswith("<") or nova_settings.setting("JEV_GATE", "off") == "off":
         return
     try:
         STATE_DIR.mkdir(parents=True, exist_ok=True)
@@ -642,7 +642,7 @@ def current_task(data: dict) -> str:
 
 
 def jev_command_check(data: dict, command: str) -> dict | None:
-    if os.environ.get("JEV_GATE", "off") == "off":
+    if nova_settings.setting("JEV_GATE", "off") == "off":
         return None
     import jev_gate
 
@@ -656,7 +656,7 @@ def prompt_submit(data: dict) -> dict | None:
         return None
     prompt = str(data.get("prompt") or "")
     turn = None
-    if os.environ.get("JEV_TURN", "off") != "off":
+    if nova_settings.setting("JEV_TURN", "off") != "off":
         try:
             import jev_turn  # relevant memory + skill hint from Jev (one request)
 

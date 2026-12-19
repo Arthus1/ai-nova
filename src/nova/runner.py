@@ -33,7 +33,7 @@ from .config import Config
 from .store import open_db
 
 RESTART_ERROR = "Stopped by a runner restart. Resume continues in the same session."
-STALL_HINTS = {"opencode": "free model unavailable?", "ollama": "local Ollama model too slow or stuck?"}
+STALL_HINTS = {"opencode": "free model unavailable?", "ollama": "local model too slow or stuck?"}
 DRAIN_SECONDS = 600
 STREAM_LIMIT = 8 * 1024 * 1024
 OUTPUT_FLUSH_S = 0.5
@@ -177,6 +177,7 @@ class Runner:
         self.kill_reason: dict[str, str] = {}
         self.stopping = 0
         self._info: dict = {}
+        self._ollama_up: bool | None = None  # Ollama itself, not the llama.cpp server; None until the first probe
         self._info_at = 0.0
         self._models: list[str] = []
         self._models_at = 0.0
@@ -402,13 +403,21 @@ class Runner:
 
     # -- heartbeat ------------------------------------------------------------
 
-    def _probe(self) -> dict:
+    def _ollama_answers(self, timeout: float = 1) -> bool:
         try:
-            httpx.get(f"{self.cfg.ollama_url}/api/tags", timeout=1, trust_env=False).raise_for_status()
-            ollama = True
+            httpx.get(f"{self.cfg.ollama_url}/api/tags", timeout=timeout, trust_env=False).raise_for_status()
         except httpx.HTTPError:
-            ollama = False
+            return False
+        return True
+
+    def _probe(self) -> dict:
+        ollama = self._ollama_up = self._ollama_answers()
         cfg = self.cfg
+        if not ollama and cfg.llamacpp_url:  # the "ollama" backend (Claude Code on a local model) also runs on that server
+            try:
+                ollama = httpx.get(f"{cfg.llamacpp_url}/health", timeout=1, trust_env=False).status_code == 200
+            except httpx.HTTPError:
+                pass
         # which coding agents a machine has is its own choice: only those installed or named in nova.toml are
         # reported, so a missing one never reads as "not available" (a named but missing one does)
         agents = {
@@ -498,6 +507,10 @@ class Runner:
         except RunRefused as exc:
             return Attempt("error", str(exc), empty_summary())
         model = model_for(run, backend, self.cfg)
+        if (backend == "ollama" and self._ollama_up is False and not model.startswith("llamacpp/")
+                and not await asyncio.to_thread(self._ollama_answers, 3)):  # the probe is up to a minute old
+            return Attempt("error", f"Ollama is not answering at {self.cfg.ollama_url}, so {model} cannot run: "
+                                    "start Ollama or pick a llamacpp/ model.", empty_summary())
         if handover:
             runs.append_event(self.db, run.id, "note", {"text": (
                 f"Continuing on {backend}: {why_not or 'the earlier session cannot be used'}; the conversation "
@@ -530,7 +543,7 @@ class Runner:
         stall = None
         err_seen, err_tail, err_checked = 0, "", 0.0  # how far stderr was read (opencode limit watch)
         if backend == "opencode":
-            stall_kind = "ollama" if model.startswith("ollama/") else "opencode"
+            stall_kind = "ollama" if model.startswith(("ollama/", "llamacpp/")) else "opencode"
             stall = self.stall_s[stall_kind]
         parser = StreamParser(backend)
         started = last_flush = last_step = time.monotonic()
@@ -600,7 +613,7 @@ class Runner:
         if reason == "limit":
             return Attempt("error", OPENCODE_LIMIT, summary, stderr)
         if reason == "stall":
-            kind = "ollama" if model.startswith("ollama/") else "opencode"
+            kind = "ollama" if model.startswith(("ollama/", "llamacpp/")) else "opencode"
             return Attempt("error", f"opencode produced no output for {stall:g} s ({STALL_HINTS[kind]}).",
                            summary, stderr, stalled=True)
         if reason in ("timeout", "max"):

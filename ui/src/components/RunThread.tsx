@@ -10,6 +10,7 @@ type Props = {
   runId: string
   runner: RunnerInfo | null
   ollamaModels: string[]
+  llamacppModels?: string[]
   workspaces: Workspace[]
   onOpen(id: string): void
   onChanged(): void
@@ -18,7 +19,7 @@ type Props = {
 const FOLLOW_PX = 80
 
 /** One conversation as one thread: every run oldest first, and one bar at the bottom that acts on the last. */
-export function RunThread({ runId, runner, ollamaModels, workspaces, onOpen, onChanged }: Props) {
+export function RunThread({ runId, runner, ollamaModels, llamacppModels, workspaces, onOpen, onChanged }: Props) {
   const [thread, setThread] = useState<Thread | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [text, setText] = useState('')
@@ -92,9 +93,9 @@ export function RunThread({ runId, runner, ollamaModels, workspaces, onOpen, onC
   const picked = { backend: pickedBackend ?? start.backend, model: pickedModel ?? start.model, mode: pickedMode ?? start.mode }
   const agents = useMemo(() => backendOptions(runner), [runner])
   const models = useMemo(() => {
-    const offered = modelsFor(runner, picked.backend, ollamaModels)
+    const offered = modelsFor(runner, picked.backend, ollamaModels, llamacppModels)
     return picked.model && !offered.includes(picked.model) ? [picked.model, ...offered] : offered
-  }, [runner, picked.backend, picked.model, ollamaModels])
+  }, [runner, picked.backend, picked.model, ollamaModels, llamacppModels])
   const choice = followUpChoice(start, picked, chosen, files.ids)
   const act = async (action: () => Promise<Run>, sameThread: boolean): Promise<boolean> => {
     setBusy(true)
