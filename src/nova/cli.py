@@ -4,10 +4,21 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from dataclasses import replace
 from pathlib import Path
 
 from .config import load_config
+
+
+def add_user_bin(home: Path | None = None) -> None:
+    """Put ~/.local/bin on PATH when it is missing. A user service started at boot, before any login, gets a
+    PATH without it, and Claude Code, opencode and uv's tools install there: the runner would report them as
+    not installed, and an agent it starts would not find them either."""
+    local = str((home or Path.home()) / ".local" / "bin")
+    parts = os.environ.get("PATH", os.defpath).split(os.pathsep)
+    if local not in parts:
+        os.environ["PATH"] = os.pathsep.join([*parts, local])
 
 
 def _figure(value: float) -> str:
@@ -193,6 +204,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     cfg = load_config()
     base_url = f"http://{cfg.host}:{cfg.port}"
+
+    if args.command in ("serve", "runner"):
+        add_user_bin()
 
     if args.command == "serve":
         import uvicorn

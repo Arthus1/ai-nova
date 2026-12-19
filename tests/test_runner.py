@@ -763,6 +763,26 @@ def test_only_the_agents_a_machine_has_are_reported(cfg, tmp_path):
     assert make_runner(named)._probe()["codex"] is False
 
 
+def test_a_service_started_at_boot_still_finds_the_agents_in_the_users_bin_folder(cfg, tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from nova.cli import add_user_bin
+    # a user service started at boot, before any login, gets this PATH: Claude Code in ~/.local/bin is not on it
+    home = tmp_path / "home"
+    agent = home / ".local" / "bin" / "boot-agent"
+    agent.parent.mkdir(parents=True)
+    agent.write_text("#!/bin/sh\n")
+    agent.chmod(0o755)
+    monkeypatch.setenv("PATH", "/usr/local/bin:/usr/bin")
+    boot = replace(cfg, ollama_url="http://127.0.0.1:9", claude_bin="boot-agent")
+    assert make_runner(boot)._probe()["claude"] is False
+    add_user_bin(home=home)
+    assert make_runner(boot)._probe()["claude"] is True
+    assert os.environ["PATH"] == f"/usr/local/bin:/usr/bin:{home / '.local' / 'bin'}"  # what is already there wins
+    add_user_bin(home=home)
+    assert os.environ["PATH"].count(str(home / ".local" / "bin")) == 1
+
+
 def test_the_ollama_backend_is_up_when_only_the_llamacpp_server_answers(cfg, monkeypatch):
     from dataclasses import replace
     import httpx
