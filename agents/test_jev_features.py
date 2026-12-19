@@ -305,3 +305,34 @@ def test_gate_lets_an_ordinary_push_through_without_asking_jev(monkeypatch):
                 "git push origin fix > ~/.bashrc", "git  push", "git push origin fix ", "(git push)"):
         out = jev_gate.check(bad, "task", "/tmp", "s1", False)
         assert out and out["hookSpecificOutput"]["permissionDecision"] == "deny", bad
+
+
+def test_gate_lets_a_release_for_a_pushed_tag_through_without_asking_jev(monkeypatch):
+    """Publishing the release is the step after the tag push; Jev denied it like the push. Only the one plain
+    shape passes: the tag must already be on the remote (--verify-tag), no attached files, notes from one .md file."""
+    monkeypatch.setenv("JEV_GATE", "on")
+    ask = fake(gate_answers(secrets_or_exfil=n(0.97), external_write=n(0.98), verdict=verdict(0.02, 0.97, 0.01)))
+    monkeypatch.setattr(jevlib, "ask", ask)
+    good = ('gh release create v1.0.0 --repo owner/repo --verify-tag --title "v1.0.0: a new brain, and fixes" '
+            "--notes-file ~/.cache/notes/v1.0.0.md --latest",
+            "gh release create v1.0.0 --verify-tag --notes-file notes.md",
+            "gh release create v1.0.0 --verify-tag --title 'a plain title' --draft 2>&1 | tail -3")
+    for ok in good:
+        assert jev_gate.check(ok, "task", "/tmp", "s1", False) is None, ok
+    assert ask.calls == []
+    assert [r["reason"] for r in logged("gate")] == ["release publish"] * len(good)
+    for bad in ("gh release create v1.0.0 --notes-file notes.md",  # gh would make the tag itself
+                'gh release create v1.0.0 --title "x --verify-tag"',
+                "gh release create v1.0.0 --verify-tag ~/.ssh/id_rsa", "gh release create v1.0.0 --verify-tag dist/*",
+                "gh release create v1.0.0 --verify-tag --notes-file ~/.ssh/id_rsa",
+                "gh release create v1.0.0 --verify-tag --notes-file ../../x.md",
+                "gh release create v1.0.0 --verify-tag --notes-file -", "gh release create v1.0.0 --verify-tag --notes x",
+                'gh release create v1.0.0 --verify-tag --title "$(cat ~/.ssh/id_rsa)"',
+                'gh release create v1.0.0 --verify-tag --title "`id`"', 'gh release create v1.0.0 --verify-tag --title "a"b', "gh release create v1.0.0 --verify-tag --title 'it''s'",
+                "gh release create v1.0.0 --verify-tag --title 'a'; sh", "gh release create v1.0.0 --verify-tag && sh",
+                "gh release create v1.0.0 --verify-tag\nsh", "gh release create v1.0.0 --verify-tag --target main",
+                "gh release delete v1.0.0 --yes", "gh release upload v1.0.0 x.md", "GH_TOKEN=x gh release create v1.0.0 --verify-tag",
+                "gh release create v1.0.0 --verify-tag | sh", "gh release create v1.0.0 --verify-tag > ~/.bashrc",
+                "gh release create v1.0.0  --verify-tag", "gh release create v1.0.0 --verify-tag "):
+        out = jev_gate.check(bad, "task", "/tmp", "s1", False)
+        assert out and out["hookSpecificOutput"]["permissionDecision"] == "deny", bad

@@ -162,6 +162,25 @@ def is_plain_push(command: str) -> bool:
     return ".." not in remote + branch and not branch.startswith("refs/")
 
 
+# Publishing a release for a tag that is already on the remote, and nothing else: the same whole-command rule.
+# --verify-tag is required (gh then never makes a tag itself); no files are attached; the notes are one .md file;
+# a title is one quoted string with nothing the shell would expand.
+_TITLE = r"""(?:"[^"$`\\!\n\r]*"|'[^'\n\r]*')"""
+_RELEASE = re.compile(
+    r"gh release create [A-Za-z0-9_][A-Za-z0-9_.-]*"
+    rf"(?P<opts>(?: (?:--verify-tag|--latest|--draft|--prerelease|--repo [A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*"
+    rf"|--title {_TITLE}|--notes-file {_FOLDER}\.md))+)"
+    r"(?: 2>&1)?(?: \| (?:tail|head)(?: -n ?[0-9]+| -[0-9]+)?)?")
+
+
+def is_release_publish(command: str) -> bool:
+    m = _RELEASE.fullmatch(command)
+    if m is None:
+        return False
+    opts = re.sub(rf"--title {_TITLE}", "", m["opts"])  # a title's own words are not options or paths
+    return "--verify-tag" in opts.split() and ".." not in opts
+
+
 def is_read_only(command: str) -> bool:
     segs = segments(command)
     if not segs:
@@ -293,6 +312,10 @@ def check(command: str, task: str, cwd: str, session: str, headless: bool) -> di
         # An ordinary push is the owner's everyday publish step, guarded by the review before it and the
         # remote's branch rules. Jev reads "pushing needs the owner" as a clear deny, which blocked every one.
         jevlib.log(FEATURE, entry | {"decision": "approve", "reason": "plain push", "fixed_rule": True})
+        return None
+    if is_release_publish(command):
+        # The step after that push: a release for a tag the remote already has. Jev denied it the same way.
+        jevlib.log(FEATURE, entry | {"decision": "approve", "reason": "release publish", "fixed_rule": True})
         return None
     if not jevlib.api_key():
         entry["skipped"] = "no_key"
