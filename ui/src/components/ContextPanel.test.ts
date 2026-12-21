@@ -92,9 +92,9 @@ describe('ContextPanel messages', () => {
     expect(api.context.mock.calls.length).toBe(calls + 1)
   })
 
-  it('counts cache reads on top of the tokens in', async () => {
-    await render('claude', { tokens: { input: 9700000, output: 1, cache_read: 23900000 } })
-    expect(host.textContent).toContain('9.7M, plus 23.9M read from cache')
+  it('says how many of the tokens in were read from cache', async () => {
+    await render('claude', { tokens: { input: 33600000, output: 1, cache_read: 23900000 } })
+    expect(host.textContent).toContain('33.6M, of which 23.9M read from cache')
   })
 
   it('loads and lists the messages when opened', async () => {

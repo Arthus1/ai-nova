@@ -90,6 +90,16 @@ def _parts(kept: list[tuple[Run, list[dict]]], compacted: bool, used: int | None
     return [p for p in parts if p["tokens"] > 0]
 
 
+def _tokens_in(run, events: list[dict]) -> int:
+    """A run's input tokens, cache reads and writes included, from the same model calls the cache reads are summed
+    from. Claude's own total at the end of a run leaves out its subagents' calls, so it can be far smaller than
+    the cache reads alone; it is only the fallback for a run that recorded no calls."""
+    calls = [e["data"] for e in events if e["kind"] == "usage" and "input" in e["data"]]
+    if not calls:
+        return run.input_tokens
+    return sum(c["input"] + c.get("cache_read", 0) + c.get("cache_write", 0) for c in calls)
+
+
 def summarise(thread: list[Run], events: dict[str, list[dict]]) -> dict:
     """What the Context panel shows for a conversation (`thread` oldest first, `events` per run id). The
     size and the parts are the agent's context: only the runs it remembers. The totals are every run's."""
@@ -110,7 +120,8 @@ def summarise(thread: list[Run], events: dict[str, list[dict]]) -> dict:
         "limit": window["limit"] if window else None, "limit_earlier": False,
         "used_stale": _stale(measured, events),
         "went_back": used is None and bool(forks),  # the size is unknown because the conversation went back
-        "tokens": {"input": sum(r.input_tokens for r in thread), "output": sum(r.output_tokens for r in thread),
+        "tokens": {"input": sum(_tokens_in(r, events.get(r.id, [])) for r in thread),
+                   "output": sum(r.output_tokens for r in thread),
                    "cache_read": sum(e["data"].get("cache_read", 0) for r in thread for e in events.get(r.id, [])
                                      if e["kind"] == "usage")},
         "cost_usd": sum(costs) if costs else None,

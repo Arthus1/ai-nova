@@ -23,8 +23,17 @@ def test_used_limit_and_totals():
               "c": [ev("usage", output=9)]}
     got = summarise(thread, events)
     assert got["used"] == 150 and got["limit"] == 1000 and got["model"] == "m" and got["backend"] == "claude"
-    assert got["tokens"] == {"input": 35, "output": 6, "cache_read": 44}
+    # input counts every recorded call with its cache reads and writes (a: 999+4, b: 100+40+10); c recorded none
+    assert got["tokens"] == {"input": 1003 + 150 + 5, "output": 6, "cache_read": 44}
     assert (got["cost_usd"], got["messages"], got["turns"], got["steps"]) == (0.75, 3, 3, 4)
+
+
+def test_tokens_in_hold_the_cache_reads_even_when_the_run_total_left_out_subagents():
+    """Claude's end-of-run total missed its subagents' calls: 9.7M in, while the calls read 23.9M from cache."""
+    thread = [run("a", input_tokens=10)]
+    events = {"a": [ev("usage", input=5, cache_read=60, cache_write=5), ev("usage", input=1, cache_read=40)]}
+    got = summarise(thread, events)["tokens"]
+    assert got["cache_read"] == 100 and got["input"] == 111 and got["input"] >= got["cache_read"]
 
 
 def test_nothing_known():
@@ -96,7 +105,7 @@ def test_runs_the_agent_no_longer_remembers_stay_in_the_totals_but_not_in_the_co
     assert got["went_back"] is True
     assert got["messages"] == 2 and got["used"] is None  # b's 900 is not the size of c's context
     assert got["parts"] == [{"label": "Agent's words", "tokens": 10, "count": 1}, {"label": "Your messages", "tokens": 4, "count": 2}]
-    assert (got["tokens"]["input"], got["cost_usd"], got["turns"]) == (13, 0.85, 2)
+    assert (got["tokens"]["input"], got["cost_usd"], got["turns"]) == (100 + 900 + 2, 0.85, 2)  # c recorded no call yet
     events["c"].append(ev("usage", input=150))
     assert summarise(thread, events)["used"] == 150 and summarise(thread, events)["went_back"] is False
     assert summarise([run("a")], {})["went_back"] is False  # a new conversation has no size yet either, but did not go back

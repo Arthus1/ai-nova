@@ -154,7 +154,7 @@ function ContextBody({ data, live, onShow, onCompact }: { data: RunContext; live
     ['Messages', data.messages],
     ['Model turns', data.turns],
     ['Steps', data.steps],
-    ['Tokens in', <>{tokenCount(data.tokens.input)}{data.tokens.cache_read > 0 && <>, plus {tokenCount(data.tokens.cache_read)} read from cache</>}</>],
+    ['Tokens in', <>{tokenCount(data.tokens.input)}{data.tokens.cache_read > 0 && <>, of which {tokenCount(data.tokens.cache_read)} read from cache</>}</>],
     ['Tokens out', tokenCount(data.tokens.output)],
   ]
   if (data.cost_usd != null) rows.push(['Cost', cost(data.cost_usd)])
