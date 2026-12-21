@@ -707,6 +707,8 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
                     # Claude names the window only when a run ends: until then, what it said for this model before
                     found["limit"] = runs.known_window(own, found["backend"], found["model"])
                     found["limit_earlier"] = found["limit"] is not None
+                change = projects.get_change(own, thread[-1].change_id) if thread[-1].change_id else None
+                found["fresh_next"] = change is not None and change.state != "open"
                 return found
             finally:
                 own.close()
@@ -916,7 +918,7 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
             return _error(409, "Only a Claude conversation can be compacted.")
         change = projects.get_change(db, run.change_id) if run.change_id else None
         if change is not None and change.state != "open":
-            return _error(409, f"This run's change was already {change.state}, so its session cannot be continued.")
+            return _error(409, f"This run's change was already {change.state}: the next message starts a fresh agent session, so there is nothing to compact.")
         return follow_up(run, runs.COMPACT_PROMPT)
 
     @app.post("/api/runs/{run_id}/resume")

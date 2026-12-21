@@ -319,6 +319,8 @@ export type RunContext = {
   limit_earlier: boolean
   /** `used` was measured before the conversation's last compaction */
   used_stale: boolean
+  /** the conversation's change is closed: the next message starts a fresh agent session */
+  fresh_next: boolean
   /** how often the agent summarised the conversation to free its context */
   compactions: number
   tokens: { input: number; output: number; cache_read: number }

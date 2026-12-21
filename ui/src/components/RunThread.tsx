@@ -337,7 +337,7 @@ export function RunThread({ runId, runner, ollamaModels, llamacppModels, workspa
   return (
     <div className="runs-split" ref={splitRef} data-narrow={narrow || undefined}>
       {article}
-      <ContextPanel runId={runId} live={!!last && !isFinal(last)} narrow={narrow} onCompact={compact} />
+      <ContextPanel runId={runId} live={!!last && !isFinal(last)} narrow={narrow} changeState={change?.state} onCompact={compact} />
     </div>
   )
 }

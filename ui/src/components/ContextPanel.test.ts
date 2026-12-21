@@ -13,7 +13,7 @@ vi.mock('../lib/runs', async (importOriginal) => {
 import { ContextPanel } from './ContextPanel'
 
 const context = (backend: string) => ({
-  backend, model: 'm', used: 100, limit: 1000, limit_earlier: false, used_stale: false, compactions: 0,
+  backend, model: 'm', used: 100, limit: 1000, limit_earlier: false, used_stale: false, fresh_next: false, compactions: 0,
   tokens: { input: 1, output: 1, cache_read: 0 }, cost_usd: null, messages: 1, turns: 1, steps: 1,
   parts: [{ label: 'Your messages', tokens: 10, count: 1 }],
 })
@@ -32,8 +32,8 @@ describe('ContextPanel messages', () => {
   })
   afterEach(() => { act(() => root.unmount()); host.remove(); vi.clearAllMocks() })
 
-  const render = async (backend: string) => {
-    api.context.mockResolvedValue(context(backend))
+  const render = async (backend: string, over: object = {}) => {
+    api.context.mockResolvedValue({ ...context(backend), ...over })
     await act(async () => {
       root.render(createElement(ContextPanel, { runId: 'r-1', live: false, narrow: false, onCompact: noCompact }))
     })
@@ -53,6 +53,39 @@ describe('ContextPanel messages', () => {
     expect(shown.compareDocumentPosition(host.querySelector('.context-parts')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(host.querySelector('.context-window')!.nextElementSibling).toBe(shown.parentElement)
     expect(api.transcript).not.toHaveBeenCalled()
+  })
+
+  it('offers no compacting when the next message starts a fresh session', async () => {
+    await render('claude', { fresh_next: true })
+    expect(button('Compact now')).toBeUndefined()
+    expect(button('Show the messages')).toBeDefined()
+    expect(host.querySelector('.context-window')!.textContent).toContain(
+      'Size of the last agent session. Its change is closed, so the next message starts a fresh session with the conversation handed over as text; there is nothing to compact.',
+    )
+  })
+
+  it('does not call a closed change\'s window high, nor show the stale note', async () => {
+    await render('claude', { fresh_next: true, used: 850, limit: 1000, used_stale: true })
+    expect(host.querySelector('.context-bar')!.hasAttribute('data-high')).toBe(false)
+    expect(host.textContent).not.toContain('Measured before the last compaction')
+    act(() => root.unmount())
+    root = createRoot(host)
+    await render('claude', { used: 850, limit: 1000 })
+    expect(host.querySelector('.context-bar')!.hasAttribute('data-high')).toBe(true)
+  })
+
+  it('reads the context again when the change state changes', async () => {
+    await render('claude')
+    const calls = api.context.mock.calls.length
+    await act(async () => {
+      root.render(createElement(ContextPanel, { runId: 'r-1', live: false, narrow: false, changeState: 'merged', onCompact: noCompact }))
+    })
+    expect(api.context.mock.calls.length).toBe(calls + 1)
+  })
+
+  it('counts cache reads on top of the tokens in', async () => {
+    await render('claude', { tokens: { input: 9700000, output: 1, cache_read: 23900000 } })
+    expect(host.textContent).toContain('9.7M, plus 23.9M read from cache')
   })
 
   it('loads and lists the messages when opened', async () => {
@@ -187,6 +220,11 @@ describe('ContextPanel folded (narrow)', () => {
     await render({ ...context('claude'), used: 160000, limit: 200000 })
     expect(summary().textContent).toBe('Context · 160k of 200k · 80%')
     expect(summary().querySelector('[data-high]')!.textContent).toBe('80%')
+  })
+  it('does not mark a closed change\'s window in the title', async () => {
+    await render({ ...context('claude'), used: 850, limit: 1000, fresh_next: true })
+    expect(summary().textContent).toBe('Context · 850 of 1k · 85%')
+    expect(summary().querySelector('[data-high]')).toBeNull()
   })
   it('says only the tokens without a limit, and only "Context" without a count or data', async () => {
     await render({ ...context('claude'), used: 52000, limit: null })

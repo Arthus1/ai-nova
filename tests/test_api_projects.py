@@ -114,7 +114,23 @@ def test_compact_is_refused_once_the_change_is_closed(env, two):
     before = len(runs.list_runs(db))
     r = post(client, f"/api/runs/{first['id']}/compact")
     assert r.status_code == 409 and "already discarded" in r.json()["error"]
+    assert "nothing to compact" in r.json()["error"]
     assert len(runs.list_runs(db)) == before
+
+
+def test_context_says_when_the_next_message_starts_a_fresh_session(env, two):
+    client, db, _ = env
+    alive(db)
+    make_project(client, *two)
+    plain = post(client, "/api/runs", {"prompt": "x"}).json()
+    assert client.get(f"/api/runs/{plain['id']}/context").json()["fresh_next"] is False
+    first = post(client, "/api/runs", {"prompt": "x", "project_id": "telemetry"}).json()
+    runs.update_run(db, first["id"], status="finished", session_id="s1", backend="claude")
+    assert client.get(f"/api/runs/{first['id']}/context").json()["fresh_next"] is False
+    assert post(client, f"/api/changes/{first['id']}/discard").status_code == 200
+    assert client.get(f"/api/runs/{first['id']}/context").json()["fresh_next"] is True
+    again = post(client, f"/api/runs/{first['id']}/reply", {"text": "and the docs"}).json()
+    assert client.get(f"/api/runs/{again['id']}/context").json()["fresh_next"] is False
 
 
 def test_leaving_plan_only_in_a_project_opens_a_change_with_branches(env, two):

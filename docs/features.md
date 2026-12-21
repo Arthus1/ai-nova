@@ -48,7 +48,7 @@ and listen for "hey NOVA". Everything runs on your machine unless you pick a clo
   groups a run with its replies and resumes (`GET /api/runs/sessions?q=`); a result opens the session's
   newest run, where Reply continues it. A finished run also shows the shell line that continues it in a
   terminal (`terminal_command`; none for local or Ollama runs, or when the run's folder is gone).
-  **Compact now** (Context panel, Claude conversations; `POST /api/runs/{id}/compact`) resumes the session with `/compact`, so the agent summarises the conversation and drops the details; it cannot be undone and is refused while the run works or when the session cannot be continued.
+  **Compact now** (Context panel, Claude conversations; `POST /api/runs/{id}/compact`) resumes the session with `/compact`, so the agent summarises the conversation and drops the details; it cannot be undone and is refused while the run works. On a project conversation whose change is merged or discarded it is not offered: the next message starts a fresh session there, and the panel says its size is that of the last one.
   Attach text, images or PDFs to a new run, or to a reply or resume in a conversation (Attach
   files, drop them on the form or the conversation, or paste an image; 10 MB each, 10 per message). They are kept in `~/.local/share/nova/uploads/`; small text is
   put in the prompt, the rest is named by path, and a PDF also gets its text from `pdftotext`

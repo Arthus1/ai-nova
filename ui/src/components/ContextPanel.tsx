@@ -5,8 +5,8 @@ import { cost, runsApi, tokenCount, windowPercent, WINDOW_HIGH, type RunContext 
 const POLL_MS = 5000
 const SHADES = ['--gold', '--sky', '--ok', '--alarm', '--spend', '--starlight']
 
-/** How full the agent's context is, the totals, and an estimate of what filled it. `live`: the conversation's last run is not final. */
-export function ContextPanel({ runId, live, narrow, onCompact }: { runId: string; live: boolean; narrow: boolean; onCompact(): Promise<void> }) {
+/** How full the agent's context is, the totals, and an estimate of what filled it. `live`: the conversation's last run is not final. `changeState`: merging or discarding the change reads the context again. */
+export function ContextPanel({ runId, live, narrow, changeState, onCompact }: { runId: string; live: boolean; narrow: boolean; changeState?: string; onCompact(): Promise<void> }) {
   const [data, setData] = useState<RunContext | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [showing, setShowing] = useState(false)
@@ -18,7 +18,7 @@ export function ContextPanel({ runId, live, narrow, onCompact }: { runId: string
     setShowing(false)
   }, [runId])
 
-  // fetched when the run changes, every few seconds while it works, and once more when it ends
+  // fetched when the run or its change's state changes, every few seconds while it works, and once more when it ends
   useEffect(() => {
     let gone = false
     let busy = false // a slow answer does not start another request
@@ -44,7 +44,7 @@ export function ContextPanel({ runId, live, narrow, onCompact }: { runId: string
       gone = true
       if (timer) clearInterval(timer)
     }
-  }, [runId, live])
+  }, [runId, live, changeState])
 
   // folded (narrow): the opened body lies over the thread, so Escape and a tap outside close it. Not while the
   // messages dialog is up: that one has its own Escape and its clicks are not "outside" the panel.
@@ -104,7 +104,7 @@ function Glance({ data }: { data: RunContext | null }) {
   if (!data.limit || pct == null) return <>Context · {tokenCount(data.used)} tokens</>
   return (
     <>
-      Context · {tokenCount(data.used)} of {tokenCount(data.limit)} · <span data-high={pct >= WINDOW_HIGH || undefined}>{pct}%</span>
+      Context · {tokenCount(data.used)} of {tokenCount(data.limit)} · <span data-high={(!data.fresh_next && pct >= WINDOW_HIGH) || undefined}>{pct}%</span>
     </>
   )
 }
@@ -154,7 +154,7 @@ function ContextBody({ data, live, onShow, onCompact }: { data: RunContext; live
     ['Messages', data.messages],
     ['Model turns', data.turns],
     ['Steps', data.steps],
-    ['Tokens in', <>{tokenCount(data.tokens.input)}{data.tokens.cache_read > 0 && <> (of which {tokenCount(data.tokens.cache_read)} from cache)</>}</>],
+    ['Tokens in', <>{tokenCount(data.tokens.input)}{data.tokens.cache_read > 0 && <>, plus {tokenCount(data.tokens.cache_read)} read from cache</>}</>],
     ['Tokens out', tokenCount(data.tokens.output)],
   ]
   if (data.cost_usd != null) rows.push(['Cost', cost(data.cost_usd)])
@@ -165,7 +165,7 @@ function ContextBody({ data, live, onShow, onCompact }: { data: RunContext; live
           <p>This agent does not report how full its context is.</p>
         ) : data.limit ? (
           <>
-            <div className="context-bar" data-high={(pct ?? 0) >= WINDOW_HIGH || undefined} role="meter" aria-label="Context window used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? 0}>
+            <div className="context-bar" data-high={(!data.fresh_next && (pct ?? 0) >= WINDOW_HIGH) || undefined} role="meter" aria-label="Context window used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? 0}>
               <i style={{ width: `${pct}%` }} />
             </div>
             <p>{tokenCount(data.used)} of {tokenCount(data.limit)} tokens · {pct}%</p>
@@ -174,7 +174,10 @@ function ContextBody({ data, live, onShow, onCompact }: { data: RunContext; live
         ) : (
           <p>{tokenCount(data.used)} tokens in the window</p>
         )}
-        {data.used != null && data.used_stale && (
+        {data.used != null && data.fresh_next && (
+          <p className="context-note">Size of the last agent session. Its change is closed, so the next message starts a fresh session with the conversation handed over as text; there is nothing to compact.</p>
+        )}
+        {data.used != null && data.used_stale && !data.fresh_next && (
           <p className="context-note">Measured before the last compaction; the new size shows after the next message.</p>
         )}
         {data.compactions > 0 && (
@@ -186,10 +189,10 @@ function ContextBody({ data, live, onShow, onCompact }: { data: RunContext; live
       {(data.backend === 'claude' || data.backend === 'ollama') && (
         <div className="context-actions">
           <button type="button" className="quiet" onClick={onShow}>Show the messages</button>
-          <button type="button" className="quiet" ref={compactNow} disabled={live || asking} onClick={() => { setFailure(null); setAsking(true) }}>Compact now</button>
+          {!data.fresh_next && <button type="button" className="quiet" ref={compactNow} disabled={live || asking} onClick={() => { setFailure(null); setAsking(true) }}>Compact now</button>}
         </div>
       )}
-      {asking && (
+      {asking && !data.fresh_next && (
         <div className="context-confirm" role="alertdialog" aria-label="Confirm compacting" onKeyDown={(e) => {
           if (e.key !== 'Escape' || busy) return
           e.preventDefault() // the folded panel's own Escape handler leaves a handled key alone
