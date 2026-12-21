@@ -479,3 +479,35 @@ def test_gate_fixed_rule_reads_the_shell_not_the_sql(monkeypatch, tmp_path):
     started = time.monotonic()  # a long argument stays fast (the earlier pattern backtracked: ~3 s for 40 KB)
     jev_gate.local_deny("sqlite3 " + "a/" * 20000 + "runs.db 'delete'", d)
     assert time.monotonic() - started < 0.5
+
+
+def test_gate_fixed_rule_fourth_review(monkeypatch, tmp_path):
+    """-readonly must be an option of every sqlite3 call; a file written whole (.backup, .output, >) is checked
+    wherever it sits; an absolute cd is never dropped; a live file only copied is not opened; ?mode=ro reads pass;
+    NOVA's own skills' shapes stay allowed; very long commands stay fast."""
+    home = tmp_path / "home"
+    data = home / ".local" / "share" / "nova"
+    data.mkdir(parents=True)
+    monkeypatch.setenv("NOVA_DATA_DIR", str(data))
+    monkeypatch.setattr(jev_gate.Path, "home", classmethod(lambda cls: home))
+    d, live = str(data), f"{data}/runs.db"
+    for cmd in (f'sqlite3 {live} "DELETE FROM x" -readonly', f'echo -readonly; sqlite3 {live} "DELETE FROM x"',
+                f'sqlite3 {live} "DELETE FROM x" # -readonly', f"sqlite3 -readonly -readonly /tmp/a.db; sqlite3 {live} 'DELETE FROM x'",
+                f"sqlite3 -readonly /tmp/a.db 'select 1'; bash -c 'sqlite3 {live} \"DELETE FROM x\"'",
+                f'sqlite3 /tmp/good.db ".backup {live}"; echo done', f'sqlite3 /tmp/good.db ".backup {live}" ".quit"',
+                f'sqlite3 -cmd ".backup {live}" /tmp/good.db', f'sqlite3 /tmp/g.db ".clone {live}"; true',
+                f"sqlite3 /tmp/a.db .dump > {live}", f'sqlite3 /tmp/a.db ".output {live}" ".dump"',
+                "cd a; cd b; cd c; cd d; cd e; cd f; cd ~/.local/share/nova; sqlite3 runs.db 'DELETE FROM x'",
+                f'sqlite3 "file:{live}?mode=rw" "delete from x"'):
+        assert jev_gate.local_deny(cmd, "/tmp"), cmd
+    for cmd in (f'cp {live} /tmp/s.db && sqlite3 /tmp/s.db "delete from x"',
+                f'sqlite3 "file:{live}?mode=ro" "select * from runs where kind=\'update\'"',
+                f"sqlite3 {d}/nova.db \".backup '/mnt/backup/nova-data/db/nova-20261221.db'\"",  # the backup skill
+                f"sqlite3 -readonly {live} .dump | sqlite3 /tmp/copy.db",
+                f"sqlite3 -readonly {d}/memory.db \"SELECT id FROM memory_sessions WHERE x = '${{NOVA_RUN_ID:-}}'\""):
+        assert not jev_gate.local_deny(cmd, "/tmp"), cmd
+    for big in ("cd x; sqlite3 runs.db | " * 20000, " ".join(f"sqlite3 r{i}/runs.db;" for i in range(4000))):
+        started = time.monotonic()
+        jev_gate.local_deny(big, d)
+        assert time.monotonic() - started < 0.5
+    assert jev_gate.local_deny("cd x; sqlite3 runs.db | " * 20000, d)  # past 100 KB it decides conservatively

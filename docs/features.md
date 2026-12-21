@@ -263,9 +263,10 @@ after the main agent's last turn, is switched off in runs. NOVA shows the steps 
   a command that uses `sqlite3` (the program or Python's module), names one of those files (by its path with `~`,
   `$HOME` or `$NOVA_DATA_DIR`, or relative to any folder the command may be in: the hook's, the home folder, or a
   `cd` / `pushd` target) and shows any sign of a write (a write statement, a `PRAGMA` that sets a value, a dot-command such as
-  `.import` or `.restore`, SQL from a redirect or a pipe, `.backup` into the live file) is refused. Reading needs `sqlite3
-  -readonly` on every call (or a `file:…?mode=ro` name); without it, a read that mentions a write word is refused
-  too. A backup with `.backup` out of a live file and a scratch copy elsewhere go to Jev. A name in a variable or a
+  `.import` or `.restore`, SQL from a redirect or a pipe) is refused, and so is any step that writes a live file whole (`.backup`,
+  `.output` or `>` into it). Reading needs `-readonly` among the options of every `sqlite3` call (or a
+  `file:…?mode=ro` name); without it, a read that mentions a write word is refused too. A `.backup` out of a live
+  file, a live file only copied (`cp`), and a scratch copy elsewhere go to Jev. A name in a variable or a
   glob, or a script the command runs, is not seen: it is a guard against mistakes, not a sandbox.
   Let through: one plain `git push`, and `gh release create` for a
   tag already on the remote (`--verify-tag`), to the current folder's own repo, with no attached files and notes
