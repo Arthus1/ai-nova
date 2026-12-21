@@ -260,9 +260,11 @@ after the main agent's last turn, is switched off in runs. NOVA shows the steps 
 - The command check in your coding agents' hooks (Jev `gate`) decides a few commands by fixed rules before Jev
   sees them. A raw SQL write to NOVA's live `runs.db`, `memory.db` or `nova.db` through `sqlite3` is refused:
   the database named by its path (absolute, `~`, `$HOME`, `$NOVA_DATA_DIR`) or relative to where the command runs
-  (the hook's folder, followed through each `cd` and `pushd`), with a write statement anywhere in the call or SQL
-  from stdin; `-readonly` and a scratch copy elsewhere go to Jev. It reads the command, so it is a guard against
-  mistakes, not a sandbox. Let through: one plain `git push`, and `gh release create` for a
+  (the hook's folder, followed through each `cd` and `pushd`, also behind `sudo`, `env` or `timeout`), when the
+  call writes: a write statement, a `PRAGMA … =`, a dot-command such as `.import`, `.read` or `.restore`, a
+  `.backup` into the live file, or SQL from stdin or a pipe. Reads, `-readonly` and a scratch copy elsewhere go to
+  Jev. It reads the command line, so a name in a variable, a glob or a script it runs is not seen: it is a guard
+  against mistakes, not a sandbox. Let through: one plain `git push`, and `gh release create` for a
   tag already on the remote (`--verify-tag`), to the current folder's own repo, with no attached files and notes
   from one `.md` file under `/tmp` or, from inside a git repo or a temp folder, a relative path.
 - Voice: the microphone is read only while Voice is on, text without the wake phrase is dropped, and audio

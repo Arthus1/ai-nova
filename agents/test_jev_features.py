@@ -3,6 +3,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -418,3 +419,40 @@ def test_gate_lets_a_release_for_a_pushed_tag_through_without_asking_jev(monkeyp
                 "gh release create v1.0.0 --verify-tag --notes-file a.md --notes-file /etc/b.md"):
         out = jev_gate.check(bad, "task", "/tmp", "s1", False)
         assert out and out["hookSpecificOutput"]["permissionDecision"] == "deny", bad
+
+
+def test_gate_fixed_rule_reads_the_shell_not_the_sql(monkeypatch, tmp_path):
+    """Second review: the SQL text is not the command (-readonly, || or & inside it, 2>&1 before it), prefixes and
+    subshells are followed, and writes without a keyword (dot-commands, PRAGMA =, .backup into the live file) count."""
+    home = tmp_path / "home"
+    data = home / ".local" / "share" / "nova"
+    data.mkdir(parents=True)
+    monkeypatch.setenv("NOVA_DATA_DIR", str(data))
+    monkeypatch.setattr(jev_gate.Path, "home", classmethod(lambda cls: home))
+    d = str(data)
+    for cmd, cwd in (('sqlite3 runs.db "DELETE FROM x -- -readonly"', d),
+                     ("sqlite3 runs.db \"select 'a'||'b'; delete from x\"", d),
+                     ("sqlite3 runs.db \"select '&'; delete from x\"", d),
+                     ('sqlite3 runs.db 2>&1 "DELETE FROM x"', d), ('sqlite3 runs.db 2>&1 <<< "delete from x"', d),
+                     (f"cat x.sql | sudo sqlite3 {d}/runs.db", "/tmp"), (f"cat x.sql | timeout 5 sqlite3 {d}/runs.db", "/tmp"),
+                     (f"cat x.sql | env sqlite3 {d}/runs.db", "/tmp"), (f"cat x.sql | (cd /tmp; sqlite3 {d}/runs.db)", "/tmp"),
+                     ('cd; cd .local/share/nova; sqlite3 runs.db "DELETE FROM x"', "/tmp"),
+                     (f"cd -- {d} && sqlite3 runs.db 'delete from x'", "/tmp"), (f"cd -P {d} && sqlite3 runs.db 'delete from x'", "/tmp"),
+                     (f"sqlite3 {d}/runs.db '.import /tmp/a t'", "/tmp"), (f"sqlite3 {d}/runs.db '.read /tmp/a.sql'", "/tmp"),
+                     (f"sqlite3 {d}/memory.db '.restore /tmp/m.db'", "/tmp"), (f'sqlite3 /tmp/a.db ".backup {d}/runs.db"', "/tmp"),
+                     (f"sqlite3 {d}/runs.db 'PRAGMA user_version=3'", "/tmp"), (f"sqlite3 {d}/runs.db '.shell rm x'", "/tmp"),
+                     (f"sqlite3 file:{d}/runs.db 'delete from x'", "/tmp")):
+        assert jev_gate.local_deny(cmd, cwd), cmd
+    for cmd, cwd in ((f"sqlite3 {d}/runs.db \"select * from runs where kind='update'\"", "/tmp"),
+                     (f"sqlite3 {d}/runs.db \"select replace(a,'x','y') from t\"", "/tmp"),
+                     (f"sqlite3 {d}/runs.db 'select 1' < /dev/null", "/tmp"),
+                     (f"sqlite3 {d}/runs.db '.dump' | sqlite3 /tmp/copy.db", "/tmp"),
+                     (f"sqlite3 {d}/runs.db 'select 1' && git commit -m 'delete stuff'", "/tmp"),
+                     (f"sqlite3 {d}/runs.db '.backup /tmp/b.db'", "/tmp"),
+                     ("cd /tmp/scratch && sqlite3 runs.db 'delete from x'", d),
+                     (f"sqlite3 {d}/runs.db.bak 'delete from x'", "/tmp"),
+                     ("sqlite3 'unterminated", d)):
+        assert not jev_gate.local_deny(cmd, cwd), cmd
+    started = time.monotonic()  # a long argument stays fast (the earlier pattern backtracked: ~3 s for 40 KB)
+    jev_gate.local_deny("sqlite3 " + "a/" * 20000 + "runs.db 'delete'", d)
+    assert time.monotonic() - started < 0.5
