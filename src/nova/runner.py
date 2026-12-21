@@ -27,11 +27,12 @@ import httpx
 from . import jev as jevmod
 from . import loopguard, projects, reviewq, runs, schedules, uploads
 from .agentstream import StreamParser, Summary
-from .backends import (RunRefused, agent_command, auth_error, build_prompt, listed_model, model_for, pick_backend,
-                       resume_id, usage_limit)
+from .backends import (RunRefused, agent_command, auth_error, build_prompt, declared_window, listed_model, model_for,
+                       pick_backend, resume_id, usage_limit)
 from .config import Config
 from .store import open_db
 
+NO_COMPACT = "There is no Claude session to compact."
 RESTART_ERROR = "Stopped by a runner restart. Resume continues in the same session."
 STALL_HINTS = {"opencode": "free model unavailable?", "ollama": "local model too slow or stuck?"}
 DRAIN_SECONDS = 600
@@ -52,6 +53,10 @@ OPENCODE_LIMIT = "opencode's free usage limit is reached."  # attached files no 
 
 class RunnerBusy(RuntimeError):
     """Another runner holds the lock."""
+
+
+def is_compact(run: runs.Run) -> bool:
+    return runs.is_compact(run)
 
 
 @dataclass
@@ -489,13 +494,14 @@ class Runner:
         run_dir.mkdir(parents=True, exist_ok=True)
         prompt = build_prompt(run)
         sid, why_not = resume_id(run, backend)
+        if is_compact(run) and (sid is None or backend not in ("claude", "ollama")):
+            # "/compact" only means something to a resumed Claude session: any other agent would take it as text
+            return Attempt("error", NO_COMPACT, empty_summary())
         earlier: list[runs.Run] = []
         if run.follow_up and sid is None:
             # a reply with no session to resume: pass the conversation so far along as text
-            for r in runs.thread(self.db, run.id) or []:
-                if r.id == run.id:
-                    break
-                earlier.append(r)
+            # only the messages the agent remembers: after a go-back the later ones stay out
+            earlier = runs.path(runs.thread(self.db, run.id) or [], run.id)[:-1]
         handover = runs.conversation_handover(earlier)
         if handover:
             prompt = f"{handover}\n\n{prompt}"
@@ -517,6 +523,9 @@ class Runner:
                 f"so far is passed along ({len(earlier)} earlier {"message" if len(earlier) == 1 else "messages"}).")})
         elif why_not:
             runs.append_event(self.db, run.id, "note", {"text": f"Starting fresh: {why_not}."})
+        window = declared_window(env)
+        if window:  # opencode never reports a window: for a local model NOVA set it itself
+            runs.append_event(self.db, run.id, "usage", {"limit": window})
         if self._stop_asked(run.id):
             return Attempt("cancelled", None, empty_summary())
         # never write the status here: a Stop that arrived meanwhile must not be overwritten
@@ -647,7 +656,7 @@ class Runner:
     def _fallback(self, run: runs.Run, backend: str, attempt: Attempt) -> str | None:
         """One switch per run, only for runs left on `auto`."""
         if run.backend_choice != "auto" or self.cfg.runs_pin or attempt.status == "cancelled" or attempt.timed_out \
-                or attempt.error == RESTART_ERROR or self.stopping:
+                or attempt.error in (RESTART_ERROR, NO_COMPACT) or self.stopping:
             return None
         if backend == "opencode" and (attempt.status == "error" or not attempt.summary.text.strip()):
             return "claude" if shutil.which(self.cfg.claude_bin) else None
@@ -705,6 +714,7 @@ class Runner:
             except projects.ProjectError as exc:
                 finish_run(self.db, run.id, status="error", error=str(exc))
                 return
+            before = await asyncio.to_thread(projects.heads, *work) if work else {}
             run, fallback_model = await self._lane(run)
             backend = pick_backend(run, self.cfg)
             attempt = await self._attempt(run, backend)
@@ -728,7 +738,8 @@ class Runner:
             if work and not work[0].in_place:
                 try:
                     self._notes(run.id, await self._in_thread(
-                        projects.wrap_up, work[0], work[1], run.prompt, attempt.status == "finished"))
+                        projects.wrap_up, work[0], work[1], run.prompt, attempt.status == "finished" and not is_compact(run)))
+                    await self._in_thread(projects.record_turn, work[0], work[1], run.id, before)
                 except Exception as exc:  # noqa: BLE001 - the run's own result must still be recorded
                     self._notes(run.id, [f"Could not wrap up the change: {exc}"])
             s = attempt.summary

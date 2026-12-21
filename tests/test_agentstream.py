@@ -258,3 +258,91 @@ def test_codex_failure_and_retry_noise():
     failed = json.dumps({"type": "turn.failed", "error": {"message": "not logged in"}})
     assert parse_for("codex", [retry, failed])[1].error == "not logged in"
     assert parse_for("codex", ['{"type":"something.new"}', "not json"])[1].error is None
+
+
+def test_claude_usage_is_sent_once_per_message_and_the_window_after_the_result():
+    events, _ = parse((FIX / "claude_stream.jsonl").read_text().splitlines())
+    usage = of(events, "usage")
+    assert usage[0] == {"input": 2, "cache_read": 2290, "cache_write": 3432, "output": 16}
+    assert len({tuple(u.items()) for u in usage if "input" in u}) == len([u for u in usage if "input" in u])
+    assert usage[-1] == {"limit": 1000000}
+
+
+def _result(model_usage, model="claude-haiku-5-5"):
+    parser = StreamParser()
+    parser.feed(json.dumps({"type": "system", "subtype": "init", "model": model}))
+    return parser.feed(json.dumps({"type": "result", "subtype": "success", "modelUsage": model_usage}))
+
+
+def test_the_window_comes_from_the_main_model_only():
+    two = {"claude-haiku-5-5": {"contextWindow": 200}, "other": {"contextWindow": 999}}
+    assert ("usage", {"limit": 200}) in _result(two)
+    assert ("usage", {"limit": 200}) in _result(two, "claude-haiku-5-5[1m]")
+    assert not [e for e in _result(two, "unknown") if e[0] == "usage"]
+    assert ("usage", {"limit": 7}) in _result({"x": {"contextWindow": 7}}, "unknown")
+    assert not [e for e in _result({"claude-haiku-5-5": {"contextWindow": 0}}) if e[0] == "usage"]
+
+
+def test_opencode_step_finish_sends_usage():
+    parser = StreamParser()
+    events = parser.feed(json.dumps({"type": "step_finish", "sessionID": "s", "part": {
+        "tokens": {"input": 5, "output": 2, "cache": {"read": 7, "write": 1}}}}))
+    assert events == [("turn", {}), ("usage", {"input": 5, "cache_read": 7, "cache_write": 1, "output": 2})]
+
+
+def test_a_cut_tool_text_keeps_its_full_size():
+    parser = StreamParser()
+    big = "x" * 5000
+    start = parser.feed(json.dumps({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": big}}]}}))[0][1]
+    assert start["chars"] == len(json.dumps({"command": big}, indent=1)) and len(start["input"]) < start["chars"]
+    end = parser.feed(json.dumps({"type": "user", "message": {"content": [
+        {"type": "tool_result", "tool_use_id": "t", "content": big}]}}))[0][1]
+    assert end["chars"] == 5000 and len(end["result"]) == 2000
+    small = parser.feed(json.dumps({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": "u", "name": "Bash", "input": {"command": "ls"}}]}}))[0][1]
+    assert "chars" not in small
+
+
+def test_claude_usage_needs_a_string_message_id_and_is_never_negative():
+    parser = StreamParser()
+
+    def assistant(mid, usage):
+        return parser.feed(json.dumps({"type": "assistant", "message": {"id": mid, "content": [], "usage": usage}}))
+
+    assert assistant(["x"], {"input_tokens": 1}) == [] and assistant(None, {"input_tokens": 1}) == []
+    assert assistant("m1", {"input_tokens": -5, "output_tokens": 3}) == [
+        ("usage", {"input": 0, "cache_read": 0, "cache_write": 0, "output": 3})]
+    assert assistant("m1", {"input_tokens": 1}) == []
+
+
+def test_a_claude_compaction_is_a_marked_note():
+    def boundary(**more):
+        return json.dumps({"type": "system", "subtype": "compact_boundary", **more})
+    events, _ = parse([boundary(compact_metadata={"trigger": "auto", "pre_tokens": 167000}), boundary(),
+                       boundary(compact_metadata="odd")])
+    notes = of(events, "note")
+    assert [n["compact"] for n in notes] == [True, True, True]
+    assert notes[0]["text"].endswith("(it held 167,000 tokens).") and notes[1]["text"] == notes[2]["text"]
+    assert notes[1]["text"].endswith("its context.")
+
+
+def test_a_compaction_reports_no_usage_of_its_own():
+    # post_tokens is not the size of the window the next message sees, so it is not recorded as usage
+    boundary = json.dumps({"type": "system", "subtype": "compact_boundary",
+                           "compact_metadata": {"trigger": "manual", "pre_tokens": 50050, "post_tokens": 14509}})
+    assert of(parse([boundary])[0], "usage") == []
+
+
+def test_a_compact_stream_is_a_finished_run_with_the_note_and_no_thread_items():
+    lines = [json.dumps(e) for e in (
+        {"type": "system", "subtype": "init", "session_id": "s1", "model": "claude-haiku-5-5"},
+        {"type": "system", "subtype": "compact_boundary", "session_id": "s1",
+         "compact_metadata": {"trigger": "manual", "pre_tokens": 50050, "post_tokens": 14509}},
+        {"type": "user", "session_id": "s1", "message": {"content": "This session is being continued..."}},
+        {"type": "user", "session_id": "s1", "message": {"content": "<local-command-stdout>Compacted </local-command-stdout>"}},
+        {"type": "result", "subtype": "success", "is_error": False, "num_turns": 0, "total_cost_usd": 0.01,
+         "session_id": "s1", "usage": {"input_tokens": 0, "output_tokens": 0}})]
+    events, summary = parse(lines)
+    assert [k for k, _ in events] == ["note"]
+    assert (summary.error, summary.text, summary.session_id, summary.turns) == (None, "", "s1", 0)

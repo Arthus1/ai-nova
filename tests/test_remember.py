@@ -240,3 +240,56 @@ async def test_saving_what_plays_to_the_favorites_or_the_brain(corpus_cfg, sente
 @pytest.mark.parametrize("sentence", ["add this song", "add this to my favorites list of films", "add this task to my backlog"])
 def test_other_adding_is_not_a_remember(sentence):
     assert chat.route(sentence)[0] == "chat"
+
+
+# -- the owner's sentences of 2026-12-19, with "Road To Nowhere" playing: asked "What about …?" or stored the words
+
+ROAD = "Road To Nowhere ↟ - An Indie/Folk/Alternative Playlist"
+ROAD_FACT = f'Liked "{ROAD}" (playing on 2026-12-01). {URL}'
+
+
+@pytest.mark.parametrize("sentence,jev_text", [
+    ("Save that playlist URL into the brain", "playlist URL"),
+    ("safe this currently played playlist into your brain", "this currently played playlist"),
+    ("Save the currently played playlist in your brain.", "playlist"),
+    ("Save this road to nowhere playlist in your brain.", "road to nowhere playlist"),
+    ("store that Road to Nowhere playlist for me", "Road to Nowhere playlist"),
+])
+async def test_a_sorted_sentence_about_what_plays_saves_the_players_item(corpus_cfg, sentence, jev_text):
+    from test_commands import jev_says
+    deps, kept = setup(corpus_cfg, ROAD)
+    deps = replace(deps, jev=FakeJev(jev_says(sentence, "remember", text=jev_text)))
+    evts = await events(deps, sentence)
+    assert kept == [(ROAD_FACT, ["music"])] and said(evts) == f"Saved: {ROAD_FACT}"
+
+
+async def test_this_playlist_url_is_the_players_item(corpus_cfg):
+    deps, kept = setup(corpus_cfg, ROAD)
+    evts = await events(deps, "remember this playlist URL in your brain.")
+    assert kept == [(ROAD_FACT, ["music"])] and said(evts) == f"Saved: {ROAD_FACT}"
+
+
+@pytest.mark.parametrize("sentence,jev_text,stored", [
+    # a fact about something else, or about the music, is still stored as said
+    ("please keep in your notes that the road to Vienna is closed", "the road to Vienna is closed", None),
+    ("make a note that this playlist is too slow for running", "this playlist is too slow for running", None),
+    ("write down the garage code 4411", "the garage code 4411", None),
+])
+async def test_a_sorted_fact_is_still_stored_as_said(corpus_cfg, sentence, jev_text, stored):
+    from test_commands import jev_says
+    deps, kept = setup(corpus_cfg, ROAD)
+    deps = replace(deps, jev=FakeJev(jev_says(sentence, "remember", text=jev_text)))
+    await events(deps, sentence)
+    assert kept == [(jev_text, [])]
+
+
+@pytest.mark.parametrize("sentence,jev_text", [
+    ("Save that playlist URL into the brain", "playlist URL"),
+    ("Save this road to nowhere playlist in your brain.", "road to nowhere playlist"),
+])
+async def test_a_sorted_sentence_about_what_plays_with_nothing_playing_never_stores_the_words(corpus_cfg, sentence, jev_text):
+    from test_commands import jev_says
+    deps, kept = setup(corpus_cfg, None, played={"title": ROAD, "url": URL})  # it played earlier and has stopped
+    deps = replace(deps, jev=FakeJev(jev_says(sentence, "remember", text=jev_text)))
+    evts = await events(deps, sentence)
+    assert kept == [] and said(evts).startswith("Nothing is playing right now")

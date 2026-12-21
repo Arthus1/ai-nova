@@ -169,6 +169,15 @@ def make(db, **kw):
     return runs.create_run(db, **kw)
 
 
+def once(client, db, path, body=None):
+    """The run a reply or resume queues, taken out again: the run stays the newest of its conversation, so
+    the next reply to it is a reply and not a go-back."""
+    run = runs.get_run(db, post(client, path, body).json()["id"])
+    db.execute("DELETE FROM runs WHERE id = ?", (run.id,))
+    db.commit()
+    return run
+
+
 def test_stop_queued_running_and_final(env):
     client, db, _ = env
     queued = make(db)
@@ -195,14 +204,47 @@ def test_reply_continues_the_session(env):
     assert (reply.backend_choice, reply.model_choice) == ("opencode", "opencode/m")
 
 
+def test_compact_resumes_the_claude_session_with_the_compact_prompt(env):
+    client, db, _ = env
+    alive(db)
+    first = make(db, backend_choice="auto", model_choice="sonnet", mode="ask")
+    runs.update_run(db, first.id, status="finished", backend="claude", model="sonnet", session_id="abc-1")
+    r = post(client, f"/api/runs/{first.id}/compact")
+    assert r.status_code == 201
+    compact = runs.get_run(db, r.json()["id"])
+    assert (compact.prompt, compact.session_id, compact.parent_run_id, compact.skill) == ("/compact", "abc-1", first.id, None)
+    assert (compact.backend_choice, compact.model_choice, compact.mode, compact.follow_up) == ("claude", "sonnet", "ask", True)
+    assert compact.attachment_list() == []
+
+
+def test_compact_is_refused_with_a_reason_and_queues_nothing(env):
+    client, db, _ = env
+    alive(db)
+    assert post(client, "/api/runs/nope/compact").status_code == 404
+    running = make(db, backend_choice="claude")
+    runs.update_run(db, running.id, status="running", backend="claude", session_id="abc-1")
+    nosession = make(db, backend_choice="claude")
+    runs.update_run(db, nosession.id, status="finished", backend="claude")
+    opencode = make(db, backend_choice="opencode")
+    runs.update_run(db, opencode.id, status="finished", backend="opencode", session_id="abc-2")
+    foreign = make(db, backend_choice="claude")
+    runs.update_run(db, foreign.id, status="finished", backend="claude", session_id="ses_1")
+    before = len(runs.list_runs(db))
+    for run, why in ((running, "Wait for the run to finish"), (nosession, "no agent session"),
+                     (opencode, "Only a Claude conversation"), (foreign, "Only a Claude conversation")):
+        r = post(client, f"/api/runs/{run.id}/compact")
+        assert r.status_code == 409 and why in r.json()["error"], (run.id, r.text)
+    assert len(runs.list_runs(db)) == before
+
+
 def test_reply_can_pick_another_model_or_backend(env):
     client, db, _ = env
     alive(db)
     first = make(db, backend_choice="claude", model_choice="sonnet")
     runs.update_run(db, first.id, status="error", error="boom", backend="claude", model="sonnet", session_id="abc-1")
-    same = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go", "model": "opus"}).json()["id"])
+    same = once(client, db, f"/api/runs/{first.id}/reply", {"text": "go", "model": "opus"})
     assert (same.backend_choice, same.model_choice, same.session_id) == ("claude", "opus", "abc-1")
-    other = runs.get_run(db, post(client, f"/api/runs/{first.id}/resume", {"backend": "opencode"}).json()["id"])
+    other = once(client, db, f"/api/runs/{first.id}/resume", {"backend": "opencode"})
     assert (other.backend_choice, other.model_choice, other.parent_run_id) == ("opencode", None, first.id)
     for bad in ({"model": "-x"}, {"model": 5}, {"backend": "gemini"}):
         assert post(client, f"/api/runs/{first.id}/reply", {"text": "go", **bad}).status_code == 400
@@ -214,11 +256,11 @@ def test_another_backend_gets_no_session_except_claude_and_ollama(env):
     alive(db)
     first = make(db, backend_choice="claude")
     runs.update_run(db, first.id, status="finished", backend="claude", session_id="abc-1")
-    codex = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go", "backend": "codex"}).json()["id"])
+    codex = once(client, db, f"/api/runs/{first.id}/reply", {"text": "go", "backend": "codex"})
     assert (codex.backend_choice, codex.session_id, codex.parent_run_id) == ("codex", None, first.id)
-    ollama = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go", "backend": "ollama"}).json()["id"])
+    ollama = once(client, db, f"/api/runs/{first.id}/reply", {"text": "go", "backend": "ollama"})
     assert (ollama.backend_choice, ollama.session_id) == ("ollama", "abc-1")
-    same = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go", "backend": "claude"}).json()["id"])
+    same = once(client, db, f"/api/runs/{first.id}/reply", {"text": "go", "backend": "claude"})
     assert same.session_id == "abc-1"
 
 
@@ -227,9 +269,9 @@ def test_auto_never_drops_the_session_and_same_backend_keeps_the_model(env):
     alive(db)
     first = make(db, backend_choice="claude", model_choice="sonnet")
     runs.update_run(db, first.id, status="finished", backend="claude", model="opus", session_id="abc-1")
-    auto = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go", "backend": "auto"}).json()["id"])
+    auto = once(client, db, f"/api/runs/{first.id}/reply", {"text": "go", "backend": "auto"})
     assert (auto.backend_choice, auto.session_id, auto.follow_up) == ("auto", "abc-1", 1)
-    same = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go", "backend": "claude"}).json()["id"])
+    same = once(client, db, f"/api/runs/{first.id}/reply", {"text": "go", "backend": "claude"})
     assert (same.backend_choice, same.model_choice) == ("claude", "opus")
 
 
@@ -245,6 +287,8 @@ def test_a_sessionless_run_can_be_continued_on_another_agent_only(env):
         assert r.status_code == 201
         new = runs.get_run(db, r.json()["id"])
         assert (new.backend_choice, new.session_id, new.follow_up) == ("claude", None, 1)
+        db.execute("DELETE FROM runs WHERE id = ?", (new.id,))  # the failed run is the newest again
+        db.commit()
 
 
 def test_reply_and_resume_carry_skills(env):
@@ -252,12 +296,12 @@ def test_reply_and_resume_carry_skills(env):
     alive(db)
     first = make(db, backend_choice="claude", skill="graft")
     runs.update_run(db, first.id, status="finished", backend="claude", session_id="abc-1")
-    plain = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go"}).json()["id"])
+    plain = once(client, db, f"/api/runs/{first.id}/reply", {"text": "go"})
     assert plain.skill is None  # the first run's skills are not repeated
-    two = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go", "skills": [" graft ", "graft"]}).json()["id"])
+    two = once(client, db, f"/api/runs/{first.id}/reply", {"text": "go", "skills": [" graft ", "graft"]})
     assert two.skill == "graft"
     runs.update_run(db, first.id, status="error", error="boom")
-    again = runs.get_run(db, post(client, f"/api/runs/{first.id}/resume", {"skills": ["graft"]}).json()["id"])
+    again = once(client, db, f"/api/runs/{first.id}/resume", {"skills": ["graft"]})
     assert again.skill == "graft"
     for bad in ({"skills": ["no-such-skill"]}, {"skills": ["graft"] * 2 + [f"s{i}" for i in range(5)]}, {"skills": "graft"}):
         assert post(client, f"/api/runs/{first.id}/reply", {"text": "go", **bad}).status_code == 400
@@ -271,21 +315,22 @@ def test_reply_and_resume_can_switch_the_mode(env, tmp_path):
     alive(db)
     first = make(db, backend_choice="claude", mode="ask")
     runs.update_run(db, first.id, status="finished", backend="claude", session_id="abc-1")
-    kept = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go"}).json()["id"])
+    kept = once(client, db, f"/api/runs/{first.id}/reply", {"text": "go"})
     assert kept.mode == "ask"
+    runs.update_run(db, first.id, status="error", error="boom")
+    again = once(client, db, f"/api/runs/{first.id}/resume", {"mode": "agent"})
+    assert again.mode == "agent"
+    bad = post(client, f"/api/runs/{first.id}/resume", {"mode": "plan"})
+    assert (bad.status_code, bad.json()["error"]) == (400, "mode must be agent or ask")
+    runs.update_run(db, first.id, status="finished")
     work = runs.get_run(db, post(client, f"/api/runs/{first.id}/reply", {"text": "go", "mode": "agent"}).json()["id"])
     assert work.mode == "agent"
     argv, _ = agent_command(work, "claude", cfg, tmp_path)
     assert argv[argv.index("--permission-mode") + 1] == "bypassPermissions"
-    runs.update_run(db, first.id, status="error", error="boom")
-    again = runs.get_run(db, post(client, f"/api/runs/{first.id}/resume", {"mode": "agent"}).json()["id"])
-    assert again.mode == "agent"
     runs.update_run(db, work.id, status="finished", backend="claude", session_id="abc-2")
-    ask = runs.get_run(db, post(client, f"/api/runs/{work.id}/reply", {"text": "go", "mode": "ask"}).json()["id"])
+    ask = once(client, db, f"/api/runs/{work.id}/reply", {"text": "go", "mode": "ask"})
     assert ask.mode == "ask"
     assert post(client, f"/api/runs/{first.id}/reply", {"text": "go", "mode": "plan"}).status_code == 400
-    bad = post(client, f"/api/runs/{first.id}/resume", {"mode": "plan"})
-    assert (bad.status_code, bad.json()["error"]) == (400, "mode must be agent or ask")
 
 
 def test_restart_is_not_a_follow_up(env):
@@ -811,7 +856,7 @@ def test_reply_resume_and_restart_keep_the_runs_source(env):
     alive(db)
     chore = make(db, source="schedule")
     runs.update_run(db, chore.id, status="finished", backend="opencode", session_id="ses_1")
-    reply = post(client, f"/api/runs/{chore.id}/reply", {"text": "more"}).json()
+    reply = once(client, db, f"/api/runs/{chore.id}/reply", {"text": "more"}).as_dict()
     restart = post(client, f"/api/runs/{chore.id}/restart").json()
     assert reply["source"] == restart["source"] == "schedule"
 
@@ -872,3 +917,286 @@ def test_fixed_run_routes_are_not_shadowed(env):
     make(db, prompt="wake word")
     assert client.get("/api/runs/sessions", params={"q": "wake"}).json()[0]["title"] == "wake word"
     assert "workspaces" in client.get("/api/runs/workspaces").json()
+
+
+def test_context_of_a_conversation(env):
+    client, db, _ = env
+    first = make(db, prompt="x" * 40)
+    runs.update_run(db, first.id, status="finished", backend="claude", model="m", session_id="s", input_tokens=7)
+    runs.append_event(db, first.id, "usage", {"input": 100, "cache_read": 20, "cache_write": 0, "output": 5})
+    runs.append_event(db, first.id, "usage", {"limit": 1000})
+    r = client.get(f"/api/runs/{first.id}/context")
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+    body = r.json()
+    assert (body["used"], body["limit"], body["model"]) == (120, 1000, "m")
+    assert body["tokens"] == {"input": 120, "output": 0, "cache_read": 20}  # the recorded call, its cache reads included
+    assert body["parts"][0] == {"label": "Your messages", "tokens": 10, "count": 1}
+    assert client.get("/api/runs/r-000000/context").status_code == 404
+
+
+def test_transcript_of_a_conversation(env):
+    client, db, cfg = env
+    run = make(db, prompt="x")
+    assert client.get("/api/runs/r-000000/transcript").status_code == 404
+    runs.update_run(db, run.id, status="finished", backend="opencode", session_id="ses_1")
+    body = client.get(f"/api/runs/{run.id}/transcript").json()
+    assert body["available"] is False and "Only Claude" in body["reason"]
+    runs.update_run(db, run.id, backend="claude", session_id="sess1")
+    r = client.get(f"/api/runs/{run.id}/transcript")
+    assert r.json() == {"available": False, "reason": "The session file is no longer on this machine."}
+    folder = cfg.claude_projects / "-some-folder"
+    folder.mkdir(parents=True)
+    rows = [{"type": "user", "message": {"role": "user", "content": "hi"}},
+            {"type": "assistant", "message": {"role": "assistant", "content": "y" * 5000}}]
+    (folder / "sess1.jsonl").write_text("\n".join(json.dumps(x) for x in rows))
+    r = client.get(f"/api/runs/{run.id}/transcript")
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+    body = r.json()
+    assert (body["available"], body["compactions"], body["chars"]) == (True, 0, 5002)
+    assert [i["kind"] for i in body["items"]] == ["text", "text"] and body["items"][1]["cut"] is True
+    assert str(cfg.claude_projects) not in r.text
+    one = client.get(f"/api/runs/{run.id}/transcript", params={"item": 1}).json()
+    assert one == {"n": 1, "text": "y" * 5000, "chars": 5000, "cut": False}
+    assert client.get(f"/api/runs/{run.id}/transcript", params={"item": 2}).status_code == 404
+    assert (body["earlier"], client.get(f"/api/runs/{run.id}/transcript", params={"item": 1, "compactions": 0}).status_code) == (0, 200)
+    r = client.get(f"/api/runs/{run.id}/transcript", params={"item": 1, "compactions": 3})
+    assert r.status_code == 409 and r.json()["error"] == "the context changed"
+
+
+def test_transcript_without_a_session_or_a_readable_file(env, monkeypatch):
+    client, db, cfg = env
+    run = make(db, prompt="x")
+    runs.update_run(db, run.id, status="queued", backend="claude")
+    assert client.get(f"/api/runs/{run.id}/transcript").json() == {"available": False, "reason": "This conversation has no agent session yet."}
+    runs.update_run(db, run.id, session_id="sess2")
+    folder = cfg.claude_projects / "f"
+    folder.mkdir(parents=True)
+    (folder / "sess2.jsonl").mkdir()  # not a file: nothing found
+    assert "no longer" in client.get(f"/api/runs/{run.id}/transcript").json()["reason"]
+    (folder / "sess2.jsonl").rmdir()
+    (folder / "sess2.jsonl").write_text("{}")
+    from nova import transcript
+
+    def broken(path):
+        raise OSError("gone")
+    monkeypatch.setattr(transcript, "read_items", broken)
+    r = client.get(f"/api/runs/{run.id}/transcript")
+    assert r.status_code == 200 and "no longer" in r.json()["reason"]
+
+
+def test_a_working_run_borrows_the_window_an_earlier_run_on_its_model_reported(env):
+    client, db, _ = env
+    old, other, now = make(db, prompt="a"), make(db, prompt="b"), make(db, prompt="c")
+    runs.update_run(db, old.id, status="finished", backend="claude", model="m")
+    runs.append_event(db, old.id, "usage", {"limit": 1000})
+    runs.update_run(db, other.id, status="finished", backend="claude", model="bigger")
+    runs.append_event(db, other.id, "usage", {"limit": 9000})
+    runs.update_run(db, now.id, status="running", backend="claude", model="m")
+    body = client.get(f"/api/runs/{now.id}/context").json()
+    assert (body["used"], body["limit"], body["limit_earlier"]) == (None, None, False)  # nothing to show a share of
+    runs.append_event(db, now.id, "usage", {"input": 100, "cache_read": 0, "cache_write": 0, "output": 1})
+    body = client.get(f"/api/runs/{now.id}/context").json()
+    assert (body["used"], body["limit"], body["limit_earlier"]) == (100, 1000, True)
+    runs.append_event(db, now.id, "usage", {"limit": 2000})
+    body = client.get(f"/api/runs/{now.id}/context").json()
+    assert (body["limit"], body["limit_earlier"]) == (2000, False)
+    assert runs.known_window(db, "claude", "unseen") is None and runs.known_window(db, "claude", "bigger") == 9000
+
+
+# -- going back to an earlier message -------------------------------------------
+
+ANSWER = "11111111-2222-4333-8444-555555555555"
+
+
+def write_session(cfg, session, rows):
+    folder = cfg.claude_projects / "-work"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{session}.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+
+
+def two_answers(db, cfg, session="abc-1", file=True, backend="claude"):
+    """first and second, both answered in one session; the file has an answer at each run's end."""
+    first = make(db, prompt="first", backend_choice="claude")
+    runs.update_run(db, first.id, status="finished", backend=backend, session_id=session,
+                    finished_at="2026-12-21T10:00:05.000000Z")
+    second = make(db, prompt="second", backend_choice="claude", session_id=session, parent_run_id=first.id, follow_up=True)
+    runs.update_run(db, second.id, status="finished", backend=backend, session_id=session,
+                    finished_at="2026-12-21T10:01:05.000000Z")
+    if file:
+        write_session(cfg, session, [
+            {"type": "assistant", "uuid": ANSWER, "timestamp": "2026-12-21T10:00:04.900Z", "message": {}},
+            {"type": "assistant", "uuid": "22222222-2222-4333-8444-555555555555", "timestamp": "2026-12-21T10:01:04.900Z", "message": {}}])
+    return first, second
+
+
+def test_a_reply_to_an_earlier_run_goes_back_to_its_answer(env):
+    client, db, cfg = env
+    alive(db)
+    first, second = two_answers(db, cfg)
+    r = post(client, f"/api/runs/{first.id}/reply", {"text": "another way", "back": True})
+    assert r.status_code == 201, r.text
+    back = runs.get_run(db, r.json()["id"])
+    assert (back.parent_run_id, back.session_id, back.resume_at, back.follow_up) == (first.id, "abc-1", ANSWER, 1)
+    assert [r.id for r in runs.thread(db, first.id)] == [first.id, second.id, back.id]
+
+
+def test_going_back_is_refused_with_a_reason_and_queues_nothing(env):
+    client, db, cfg = env
+    alive(db)
+    first, second = two_answers(db, cfg)
+    before = len(runs.list_runs(db))
+    runs.update_run(db, second.id, status="running")
+    r = post(client, f"/api/runs/{first.id}/reply", {"text": "x", "back": True})
+    assert r.status_code == 409 and r.json()["error"] == "Wait for the conversation to finish, or stop it first."
+    assert runs.get_run(db, second.id).status == "running"  # not stopped
+    runs.update_run(db, second.id, status="finished")
+    runs.update_run(db, first.id, backend="opencode")
+    r = post(client, f"/api/runs/{first.id}/reply", {"text": "x", "back": True})
+    assert r.status_code == 409 and "Only a Claude conversation can go back" in r.json()["error"]
+    runs.update_run(db, first.id, backend="claude", session_id="ses_1")
+    assert "Only a Claude conversation can go back" in post(client, f"/api/runs/{first.id}/reply", {"text": "x", "back": True}).json()["error"]
+    assert len(runs.list_runs(db)) == before
+
+
+def test_going_back_needs_the_agents_record_of_that_message(env):
+    client, db, cfg = env
+    alive(db)
+    gone, _ = two_answers(db, cfg, file=False)
+    early, _ = two_answers(db, cfg, session="abc-2", file=False)
+    write_session(cfg, "abc-2", [{"type": "assistant", "uuid": ANSWER, "timestamp": "2026-12-21T11:00:00.000Z", "message": {}}])
+    for run in (gone, early):
+        r = post(client, f"/api/runs/{run.id}/reply", {"text": "x", "back": True})
+        assert r.status_code == 409 and "no longer on this machine" in r.json()["error"]
+
+
+def test_going_back_on_another_agent_hands_over_as_text(env):
+    client, db, cfg = env
+    alive(db)
+    first, _ = two_answers(db, cfg, file=False, backend="opencode")  # no file needed: the session is not resumed
+    runs.update_run(db, first.id, session_id="ses_1")
+    r = post(client, f"/api/runs/{first.id}/reply", {"text": "x", "backend": "claude", "back": True})
+    assert r.status_code == 201, r.text
+    back = runs.get_run(db, r.json()["id"])
+    assert back.session_id is None and back.resume_at is None and back.parent_run_id == first.id
+
+
+def test_the_thread_marks_the_runs_the_agent_no_longer_remembers(env):
+    client, db, cfg = env
+    first, second = two_answers(db, cfg)
+    third = make(db, prompt="third", parent_run_id=first.id, follow_up=True, resume_at=ANSWER)
+    fourth = make(db, prompt="fourth", parent_run_id=third.id, follow_up=True)
+    fifth = make(db, prompt="fifth", parent_run_id=first.id, follow_up=True, resume_at=ANSWER)  # back a second time
+    body = client.get(f"/api/runs/sessions/{fourth.id}").json()
+    assert {r["id"]: r["reverted"] for r in body["runs"]} == {
+        first.id: False, second.id: True, third.id: True, fourth.id: True, fifth.id: False}
+    assert body["runs"][-1]["resume_at"] == ANSWER
+
+
+def test_a_conversation_that_never_went_back_has_nothing_reverted(env):
+    client, db, cfg = env
+    first, second = two_answers(db, cfg)
+    restart = make(db, prompt="first", parent_run_id=second.id)  # a restart links the same way, without follow_up
+    body = client.get(f"/api/runs/sessions/{first.id}").json()
+    assert [r["reverted"] for r in body["runs"]] == [False, False, False] and body["runs"][-1]["id"] == restart.id
+
+
+def test_a_reply_to_an_earlier_message_without_back_joins_the_end_of_the_conversation(env):
+    client, db, cfg = env
+    alive(db)
+    first, second = two_answers(db, cfg)
+    r = post(client, f"/api/runs/{first.id}/reply", {"text": "from a page that is behind"})
+    assert r.status_code == 201, r.text
+    joined = runs.get_run(db, r.json()["id"])
+    assert (joined.parent_run_id, joined.session_id, joined.resume_at) == (second.id, "abc-1", None)
+    assert [r["reverted"] for r in client.get(f"/api/runs/sessions/{first.id}").json()["runs"]] == [False] * 3
+
+
+def test_a_reply_to_an_earlier_message_without_back_follows_the_rules_of_the_newest_run(env):
+    client, db, cfg = env
+    alive(db)
+    first, second = two_answers(db, cfg)
+    runs.update_run(db, second.id, status="running")
+    stopped = post(client, f"/api/runs/{first.id}/reply", {"text": "x"})  # a running run with a session: stopped, as a normal reply does
+    assert stopped.status_code == 201 and runs.get_run(db, second.id).status == "cancelling"
+
+
+def test_back_must_be_a_boolean_and_means_nothing_on_the_newest_run(env):
+    client, db, cfg = env
+    alive(db)
+    first, second = two_answers(db, cfg)
+    for bad in ("yes", 1, None):
+        r = post(client, f"/api/runs/{first.id}/reply", {"text": "x", "back": bad})
+        assert r.status_code == 400 and r.json()["error"] == "back must be true or false"
+    same = post(client, f"/api/runs/{second.id}/reply", {"text": "x", "back": True})
+    assert same.status_code == 201 and runs.get_run(db, same.json()["id"]).resume_at is None
+
+
+def failed_back(db, cfg, status="error"):
+    """first and second answered, third went back to first and ended before the CLI reported its new session."""
+    first, second = two_answers(db, cfg)
+    third = make(db, prompt="third", backend_choice="claude", session_id="abc-1", parent_run_id=first.id,
+                 follow_up=True, resume_at=ANSWER)
+    runs.update_run(db, third.id, status=status, backend="claude", session_id="abc-1", error="usage limit")
+    return third
+
+
+@pytest.mark.parametrize("route,body", [("resume", {}), ("reply", {"text": "go on"})])
+def test_continuing_a_go_back_that_failed_before_its_fork_still_goes_back(env, route, body):
+    client, db, cfg = env
+    alive(db)
+    third = failed_back(db, cfg, "error" if route == "resume" else "cancelled")  # a reply to a stopped run is fine too
+    again = runs.get_run(db, post(client, f"/api/runs/{third.id}/{route}", body).json()["id"])
+    assert (again.session_id, again.resume_at, again.parent_run_id) == ("abc-1", ANSWER, third.id)
+
+
+@pytest.mark.parametrize("route,body", [("resume", {}), ("reply", {"text": "go on"})])
+def test_continuing_a_go_back_whose_fork_happened_does_not_go_back_again(env, route, body):
+    client, db, cfg = env
+    alive(db)
+    third = failed_back(db, cfg)
+    runs.update_run(db, third.id, session_id="abc-new")
+    again = runs.get_run(db, post(client, f"/api/runs/{third.id}/{route}", body).json()["id"])
+    assert (again.session_id, again.resume_at) == ("abc-new", None)
+
+
+def test_going_back_to_a_go_back_that_failed_before_its_fork_uses_its_own_point(env):
+    client, db, cfg = env
+    alive(db)
+    first, second = two_answers(db, cfg)
+    third = make(db, prompt="third", backend_choice="claude", session_id="abc-1", parent_run_id=first.id,
+                 follow_up=True, resume_at=ANSWER)  # went back to first, died before its session existed
+    runs.update_run(db, third.id, status="error", backend="claude", session_id="abc-1",
+                    finished_at="2026-12-21T10:02:05.000000Z")
+    write_session(cfg, "abc-1", [
+        {"type": "assistant", "uuid": ANSWER, "timestamp": "2026-12-21T10:00:04.900Z", "message": {}},
+        {"type": "assistant", "uuid": "22222222-2222-4333-8444-555555555555", "timestamp": "2026-12-21T10:01:04.900Z", "message": {}}])
+    fourth = make(db, prompt="fourth", backend_choice="claude", session_id="abc-1", parent_run_id=third.id, follow_up=True)
+    runs.update_run(db, fourth.id, status="finished", backend="claude", session_id="abc-2", finished_at="2026-12-21T10:03:00.000000Z")
+    r = post(client, f"/api/runs/{third.id}/reply", {"text": "x", "back": True})  # back to before fourth, i.e. after third
+    assert r.status_code == 201, r.text
+    assert runs.get_run(db, r.json()["id"]).resume_at == ANSWER  # not the second's answer, which third never kept
+
+
+def test_resume_restart_and_compact_refuse_a_run_that_has_newer_messages(env):
+    client, db, cfg = env
+    alive(db)
+    first, second = two_answers(db, cfg)
+    runs.update_run(db, first.id, status="error", error="boom")
+    before = len(runs.list_runs(db))
+    for action in ("resume", "restart", "compact"):
+        r = post(client, f"/api/runs/{first.id}/{action}")
+        assert r.status_code == 409 and r.json()["error"] == "This conversation has newer messages: open it again and use its last message.", action
+    assert len(runs.list_runs(db)) == before
+
+
+def test_going_back_to_right_after_a_compact_is_refused(env):
+    client, db, cfg = env
+    alive(db)
+    first, second = two_answers(db, cfg)
+    compact = make(db, prompt="/compact", backend_choice="claude", session_id="abc-1", parent_run_id=second.id, follow_up=True)
+    runs.update_run(db, compact.id, status="finished", backend="claude", session_id="abc-1", finished_at="2026-12-21T10:02:05.000000Z")
+    last = make(db, prompt="more", backend_choice="claude", session_id="abc-1", parent_run_id=compact.id, follow_up=True)
+    runs.update_run(db, last.id, status="finished", backend="claude", session_id="abc-1")
+    r = post(client, f"/api/runs/{compact.id}/reply", {"text": "x", "back": True})
+    assert r.status_code == 409 and r.json()["error"] == "Go back to before the Compact message instead."
+    assert post(client, f"/api/runs/{second.id}/reply", {"text": "x", "back": True}).status_code == 201  # before the compact itself

@@ -37,6 +37,10 @@ export type Run = {
   terminal_command?: string | null
   /** Who started it: you, or NOVA on its own (a schedule, the review queue, a script, preflight) */
   source?: RunSource
+  /** The agent no longer remembers this run: the conversation went back to before a later message (thread only) */
+  reverted?: boolean
+  /** The agent's answer in `session_id` this run continued from, as a new session (going back) */
+  resume_at?: string | null
 }
 
 export type RunSource = 'you' | 'schedule' | 'review' | 'script' | 'check'
@@ -133,6 +137,22 @@ export function lastRunActions(run: Pick<Run, 'status' | 'session_id'>) {
   }
 }
 
+/**
+ * Going back to before `turnId`'s message: the run a reply goes to (`before`, the turn's parent), or null when it
+ * is not offered: the first message, one already left behind, a conversation that is still working, or an agent
+ * session that cannot be cut there (only Claude's can; with the change closed the next message starts fresh anyway),
+ * or a compaction right before it.
+ */
+export function goBackTarget(runs: Run[], turnId: string, changeState?: string): { turn: Run; before: Run } | null {
+  const turn = runs.find((r) => r.id === turnId)
+  const before = turn && runs.find((r) => r.id === turn.parent_run_id)
+  const newest = runs.at(-1)
+  if (!turn || !before || !newest || turn.reverted || !isFinal(newest) || !isFinal(before) || !before.session_id) return null
+  if (before.prompt.trim() === COMPACT_PROMPT && !before.skill) return null // the cut would fall before the compaction and undo it
+  const claude = ['claude', 'ollama'].includes(before.backend ?? before.backend_choice) && !before.session_id.startsWith('ses_')
+  return claude || (!!changeState && changeState !== 'open') ? { turn, before } : null
+}
+
 /** "just now", "5 min ago", "3 h ago", "2 d ago", then the date ("2 Dec", with the year when it is not this one). */
 export function whenLabel(iso: string | null, now: Date = new Date()): string {
   const at = iso ? new Date(iso) : null
@@ -201,6 +221,9 @@ export function modelsFor(runner: Pick<RunnerInfo, 'models' | 'pin'> | null, bac
   if (choice === 'claude' || choice === 'cursor' || choice === 'codex') return listed(choice)
   return [...listed('claude'), ...listed('opencode')]
 }
+/** The prompt of a run that only compacts the agent's session (`COMPACT_PROMPT` in runs.py). */
+export const COMPACT_PROMPT = '/compact'
+
 /** What a reply or resume asks for besides its text; each left out when the owner kept the last run's. */
 export type FollowUpChoice = { backend?: string; model?: string | null; skills?: string[]; mode?: 'agent' | 'ask'; attachments?: string[] }
 
@@ -306,6 +329,66 @@ export function elapsed(startedAt: string | null, finishedAt: string | null, now
   return duration((end - Date.parse(startedAt)) / 1000)
 }
 
+/** What the Context panel shows: the agent's context window, the totals and an estimate of what filled it. */
+export type RunContext = {
+  backend: string | null
+  model: string | null
+  used: number | null
+  limit: number | null
+  /** the window size is what an earlier run on this model reported: this run has not named its own yet */
+  limit_earlier: boolean
+  /** `used` was measured before the conversation's last compaction */
+  used_stale: boolean
+  /** the conversation's change is closed: the next message starts a fresh agent session */
+  fresh_next: boolean
+  /** the conversation went back to an earlier message and the agent has not reported its size since */
+  went_back: boolean
+  /** how often the agent summarised the conversation to free its context */
+  compactions: number
+  tokens: { input: number; output: number; cache_read: number }
+  cost_usd: number | null
+  messages: number
+  turns: number
+  steps: number
+  parts: { label: string; tokens: number; count: number }[]
+}
+
+/** One message block in the agent's context, its text cut to a few thousand characters when `cut`. */
+export type ContextItem = {
+  n: number
+  role: 'user' | 'assistant'
+  kind: 'text' | 'thinking' | 'tool_use' | 'tool_result' | 'summary' | 'image'
+  tool: string | null
+  text: string
+  chars: number
+  cut: boolean
+}
+
+export type Transcript =
+  | { available: true; compactions: number; chars: number; earlier: number; items: ContextItem[] }
+  | { available: false; reason: string }
+
+/** A token count in few characters: 950, 12.3k, 1.2M. */
+export function tokenCount(n: number): string {
+  if (n < 1000) return String(Math.round(n))
+  const tenths = Math.round(n / 100) // in hundreds
+  if (tenths < 10000) return `${(tenths / 10).toFixed(1).replace(/\.0$/, '')}k`
+  return `${(Math.round(n / 100000) / 10).toFixed(1).replace(/\.0$/, '')}M`
+}
+
+/** The thread needs about 27rem beside the 19rem panel; narrower than this the panel folds above it. */
+export const SPLIT_NARROW_REM = 46
+export const splitIsNarrow = (widthPx: number, rootFontPx = 16) => widthPx < SPLIT_NARROW_REM * rootFontPx
+
+/** From this share on the window bar warns: the agent will soon summarise the conversation or run out. */
+export const WINDOW_HIGH = 80
+
+/** How much of the window is used, 0 to 100; null without a window or a count. */
+export function windowPercent(used: number | null, limit: number | null): number | null {
+  if (used == null || !limit || limit <= 0) return null
+  return Math.min(100, Math.max(0, Math.round((used / limit) * 100)))
+}
+
 export const cost = (usd: number | null) => (usd == null ? '' : usd === 0 ? 'free' : `$${usd.toFixed(usd < 0.1 ? 3 : 2)}`)
 
 // the core's limits (uploads.py), checked here so a refused file never travels
@@ -352,10 +435,16 @@ export const runsApi = {
   addWorkspace: (path: string) => call<{ workspaces: Workspace[] }>('/api/runs/workspaces', { path }),
   removeWorkspace: (path: string) => call<{ workspaces: Workspace[] }>('/api/runs/workspaces', { path }, 'DELETE'),
   thread: (runId: string) => call<Thread>(`/api/runs/sessions/${runId}`),
+  context: (id: string) => call<RunContext>(`/api/runs/${id}/context`),
+  transcript: (id: string) => call<Transcript>(`/api/runs/${id}/transcript`),
+  transcriptItem: (id: string, n: number, compactions: number) =>
+    call<{ n: number; text: string; chars: number; cut: boolean }>(`/api/runs/${id}/transcript?item=${n}&compactions=${compactions}`),
   get: (id: string) => call<{ run: Run; events: RunEvent[] }>(`/api/runs/${id}`),
   create: (run: NewRun) => call<Run>('/api/runs', run),
   stop: (id: string) => call<Run>(`/api/runs/${id}/stop`, {}),
-  reply: (id: string, text: string, choice?: FollowUpChoice) => call<Run>(`/api/runs/${id}/reply`, { text, ...choice }),
+  /** `back`: the reply goes back to before the message after run `id` (else it joins the end of the conversation) */
+  reply: (id: string, text: string, choice?: FollowUpChoice, back = false) => call<Run>(`/api/runs/${id}/reply`, { text, ...choice, ...(back ? { back } : {}) }),
+  compact: (id: string) => call<Run>(`/api/runs/${id}/compact`, {}),
   resume: (id: string, text = '', choice?: FollowUpChoice) => call<Run>(`/api/runs/${id}/resume`, { text, ...choice }),
   restart: (id: string) => call<Run>(`/api/runs/${id}/restart`, {}),
   runner: () => call<RunnerInfo>('/api/runner'),

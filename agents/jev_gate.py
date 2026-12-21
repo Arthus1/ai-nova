@@ -13,10 +13,12 @@ kerpopule/hermes-jev-skills (MIT).
 """
 from __future__ import annotations
 
+import bisect
 import os
 import re
 import shlex
 import time
+import urllib.parse
 from pathlib import Path
 
 import jevlib
@@ -162,6 +164,30 @@ def is_plain_push(command: str) -> bool:
     return ".." not in remote + branch and not branch.startswith("refs/")
 
 
+# Publishing a release for a tag that is already on the remote, and nothing else: the same whole-command rule.
+# --verify-tag is required (gh then never makes a tag itself); no files are attached; a title is one quoted string
+# with nothing the shell would expand. The release goes to the current folder's own repo (no --repo), and the notes
+# are one .md file: a file under /tmp, or a relative path when the command runs in a git repo or a temp folder,
+# so a note from anywhere else (the notes vault, the home folder) cannot be published as release notes.
+_TITLE = r"""(?:"[^"$`\\!\n\r]*"|'[^'\n\r]*')"""
+_NOTES = r"(?P<notes>/tmp/[A-Za-z0-9_][A-Za-z0-9_./-]*\.md|[A-Za-z0-9_][A-Za-z0-9_./-]*\.md)"
+_RELEASE = re.compile(
+    r"gh release create [A-Za-z0-9_][A-Za-z0-9_.-]*"
+    rf"(?P<opts>(?: (?:--verify-tag|--latest|--draft|--prerelease|--title {_TITLE}|--notes-file {_NOTES}))+)"
+    r"(?: 2>&1)?(?: \| (?:tail|head)(?: -n ?[0-9]+| -[0-9]+)?)?")
+
+
+def is_release_publish(command: str, cwd: str = "") -> bool:
+    m = _RELEASE.fullmatch(command)
+    if m is None:
+        return False
+    opts = re.sub(rf"--title {_TITLE}", "", m["opts"])  # a title's own words are not options or paths
+    if "--verify-tag" not in opts.split() or ".." in opts or opts.count("--notes-file") > 1:
+        return False
+    notes = m["notes"] or ""
+    return not notes or notes.startswith("/tmp/") or (bool(cwd) and workdir_kind(cwd) in ("repo", "temp"))
+
+
 def is_read_only(command: str) -> bool:
     segs = segments(command)
     if not segs:
@@ -251,16 +277,174 @@ def reason_for(a: dict) -> str:
 
 
 # Fixed rules checked before Jev: things the owner's rules already forbid outright.
-_LIVE_DB_WRITE = re.compile(
-    r"\bsqlite3\b(?![^|;&]*-readonly)[^|;&]*\b(?:runs|memory|nova)\.db[^|;&]*\b(DELETE|DROP|UPDATE|INSERT|ALTER|REPLACE|TRUNCATE)\b",
-    re.IGNORECASE)
+# A raw SQL write to NOVA's live runs.db, memory.db or nova.db. The database may be named by its path (absolute, ~,
+# $HOME, $NOVA_DATA_DIR) or relative to where the command runs: the hook's folder, followed through every cd and
+# pushd in the command. A scratch copy elsewhere (/tmp/…/nova.db) is not live and goes to Jev like any command.
+_LIVE_DBS = ("runs.db", "memory.db", "nova.db")
+# Read the whole command and over-approximate rather than parse the shell: loops, bash -c, xargs, comments and
+# quoting cannot hide a write this way. A read that mentions a write word is refused too; -readonly (or a
+# file:…?mode=ro name) is the way to read.
+_SQL_WRITE = re.compile(
+    r"\b(DELETE|DROP|UPDATE|INSERT|ALTER|REPLACE|TRUNCATE|VACUUM|CREATE|REINDEX|ANALYZE)\b"
+    r"|\bPRAGMA\s+[\w.]+\s*[=(]|(?<![\w/])\.(?:import|read|restore|load|shell|system|recover)\b"
+    r"|executescript\s*\(|\.commit\s*\(|\.(?:output|once)(?:\s+--?[A-Za-z][\w-]*)*\s+['\"]?\|"
+    r"|\b(?:writefile|load_extension|edit)\s*\(|\.ar\b", re.IGNORECASE)
+_REDIRECT = re.compile(r"<(?!\s*/dev/null\b)(?!\()")  # SQL from a file, a here-document or a here-string
+_CD = re.compile(r"""(?:^|[\s;&|(){}'"!`])(?:cd|pushd)(?:\s+-[-\w@]*)*(?:\s+('[^']*'|"[^"]*"|[^\s;&|)'"`]+))?""")
+_NAME_END = re.compile(r"(?:runs|memory|nova)\.db(?![\w.-])")
+_STOP = re.compile(r"[\s'\"();|&<>=,`]")
+_WORD = r"""['"]?([^\s'";|&<>()]+)['"]?"""
+# the files a step writes as a whole: .backup / .clone / .save / .output / .once FILE, and > FILE
+_OPT = r"--?[A-Za-z][\w-]*"  # one option word: a letter after the dashes, so it splits only one way
+_WRITES_FILE = re.compile(rf"\.(?:backup|clone|save|output|once|log|trace|testcase)\s+(?:{_WORD}\s+)?{_WORD}"
+                          rf"|\.open(?:\s+{_OPT})*?\s+--?new(?:\s+{_OPT})*\s+{_WORD}"
+                          rf"|\bwritefile\s*\(\s*{_WORD}"
+                          rf"|>>?[|&]?\s*{_WORD}", re.IGNORECASE)
+# dot-commands that run a shell command: .shell / .system, and .read / .output / .once / .import with a leading |
+_RUNS_SHELL = re.compile(rf"""\.(?:shell|system|ar)\b|\.(?:read|output|once|import)(?:\s+{_OPT})*\s+['"]?\|"""
+                         r"|\b(?:writefile|load_extension|edit)\s*\(", re.IGNORECASE)
+_SQLITE_CALL = re.compile(r"\bsqlite3\b(?!\.)")
+_READONLY_CALL = re.compile(r"\bsqlite3\s+(?:-(?!-?readonly\b)\S+\s+)*--?readonly\b")
 
 
-def local_deny(command: str) -> str:
-    """A reason when a fixed rule forbids the command, else ""."""
-    if _LIVE_DB_WRITE.search(command):
-        return ("raw SQL write to a live NOVA database (memory facts must go through the memory API: "
-                "memory_delete / memory_batch; raw deletes leave stale search-index rows)")
+class _TooBig(Exception):
+    """Past the rule's bounds: decided conservatively, never allowed for being large."""
+
+
+def _conservative(command: str) -> bool:
+    """Too large to resolve: refuse when it names a live-looking file and shows any sign of a write."""
+    return bool(_NAME_END.search(command)) and bool(
+        _SQL_WRITE.search(command) or _REDIRECT.search(command) or ">" in command
+        or re.search(r"\|[^|\n]*\bsqlite3\b", command)
+        or re.search(r"\.(?:backup|clone|save|output|once)\b", command, re.IGNORECASE))
+
+
+def _read_only_uri(name: str) -> bool:
+    """A file: URI that SQLite opens read-only: every mode= is ro, or immutable=1 and no other mode."""
+    query = urllib.parse.parse_qs(name.partition("?")[2])
+    modes = query.get("mode", [])
+    return (bool(modes) and all(m == "ro" for m in modes)) or (query.get("immutable") == ["1"] and not modes)
+
+
+def _expand(word: str, base: str) -> str:
+    """A folder or file word as an absolute path: quotes off, ~ / $HOME / $NOVA_DATA_DIR expanded, a relative one
+    joined to base ("" when that is unknown). A file: URI is its path."""
+    word = word.strip("\"'").removeprefix("file:").split("?")[0]
+    if word.startswith("//"):
+        word = "/" + word.lstrip("/")  # file:///path, and //home is /home
+    data = str(nova_settings.data_dir())
+    for var in ("${NOVA_DATA_DIR}", "$NOVA_DATA_DIR"):
+        if word == var or word.startswith(var + "/"):
+            word = data + word[len(var):]
+    for var in ("${HOME}", "$HOME", "~"):
+        if word == var or word.startswith(var + "/"):
+            word = str(Path.home()) + word[len(var):]
+    if not word.startswith("/"):
+        if not base:
+            return ""
+        word = os.path.join(base, word)
+    return os.path.normpath(word)
+
+
+def _folders(command: str, cwd: str) -> list[str]:
+    """Every folder the command could run a step in: the hook's, the home folder, every absolute cd / pushd target,
+    each relative target taken from each of those and from the folder reached step by step (a cd in a subshell,
+    a failed cd or one inside a bash -c string may or may not apply)."""
+    roots = [f for f in (cwd, str(Path.home())) if f]
+    targets = [m.group(1) or "~" for m in _CD.finditer(command)]
+    if len(targets) > 128:
+        raise _TooBig
+    for t in targets:
+        spot = _expand(t, "")
+        if spot and spot not in roots:
+            roots.append(spot)  # absolute: always kept
+    folders, here = list(roots), cwd
+    for t in targets:
+        if t == "-":
+            here = ""
+            continue
+        here = _expand(t, here) if here or t.startswith(("/", "~", "$")) else ""
+        for spot in [here] + [_expand(t, r) for r in roots]:
+            if spot and spot not in folders:
+                folders.append(spot)
+    return folders
+
+
+def _names(text: str) -> list[str]:
+    """Every word that ends in runs.db, memory.db or nova.db, with a file: URI's ?… query (at most 512)."""
+    stops = [m.start() for m in _STOP.finditer(text)]
+    names = []
+    found = list(_NAME_END.finditer(text))
+    if len(found) > 512:
+        raise _TooBig
+    for m in found:
+        i = bisect.bisect_left(stops, m.start())
+        start = stops[i - 1] + 1 if i else 0
+        end = m.end()
+        if text[end:end + 1] == "?":
+            q = re.match(r"\?[^\s'\";|()<>`]*", text[end:])
+            end += q.end()
+        names.append(text[start:end])
+    return names
+
+
+def _live_db_write(command: str, cwd: str) -> bool:
+    if "sqlite3" not in command:
+        return False
+    if len(command) > 100_000:  # no real command is this long: decide without the per-step work
+        return _conservative(command)
+    try:
+        return _resolved_write(command, cwd)
+    except _TooBig:
+        return _conservative(command)
+
+
+def _resolved_write(command: str, cwd: str) -> bool:
+    data = os.path.normpath(str(nova_settings.data_dir()))
+    live = {os.path.join(data, name) for name in _LIVE_DBS}
+    folders = _folders(command, cwd)
+
+    seen: dict[str, bool] = {}
+
+    def is_live(name: str) -> bool:
+        if name not in seen:
+            bare = name.strip("'\"").removeprefix("file:")
+            spots = [_expand(name, "")] if bare.startswith(("/", "~", "$")) else [_expand(name, f) for f in folders]
+            seen[name] = bool(live & set(spots))
+        return seen[name]
+
+    # every live name in the text counts: a step split loses names in continued lines, here-documents and
+    # variables; so a live file only copied (cp) next to a write on a copy is refused too
+    names = _names(command)
+    if len(folders) * len(names) > 20_000:
+        raise _TooBig
+    refs = [n for n in names if is_live(n)]
+    targets = [w for m in _WRITES_FILE.finditer(command) for w in m.groups() if w]
+    if any(is_live(t) for t in targets):
+        return True  # .backup / .output / > into a live file replaces it
+    if not refs:
+        return False
+    if all(_read_only_uri(n) for n in refs):
+        return False  # opened read-only by its URI
+    calls = len(_SQLITE_CALL.findall(command))
+    if "connect(" not in command and calls and calls == len(_READONLY_CALL.findall(command)) \
+            and not _RUNS_SHELL.search(command):
+        return False  # every sqlite3 call, quoted ones too, opens its database with -readonly
+    if _SQL_WRITE.search(command) or _REDIRECT.search(command):
+        return True
+    # SQL from a pipe: a sqlite3 call after a | that names a live file (a dump piped out of one into a copy is a read)
+    return any("sqlite3" in part and any(is_live(n) for n in _names(part)) for part in re.split(r"\|+", command)[1:])
+
+
+def local_deny(command: str, cwd: str = "") -> str:
+    """A reason when a fixed rule forbids the command, else "". Never raises: a rule that fails leaves it to Jev."""
+    try:
+        live_write = _live_db_write(command, cwd)
+    except Exception:  # noqa: BLE001 - the hook must answer
+        live_write = False
+    if live_write:
+        return ("raw SQL write to a live NOVA database (use NOVA's API instead; memory facts go through "
+                "memory_delete / memory_batch: raw deletes leave stale search-index rows; to read, use sqlite3 -readonly)")
     return ""
 
 
@@ -285,7 +469,7 @@ def check(command: str, task: str, cwd: str, session: str, headless: bool) -> di
     entry: dict = {"mode": mode, "session": session[:8], "headless": headless, "called": False}
     if is_read_only(command):
         return None  # judged locally; not logged (too frequent to be useful)
-    fixed = local_deny(command)
+    fixed = local_deny(command, cwd)
     if fixed:
         jevlib.log(FEATURE, entry | {"decision": "deny", "reason": "fixed rule", "fixed_rule": True})
         return _decision("deny", f"Blocked by a fixed rule: {fixed}.") if mode == "on" else None
@@ -293,6 +477,10 @@ def check(command: str, task: str, cwd: str, session: str, headless: bool) -> di
         # An ordinary push is the owner's everyday publish step, guarded by the review before it and the
         # remote's branch rules. Jev reads "pushing needs the owner" as a clear deny, which blocked every one.
         jevlib.log(FEATURE, entry | {"decision": "approve", "reason": "plain push", "fixed_rule": True})
+        return None
+    if is_release_publish(command, cwd):
+        # The step after that push: a release for a tag the remote already has. Jev denied it the same way.
+        jevlib.log(FEATURE, entry | {"decision": "approve", "reason": "release publish", "fixed_rule": True})
         return None
     if not jevlib.api_key():
         entry["skipped"] = "no_key"

@@ -42,12 +42,37 @@ and listen for "hey NOVA". Everything runs on your machine unless you pick a clo
   The list can be dragged wider (the width is kept in the browser). Each run records who started it
   (`source`: you, schedule, review, script, check); **Clean up** deletes all automated runs, all finished runs or
   picked ones with their steps and run folders (`POST /api/runs/delete`, `scope` or `ids`, `dry_run` to
-  count), never a run that is still going or belongs to an open project change.
+  count), never a run that is still going or belongs to an open project change. A stopped or finished run whose
+  change holds nothing (no commits, no edits) is deleted too: that empty change is discarded with it.
   Workspaces and threads: `GET /api/runs/workspaces` lists workspaces (projects, folders, automated) with their conversations, `POST`/`DELETE` it with `{"path"}` adds or removes a folder; `GET /api/runs/sessions/{run_id}` returns one conversation's runs, oldest first.
   **Find a past session** (above the list) searches every run's prompt, answer, error and agent text, and
   groups a run with its replies and resumes (`GET /api/runs/sessions?q=`); a result opens the session's
   newest run, where Reply continues it. A finished run also shows the shell line that continues it in a
   terminal (`terminal_command`; none for local or Ollama runs, or when the run's folder is gone).
+  **Context panel** (Settings → Runs, off by default; browser key `nova.runContext`): beside the thread, or folded
+  above it on a narrow page with the share in its title. How full the agent's context window is (Claude reports the
+  window; opencode's local models have a known one; Codex and Cursor report nothing), the bar red from 80%; tokens
+  in and out ("33.6M, of which 23.9M read from cache", counted from each model call, subagents' too), cost, and an estimate of what filled it. It counts only what
+  came after the agent's last compaction (a note in the thread marks it), and while a Claude run still works it
+  uses the window an earlier run on that model reported (`GET /api/runs/{id}/context`).
+  **Show the messages** (Claude): the messages in the agent's context, read from its own session file, only those
+  after the last compaction, each with its size, largest first or one in full on request
+  (`GET /api/runs/{id}/transcript`, the newest 2000).
+  **Compact now** (Context panel, Claude conversations; `POST /api/runs/{id}/compact`) resumes the session with `/compact`, so the agent summarises the conversation and drops the details; it cannot be undone and is refused while the run works. Typing `/compact` as a reply does the same. On a project conversation whose change is merged or discarded it is not offered: the next message starts a fresh session there, and the panel says its size is that of the last one.
+  **Go back to before a message** (Claude conversations, also Claude Code on a local model): each of your messages but the first has a Go back
+  button. The message and the later ones are greyed until you send or Cancel; the next message then continues
+  the session as it was after the earlier answer, as a new session (`POST /api/runs/{id}/reply` on the earlier run
+  with `"back": true`; the runner uses Claude Code's `--resume-session-at` with `--fork-session`, kept in
+  `runs.resume_at`). The greyed messages stay in the thread, marked, and are left out of the Context panel and of
+  any text handover. Files stay as they are. Not offered while the conversation runs, right after a Compact, or on
+  opencode, Codex and Cursor sessions; on a merged or discarded change the kept messages go to the fresh session
+  as text. A reply to an earlier run without `back` joins the end of the conversation, and Resume, Restart and
+  Compact refuse a run that is not the newest. The two Claude Code options are not in its `--help` (tested on
+  2.1.353): if a later version drops them, the message ends with an error and nothing is lost.
+  **Conversation tabs** (Settings → Runs, off by default; `nova.runTabs`): the conversations you opened stay as
+  tabs above the thread (above it at phone width too), and a dot marks one that finished since you last looked
+  (never an automated one). A conversation can be pinned to the top of its workspace or hidden in a folded
+  group; both are kept in the browser.
   Attach text, images or PDFs to a new run, or to a reply or resume in a conversation (Attach
   files, drop them on the form or the conversation, or paste an image; 10 MB each, 10 per message). They are kept in `~/.local/share/nova/uploads/`; small text is
   put in the prompt, the rest is named by path, and a PDF also gets its text from `pdftotext`
@@ -64,7 +89,12 @@ and listen for "hey NOVA". Everything runs on your machine unless you pick a clo
   `~/.local/share/nova/projects/`, plus a `CLAUDE.md`/`AGENTS.md` describing the parts. After the
   agent finishes, NOVA commits anything left over and runs each repo's test command. The run page
   shows the change per repo (commits, files, diff, tests); **Merge all** fast-forwards every base
-  branch or none of them, **Discard** throws the change away. "Work in place" (and every plan-only
+  branch or none of them, **Discard** throws the change away.
+  **Diff review** (Settings → Runs, off by default; `nova.runReview`): the change file by file with line
+  numbers, and what each message alone changed (the runner records each repo's commits per run;
+  `GET /api/changes/{id}/diff?repo=&run=`). A message that rebased onto or merged the base branch shows only
+  its own changes. Comments on lines are kept in the browser, also through folding a file, until they go to
+  the agent with the next message. "Work in place" (and every plan-only
   run) uses your own checkouts instead, with no branches.
 - **Memory**. The memory facts every agent uses, with full-text search, a character budget and
   a user model: `/api/memory/*`, and the `memory_*` tools in NOVA's MCP server (`bin/nova-mcp.py`).
@@ -227,6 +257,24 @@ after the main agent's last turn, is switched off in runs. NOVA shows the steps 
 - Every outbound HTTP call goes through one gate with a registered reason. `uv run nova drill` runs one turn
   and lists every connection it opened and what needs the network.
 - Skills are scanned before anything is written, and agents write them only through NOVA's `skill_*` tools.
+- The command check in your coding agents' hooks (Jev `gate`) decides a few commands by fixed rules before Jev
+  sees them. A raw SQL write to NOVA's live `runs.db`, `memory.db` or `nova.db` is refused. The rule reads the
+  whole command rather than parsing it, so loops, `bash -c`, `xargs`, comments and quoting do not hide anything:
+  a command that uses `sqlite3` (the program or Python's module), names one of those files (by its path with `~`,
+  `$HOME` or `$NOVA_DATA_DIR`, or relative to any folder the command may be in: the hook's, the home folder, or a
+  `cd` / `pushd` target) and shows any sign of a write (a write statement, a `PRAGMA` that sets a value, a dot-command such as
+  `.import` or `.restore`, SQL from a redirect or a pipe) is refused, and so is any step that writes a live file whole (`.backup`,
+  `.output`, `.log`, `.open --new`, `writefile()` or `>` into it). Reading needs `-readonly` among the options of every `sqlite3` call (or a
+  `file:…?mode=ro` name) and nothing that reaches outside the database (`.shell`, `.output |…`, `writefile()`,
+  `load_extension()`); without it, a read that mentions a write word is refused too. A live name anywhere in a
+  command that writes is enough, so copy a live file in a command of its own. A `.backup` out of a live file and a
+  scratch copy elsewhere go to Jev. A command too large to resolve (over 100 KB, 128 `cd`s, 512 database names, or
+  too many folder and name pairs to try)
+  is refused when it shows any sign of a write. A name in a variable or a
+  glob, or a script the command runs, is not seen: it is a guard against mistakes, not a sandbox.
+  Let through: one plain `git push`, and `gh release create` for a
+  tag already on the remote (`--verify-tag`), to the current folder's own repo, with no attached files and notes
+  from one `.md` file under `/tmp` or, from inside a git repo or a temp folder, a relative path.
 - Voice: the microphone is read only while Voice is on, text without the wake phrase is dropped, and audio
   stays in memory.
 

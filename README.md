@@ -39,7 +39,8 @@ sit, lower `[voice] sensitivity` (0.3 by default) in `nova.toml`; `uv run nova v
 
 **Coding agents, run and watched for you.** Start a run on Claude Code, opencode (free models included), Cursor
 or Codex, on one repo or a project of several. Watch each step, its tokens and cost, stop it, reply to it, or
-merge its changes when the tests pass. Schedule runs with plain words like "every Monday at 9".
+merge its changes when the tests pass. See how full the agent's context is and compact it, go back to before an
+earlier message, and review a project's changes line by line. Schedule runs with plain words like "every Monday at 9".
 
 ![The Runs page: workspaces with their conversations, and one conversation as a thread](docs/images/runs.png)
 
@@ -162,13 +163,38 @@ resumes and restarts of them, carry a tag: *scheduled* (a chore or your schedule
 memory pass) or *preflight* (its own checks). Drag the line between the list and the open conversation to
 resize (titles then wrap to three lines); double-click it to reset. **Clean up** deletes all automated runs,
 all finished runs, or the conversations you pick, after asking; a run that is still going, or whose project
-change is still open, is never deleted.
+change is still open, is never deleted (a change with nothing in it, no commits and no edits, is discarded
+with its run).
 
 **Finding an old session.** Each workspace shows its newest 50 conversations. **Find a past session** searches
 all of them: the prompts, the answers, the errors and what the agent wrote. A result opens the whole
 conversation. A finished conversation offers the command that continues it in a terminal, under **Or continue
 it in a terminal**: `cd <folder> && claude --resume <id>`, or opencode's `--session`, Cursor's `--resume`,
 `codex resume`, with a Copy button.
+
+### Inside a conversation
+
+Three extras for longer work, each switched on under **Settings → Runs** (off by default, kept in your browser):
+
+- **Context panel.** Beside the thread: how full the agent's context window is (the bar turns red from 80%), the
+  tokens and cost, and an estimate of what filled it. For Claude, **Show the messages** lists what is in the
+  agent's context, each message with its size, and **Compact now** has the agent summarise the conversation and
+  drop the details, after asking (it cannot be undone). On a project conversation whose change is merged or
+  discarded there is nothing to compact: the next message starts a fresh session, and the panel says so.
+- **Conversation tabs.** The conversations you opened stay as tabs above the thread, and a dot marks one that
+  finished since you last looked. Pin a conversation to the top of its workspace, or hide it in a folded group.
+- **Diff review** (project runs): the changes file by file with line numbers, what each message alone changed,
+  and comments on lines that go to the agent with your next message.
+
+![The Runs page with conversation tabs, a pinned conversation and the Context panel beside a Claude conversation](docs/images/runs.png)
+
+**Go back to before a message** (Claude Code conversations, always on). Each of your messages but the first has a
+small arrow. Click it, and that message and all later ones are greyed out; your next message continues from
+before it, and the agent no longer remembers the greyed ones. They stay in the thread, readable. Files stay as
+they are: going back changes the conversation, not the work on disk. Cancel undoes the choice until you send.
+It is not offered while the agent works, or right after a Compact (go back to before the Compact instead).
+
+![Going back: the later messages greyed out, and the agent's answer continuing from before them](docs/images/go-back.png)
 
 ### Projects: one change across several repos
 
@@ -193,7 +219,10 @@ shows the change per repo: commits, files, the diff and the test result. **Merge
 repo's base branch, or none of them if one cannot move (failed tests ask "Merge anyway?"; a base branch that moved
 on meanwhile asks you to reply "rebase onto main and fix conflicts" first). **Discard** deletes the copies and the
 branches. Tick *Work in place* to skip the copies and let the agent change your checkouts directly (planning-only
-runs always do).
+runs always do). With the diff review on, each message's own changes can be read file by file, and a comment on a
+line goes to the agent with your next message ("rename this", "this breaks on an empty list").
+
+![The diff review: one message's changes in a project, file by file, with a comment on a line](docs/images/diff-review.png)
 
 ![A finished project run: the agent's steps, a commit and passing tests in each of three repos, then Merge all or Discard](docs/images/project-run.png)
 
@@ -238,7 +267,9 @@ and steadier:
 - **Runs are watched.** Every few minutes Jev checks each running agent: is it waiting for you, stuck, or out of
   its depth? The answer shows on the run page and the Runs badge.
 - **Your coding agents get it too** (`uv run nova agents install`): the memory facts that matter for each message,
-  a second opinion before a risky shell command, a gate on which facts the memory pass keeps, and `jevq`, a
+  a second opinion before a risky shell command (a few are decided by fixed rules first: a raw SQL write to
+  NOVA's live databases is always refused, and an ordinary `git push` or a release for an already pushed tag is
+  let through), a gate on which facts the memory pass keeps, and `jevq`, a
   command line for quick decisions ("find the Sign in button in this page snapshot").
 
 To add it, put `TYPESAFE_API_KEY=…` in `~/.config/nova/nova.env` (mode 0600) and set

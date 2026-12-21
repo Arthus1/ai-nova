@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { cost, elapsed, isFinal, runsApi, STATUS_WORDS, streamRun, timelineFrom, type Run, type RunEvent, type TimelineItem } from '../lib/runs'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { COMPACT_PROMPT, cost, elapsed, isFinal, runsApi, STATUS_WORDS, streamRun, timelineFrom, type Run, type RunEvent, type TimelineItem } from '../lib/runs'
 import { skillsLabel } from '../lib/skillpick'
 import { Markdown } from './Markdown'
 
@@ -112,10 +112,18 @@ type Props = {
   /** the conversation's last run: only its error says what Resume or Restart would do */
   last: boolean
   onRun(run: Run): void
+  /** shown under the agent's answer: what this message changed */
+  after?: ReactNode
+  /** greyed: the agent will not (or no longer does) remember this message */
+  faded?: boolean
+  /** the first greyed message of a group says so */
+  revertedNote?: boolean
+  /** offers "Go back to before this message" */
+  onBack?: () => void
 }
 
 /** One message of a conversation: what you asked, what the agent did and said, and a slim line about the run. */
-export function RunTurn({ run, last, onRun }: Props) {
+export function RunTurn({ run, last, onRun, after, faded, revertedNote, onBack }: Props) {
   const { events, error } = useRunEvents(run.id, onRun)
   const [, tick] = useState(0)
 
@@ -136,11 +144,19 @@ export function RunTurn({ run, last, onRun }: Props) {
   const explanation = last ? why(run) : null
 
   return (
-    <div className="turn">
+    <div className="turn" data-faded={faded || undefined}>
+      {revertedNote && <p className="run-note turn-reverted">The agent no longer remembers the greyed messages: the conversation went back to before this one.</p>}
       <section className="timeline" aria-label="What the agent did" aria-live={final ? undefined : 'polite'}>
-        <div className="tl-you">
-          <h3>You</h3>
-          <p>{run.prompt}</p>
+        <div className="tl-you" data-back={onBack ? '' : undefined}>
+          <h3>You{faded && <span className="visually-hidden">, not remembered by the agent</span>}</h3>
+          {onBack && (
+            <button type="button" className="tl-back" title="Go back to before this message" aria-label="Go back to before this message" onClick={onBack}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+              </svg>
+            </button>
+          )}
+          <p>{run.prompt.trim() === COMPACT_PROMPT ? 'Compact the conversation' : run.prompt}</p>
           {run.attachments?.length > 0 && (
             <ul className="tl-files" aria-label="Attached files">
               {run.attachments.map((a) => (
@@ -178,6 +194,8 @@ export function RunTurn({ run, last, onRun }: Props) {
             : <p className="run-why">Jev only advises: the run keeps going until you stop it or reply. What the agent asks is at the end of its last message, above; a reply below stops this run and continues the conversation.</p>}
         </div>
       )}
+
+      {after}
 
       <p className="run-meta turn-meta">
         {run.status !== 'finished' && <span className="run-status" data-status={run.status}>{STATUS_WORDS[run.status]}</span>}

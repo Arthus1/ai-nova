@@ -54,3 +54,31 @@ describe('RunTurn subagents', () => {
     expect(host.textContent?.match(/All built/g)).toHaveLength(1)
   })
 })
+
+describe('RunTurn prompt', () => {
+  let host: HTMLDivElement
+  let root: Root
+  beforeEach(() => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+  })
+  afterEach(() => {
+    act(() => root.unmount())
+    host.remove()
+  })
+  const you = async (prompt: string) => {
+    const r = { ...run('finished'), prompt }
+    api.get.mockResolvedValue({ run: r, events: [] })
+    await act(async () => root.render(createElement(RunTurn, { run: r, last: true, onRun: () => {} })))
+    return host.querySelector('.tl-you p')?.textContent
+  }
+
+  it('shows a compact run as "Compact the conversation"', async () => {
+    expect(await you('/compact')).toBe('Compact the conversation')
+  })
+
+  it('shows any other prompt as written', async () => {
+    expect(await you('/compact the logs please')).toBe('/compact the logs please')
+  })
+})

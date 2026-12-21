@@ -84,9 +84,14 @@ at a time (2 by default).
    Jev's supervisor, if set up, looks every few minutes for a run that waits for you or is stuck.
 4. **Finished, error or cancelled.** On *Automatic*, an opencode run that fails or returns nothing is retried once
    on Claude, and a Claude run that hits its usage limit is retried once on opencode. A reply continues the same agent session as a new run.
+   A reply that goes back to before a later message resumes the session as it was after an earlier run's answer,
+   as a new session (`runs.resume_at`, Claude Code's `--resume-session-at` with `--fork-session`); the later runs
+   stay in the conversation but are no longer on its path. Compact now is a reply whose whole message is
+   `/compact`.
 5. **Wrapped up** (project runs, `projects.wrap_up`): what the agent left uncommitted is committed as
    `NOVA <change-id>: <first line of the task>`, then each repo's test command runs and its exit code and output
-   tail are kept.
+   tail are kept. Each repo's commits before and after the run are recorded per run, so the diff review can show
+   what one message alone changed.
 6. **Merge all or Discard** (`projects.merge_all`, `discard`). Merge checks every changed repo first (base branch
    still there, the change still a fast-forward of it, no uncommitted work in your checkout of that branch), then
    moves each base branch; if one fails, the ones already moved are put back, so it is all or nothing. Both end by

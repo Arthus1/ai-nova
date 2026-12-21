@@ -66,7 +66,7 @@ def chat(client, text, conversation_id=None):
 
 
 def test_health(client):
-    assert client.get("/api/health").json() == {"ok": True, "version": "1.0.0"}
+    assert client.get("/api/health").json() == {"ok": True, "version": "1.1.0"}
 
 
 def test_graph_shape(client):

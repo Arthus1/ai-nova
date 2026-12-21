@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { skillsLabel } from '../lib/skillpick'
 import { isFinal, runsApi, sessionMeta, STATUS_WORDS, type Run, type RunnerInfo, type RunSession, type Workspace } from '../lib/runs'
 import { useListResize } from './ListResizer'
 import { NewRunForm } from './NewRunForm'
 import { ProjectsPanel } from './ProjectsPanel'
+import { addMark, closeTab, forgetMarks, hideSession, isOpenTab, loadHidden, loadPinned, loadSeen, loadTabs, nextSeen, removeMark, saveHidden, savePinned, saveSeen, saveTabs, syncTabs, unreadSessions, type Convo, type Seen, type Tab } from '../lib/runtabs'
 import { RunThread } from './RunThread'
 import { SchedulesPanel } from './SchedulesPanel'
 import { WorkspaceTree } from './WorkspaceTree'
@@ -19,9 +20,15 @@ type Props = {
   /** Open the new-run form with this prompt (from Backlog), once. */
   draft?: string | null
   onDraftTaken?(): void
+  /** Show the Context panel beside an open conversation. */
+  contextPanel?: boolean
+  /** Diffs file by file with line comments, and what each message changed. */
+  diffReview?: boolean
+  /** Open conversations as tabs above the thread, and a dot on the ones that finished since the owner looked. */
+  tabs?: boolean
 }
 
-export function RunsRoom({ runs, runner, ollamaModels, llamacppModels, openId, onOpen, onChanged, draft = null, onDraftTaken }: Props) {
+export function RunsRoom({ runs, runner, ollamaModels, llamacppModels, openId, onOpen, onChanged, draft = null, onDraftTaken, contextPanel = false, diffReview = false, tabs: tabsOn = false }: Props) {
   const [creating, setCreating] = useState(draft !== null)
   // a new chat from a workspace's "+" starts in that folder or project
   const [newIn, setNewIn] = useState<{ n: number; workspace?: string; projectId?: string }>({ n: 0 })
@@ -113,6 +120,8 @@ export function RunsRoom({ runs, runner, ollamaModels, llamacppModels, openId, o
       else next.add(id)
       return next
     })
+  // "1 kept: its project change has work in it (Merge all or Discard it first)." — the server's reasons, once each
+  const keptNote = (kept: { why: string }[]) => `${kept.length} kept: ${[...new Set(kept.map((k) => k.why))].join('; ')}.`
   const clean = async (body: { scope: 'automated' | 'all' } | { ids: string[] }, what: string) => {
     setCleanBusy(true)
     setCleanNote(null)
@@ -120,16 +129,21 @@ export function RunsRoom({ runs, runner, ollamaModels, llamacppModels, openId, o
       const dry = await runsApi.cleanup(body, true)
       const count = dry.would_delete ?? 0
       if (count === 0) {
-        setCleanNote(dry.kept.length ? `Nothing to delete: ${dry.kept.length} still running or in an open project change.` : 'Nothing to delete.')
+        setCleanNote(dry.kept.length ? `Nothing to delete: ${keptNote(dry.kept)}` : 'Nothing to delete.')
         return
       }
       if (!window.confirm(`Delete ${count} ${what}${count === 1 ? '' : 's'} and their steps? This cannot be undone.`)) return
       const done = await runsApi.cleanup(body)
       setPicked(new Set())
       setGone((now) => new Set([...now, ...done.ids]))
+      if (tabsOn) {
+        // pins and hides of the conversations just deleted (only those on screen can be matched)
+        const deleted = new Set(shownSpaces.flatMap((w) => w.sessions).filter((s) => s.ids.some((id) => done.ids.includes(id))).map((s) => s.session))
+        setMarks((m) => ({ pinned: forgetMarks(m.pinned, deleted), hidden: forgetMarks(m.hidden, deleted) }))
+      }
       if (openId && done.ids.includes(openId)) onOpen(null)
       setCleanNote(
-        `Deleted ${done.deleted}.` + (done.kept.length ? ` Kept ${done.kept.length}: still running or in an open project change.` : ''),
+        `Deleted ${done.deleted}.` + (done.kept.length ? ` ${keptNote(done.kept)}` : ''),
       )
       onChanged()
     } catch (err) {
@@ -146,14 +160,82 @@ export function RunsRoom({ runs, runner, ollamaModels, llamacppModels, openId, o
     onOpen(null)
   }
 
+  // tabs: the open ones, what was seen, and the conversations the owner closed (no tab again until opened on purpose)
+  const [openTabs, setOpenTabs] = useState<Tab[]>(() => (tabsOn ? loadTabs() : []))
+  const [seen, setSeen] = useState<Seen | null>(() => (tabsOn ? loadSeen() : null))
+  const [closed, setClosed] = useState<Set<string>>(new Set())
+  const [pinned, setPinned] = useState<string[]>(() => (tabsOn ? loadPinned() : []))
+  const [hidden, setHidden] = useState<string[]>(() => (tabsOn ? loadHidden() : []))
+  // the ref holds the newest lists: a handler that ran before an await must not write back older ones
+  const marked = useRef({ pinned, hidden })
+  const setMarks = (change: (now: { pinned: string[]; hidden: string[] }) => { pinned: string[]; hidden: string[] }) => {
+    const now = marked.current
+    const next = change(now)
+    marked.current = next
+    if (next.pinned !== now.pinned) {
+      setPinned(next.pinned)
+      savePinned(next.pinned)
+    }
+    if (next.hidden !== now.hidden) {
+      setHidden(next.hidden)
+      saveHidden(next.hidden)
+    }
+  }
+  const convos: Convo[] = (spaces ?? []).flatMap((w) => w.sessions).filter((s) => !s.ids.some((id) => gone.has(id)))
+  const known: Convo[] = [...convos, ...(found ?? []).filter((s) => !gone.has(s.latest.id)).map((s) => ({ ...s, ids: [s.latest.id] }))]
+  const convoOf = (id: string) => known.find((c) => c.ids.includes(id))
+
+  useEffect(() => {
+    if (!tabsOn) return
+    const next = syncTabs(openTabs, known, openId, gone, closed)
+    if (next !== openTabs) {
+      setOpenTabs(next)
+      saveTabs(next)
+    }
+    // known is rebuilt every render: it changes with spaces and found
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tabsOn, spaces, found, gone, openId, closed, openTabs])
+
+  useEffect(() => {
+    if (!tabsOn || spaces === null) return
+    const next = nextSeen(seen, convos, openTabs, openId)
+    if (next !== seen) {
+      setSeen(next)
+      saveSeen(next)
+    }
+    // convos is rebuilt every render: it changes with spaces and gone
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tabsOn, spaces, gone, openId, openTabs, seen])
+
+  const unread = useMemo(
+    () => (tabsOn ? unreadSessions(seen, convos, openId, new Set((spaces ?? []).filter((w) => w.kind === 'automated').flatMap((w) => w.sessions.map((s) => s.session)))) : undefined),
+    // convos is rebuilt every render: it changes with spaces and gone
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [tabsOn, seen, spaces, gone, openId],
+  )
+
+  // the open conversation's tab stays in view when the strip is longer than the pane
+  const stripRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    stripRef.current?.querySelector('.run-tab[data-selected]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [openId, openTabs, creating])
+
   const open = (id: string) => {
+    const c = convoOf(id)
+    if (c && closed.has(c.session)) setClosed((now) => new Set([...now].filter((s) => s !== c.session)))
     setCreating(false)
     setFront(true)
     onOpen(id)
   }
 
   useEffect(() => {
-    if (!openId && !creating && shown[0]) onOpen(shown[0].id)
+    if (openId || creating || !shown[0]) return
+    // opening it for the owner does not make a tab, which would bring back one they just closed
+    const c = tabsOn ? convoOf(shown[0].id) : undefined
+    if (c) setClosed((now) => new Set(now).add(c.session))
+    onOpen(shown[0].id)
+    // convoOf reads known, rebuilt every render
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openId, creating, shown, onOpen])
 
   const tabs = (
@@ -300,6 +382,19 @@ export function RunsRoom({ runs, runner, ollamaModels, llamacppModels, openId, o
             {shownSpaces.length === 0 && <p className="rail-empty">No runs yet. Start one here, or with the Run button in the Brain room.</p>}
             <WorkspaceTree
               workspaces={shownSpaces}
+              unread={unread}
+              marks={
+                tabsOn
+                  ? {
+                      pinned,
+                      hidden,
+                      onPin: (session) => setMarks((m) => ({ ...m, pinned: addMark(m.pinned, session) })),
+                      onUnpin: (session) => setMarks((m) => ({ ...m, pinned: removeMark(m.pinned, session) })),
+                      onHide: (session) => setMarks((m) => hideSession(m.pinned, m.hidden, session)),
+                      onShow: (session) => setMarks((m) => ({ ...m, hidden: removeMark(m.hidden, session) })),
+                    }
+                  : undefined
+              }
               openId={openId}
               picking={cleaning}
               picked={picked}
@@ -325,6 +420,37 @@ export function RunsRoom({ runs, runner, ollamaModels, llamacppModels, openId, o
       {resize.separator}
       <div className="runs-pane">
         <button type="button" className="runs-back quiet" onClick={() => setFront(false)}>All runs</button>
+        {tabsOn && openTabs.length > 0 && (
+          <nav className="run-tabs" aria-label="Open conversations" ref={stripRef}>
+            {openTabs.map((t) => {
+              const c = known.find((x) => x.session === t.session)
+              const selected = !creating && isOpenTab(t, openId, known)
+              return (
+                <span key={t.session} className="run-tab" data-selected={selected || undefined}>
+                  <button type="button" aria-current={selected ? 'true' : undefined} title={t.title} onClick={() => open(t.latest)}>
+                    {unread?.has(t.session) && <span className="ws-unread" role="img" aria-label="Unread" />}
+                    {c && <span className="run-status" data-status={c.latest.status}>{STATUS_WORDS[c.latest.status]}</span>}
+                    <span className="run-tab-title">{t.title}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="run-tab-close"
+                    aria-label={`Close tab ${t.title}`}
+                    onClick={() => {
+                      const done = closeTab(openTabs, t.session, selected)
+                      setClosed((now) => new Set(now).add(t.session))
+                      setOpenTabs(done.tabs)
+                      saveTabs(done.tabs)
+                      if (done.open) open(done.open)
+                    }}
+                  >
+                    ×
+                  </button>
+                </span>
+              )
+            })}
+          </nav>
+        )}
         {creating ? (
           <NewRunForm
             key={newIn.n}
@@ -345,7 +471,7 @@ export function RunsRoom({ runs, runner, ollamaModels, llamacppModels, openId, o
             }}
           />
         ) : openId ? (
-          <RunThread runId={openId} runner={runner} ollamaModels={ollamaModels} llamacppModels={llamacppModels} workspaces={spaces ?? []} onOpen={open} onChanged={onChanged} />
+          <RunThread runId={openId} runner={runner} ollamaModels={ollamaModels} llamacppModels={llamacppModels} workspaces={spaces ?? []} onOpen={open} onChanged={onChanged} contextPanel={contextPanel} diffReview={diffReview} />
         ) : (
           <div className="run-detail" />
         )}

@@ -1234,10 +1234,12 @@ def _playing_items(deps) -> dict:
     return {"playing": last if getattr(deps.player, "title", None) else None, "played": last}
 
 
-async def remember_text(deps, conversation_id: str | None, text: str, voice: bool = False) -> Outcome:
-    """The one way a fact is saved: `memory.compose` makes the fact (or a question), a duplicate is not stored."""
+async def remember_text(deps, conversation_id: str | None, text: str, voice: bool = False,
+                        sentence: str = "") -> Outcome:
+    """The one way a fact is saved: `memory.compose` makes the fact (or a question), a duplicate is not stored.
+    `sentence`: all that was said, when a sorter cut `text` out of it."""
     made = memory.compose(text, **_playing_items(deps), last=previous_answer(deps.db, conversation_id),
-                          today=deps.now().date())
+                          today=deps.now().date(), sentence=sentence)
     if made.ask:
         return Outcome("remember", made.ask)
     if memory.known(deps.cfg, made.fact):
@@ -1251,7 +1253,7 @@ async def remember_text(deps, conversation_id: str | None, text: str, voice: boo
 
 
 async def save_fact(deps, conversation_id: str | None, command: Command, voice: bool = False) -> Outcome:
-    return await remember_text(deps, conversation_id, command.fields["text"], voice)
+    return await remember_text(deps, conversation_id, command.fields["text"], voice, command.fields.get("sentence", ""))
 
 
 async def carry_out(deps, conversation_id: str, command: Command, voice: bool = False) -> Outcome:
@@ -1341,7 +1343,7 @@ async def _read_back(deps, command: Command, text: str, voice: bool = False,
         said = shown = command.fields["text"]
         if command.kind == "remember":  # what is read back is the composed fact, or the question
             made = memory.compose(said, **_playing_items(deps), today=deps.now().date(),
-                                  last=previous_answer(deps.db, conversation_id))
+                                  last=previous_answer(deps.db, conversation_id), sentence=text)
             if made.ask:
                 return Outcome("remember", made.ask)
             shown = _spoken(made.fact, voice)

@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from nova import runs
-from nova.backends import RunRefused, agent_command, build_prompt, pick_backend, usage_limit, valid_model
+from nova.backends import RunRefused, agent_command, build_prompt, declared_window, pick_backend, usage_limit, valid_model
 from nova.config import Config
 from nova.store import open_db
 
@@ -70,6 +70,21 @@ def test_claude_resume_and_no_fallback_for_haiku(cfg, db, tmp_path):
     argv, _ = agent_command(make(db, backend_choice="claude", session_id="sess-1"), "claude", cfg, tmp_path)
     assert after(argv, "--resume") == "sess-1"
     assert "--fallback-model" not in argv
+
+
+def test_going_back_forks_the_resumed_claude_session_at_an_answer(cfg, db, tmp_path):
+    at = "11111111-2222-4333-8444-555555555555"
+    back = make(db, backend_choice="claude", session_id="sess-1", resume_at=at)
+    argv, _ = agent_command(back, "claude", cfg, tmp_path)
+    assert argv[argv.index("--resume"):][:4] == ["--resume", "sess-1", "--resume-session-at", at]
+    assert "--fork-session" in argv
+    for run in (make(db, backend_choice="claude", resume_at=at),  # no session to resume: nothing to cut
+                make(db, backend_choice="claude", session_id="sess-1", resume_at="--flag"),
+                make(db, backend_choice="claude", session_id="sess-1")):
+        argv, _ = agent_command(run, "claude", cfg, tmp_path)
+        assert "--resume-session-at" not in argv and "--fork-session" not in argv
+    ollama, _ = agent_command(replace(back, backend_choice="ollama", model_choice="qwen3.5:9b"), "ollama", cfg, tmp_path)
+    assert "--fork-session" in ollama
 
 
 def test_opencode_argv_and_session(cfg, db, tmp_path):
@@ -361,3 +376,11 @@ def test_opencode_llamacpp_config_points_opencode_at_the_server(cfg, db, tmp_pat
 def test_opencode_llamacpp_is_refused_without_a_server(cfg, db, tmp_path):
     with pytest.raises(RunRefused, match=r"\[llamacpp\] url"):
         agent_command(make(db, backend_choice="opencode", model_choice="llamacpp/qwen4"), "opencode", cfg, tmp_path)
+
+
+def test_the_window_declared_for_a_local_opencode_model_is_read_back():
+    config = {"permission": {"question": "deny"},
+              "provider": {"llamacpp": {"models": {"qwen4": {"limit": {"context": 32768, "output": 4096}}}}}}
+    assert declared_window({"OPENCODE_CONFIG_CONTENT": json.dumps(config)}) == 32768
+    assert declared_window({"OPENCODE_CONFIG_CONTENT": json.dumps({"permission": {}})}) is None
+    assert declared_window({}) is None and declared_window({"OPENCODE_CONFIG_CONTENT": "not json"}) is None

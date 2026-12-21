@@ -6,8 +6,14 @@ import { THEMES, type Menu, type Theme } from '../lib/themes'
 type Props = {
   theme: string
   menu: Menu
+  runContext: boolean
+  runReview: boolean
+  runTabs: boolean
   onTheme(id: string): void
   onMenu(menu: Menu): void
+  onRunContext(on: boolean): void
+  onRunReview(on: boolean): void
+  onRunTabs(on: boolean): void
 }
 
 /** A small picture of the theme: its background, a panel, text, the accent and a few graph colours. */
@@ -59,7 +65,7 @@ function ThemeGroup({ title, family, current, onTheme }: { title: string; family
   )
 }
 
-export function SettingsRoom({ theme, menu, onTheme, onMenu }: Props) {
+export function SettingsRoom({ theme, menu, runContext, runReview, runTabs, onTheme, onMenu, onRunContext, onRunReview, onRunTabs }: Props) {
   return (
     <div className="settings">
       <header>
@@ -85,6 +91,22 @@ export function SettingsRoom({ theme, menu, onTheme, onMenu }: Props) {
             </button>
           ))}
         </div>
+      </section>
+
+      <section className="settings-group">
+        <h2>Runs</h2>
+        <button type="button" role="switch" aria-checked={runContext} className="quiet" onClick={() => onRunContext(!runContext)}>
+          Context panel {runContext ? 'on' : 'off'}
+        </button>
+        <p>Beside a run it shows how full the agent’s context is, the tokens and cost, and what filled it.</p>
+        <button type="button" role="switch" aria-checked={runReview} className="quiet" onClick={() => onRunReview(!runReview)}>
+          Diff review {runReview ? 'on' : 'off'}
+        </button>
+        <p>In a project run the changes are shown file by file with line numbers, each message shows what it alone changed, and a click on a line number leaves a comment that goes to the agent with your next message.</p>
+        <button type="button" role="switch" aria-checked={runTabs} className="quiet" onClick={() => onRunTabs(!runTabs)}>
+          Conversation tabs {runTabs ? 'on' : 'off'}
+        </button>
+        <p>The conversations you opened stay as tabs above the thread, and a dot marks a conversation that finished since you last looked. In the list on the left you can pin a conversation to the top of its workspace or hide it in a folded group.</p>
       </section>
 
       <VoiceGroup />

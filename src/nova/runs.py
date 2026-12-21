@@ -17,6 +17,7 @@ from nova import projects, runskills, uploads
 STATUSES = ("queued", "running", "cancelling", "finished", "error", "cancelled")
 FINAL = {"finished", "error", "cancelled"}
 ACTIVE = ("running", "cancelling", "queued")
+COMPACT_PROMPT = "/compact"  # Claude Code compacts the resumed session when this is the whole prompt
 
 
 @dataclass
@@ -51,6 +52,7 @@ class Run:
     change_id: str | None = None  # the project change this run works on (projects.py)
     source: str = "you"  # who started it: you, schedule, review, script or check (SOURCES)
     follow_up: int = 0  # 1 for a reply or a resume: the earlier conversation may be passed along as text
+    resume_at: str | None = None  # the agent's answer in `session_id` this run continues from, as a new session
 
     def as_dict(self) -> dict:
         return {f.name: getattr(self, f.name) for f in fields(self)}
@@ -86,7 +88,8 @@ def create_run(db: sqlite3.Connection, *, prompt: str, skill: str | None = None,
                workspace: str | None = None, parent_run_id: str | None = None,
                session_id: str | None = None, conversation_id: str | None = None,
                attachments: list[dict] | None = None, change_id: str | None = None,
-               run_id: str | None = None, source: str = "you", follow_up: bool = False) -> Run:
+               run_id: str | None = None, source: str = "you", follow_up: bool = False,
+               resume_at: str | None = None) -> Run:
     """`run_id` is given when something else must carry the same id (a project change)."""
     if source not in SOURCES:
         raise ValueError(f"unknown run source {source!r}")
@@ -95,11 +98,11 @@ def create_run(db: sqlite3.Connection, *, prompt: str, skill: str | None = None,
         try:
             db.execute(
                 "INSERT INTO runs(id, prompt, skill, mode, backend_choice, model_choice, workspace, "
-                "parent_run_id, session_id, conversation_id, queued_at, attachments, change_id, source, follow_up) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "parent_run_id, session_id, conversation_id, queued_at, attachments, change_id, source, follow_up, resume_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (run_id, prompt, skill, mode, backend_choice, model_choice, workspace,
                  parent_run_id, session_id, conversation_id, now_iso(), json.dumps(attachments or []), change_id,
-                 source, int(follow_up)),
+                 source, int(follow_up), resume_at),
             )
             db.commit()
             return get_run(db, run_id)  # type: ignore[return-value]
@@ -170,6 +173,20 @@ def events_after(db: sqlite3.Connection, run_id: str, after: int) -> list[dict]:
                       "ORDER BY seq", (run_id, after)).fetchall()
     return [{"seq": r["seq"], "at": r["at"], "kind": r["kind"], "data": json.loads(r["data"])}
             for r in rows]
+
+
+WINDOW_RUNS = 30  # how many of the newest runs on a model are searched for its context window
+
+
+def known_window(db: sqlite3.Connection, backend: str | None, model: str | None) -> int | None:
+    """The context window an agent last reported for this model, from its newest runs; None when none did."""
+    row = db.execute(
+        "SELECT e.data FROM run_events e JOIN (SELECT id, queued_at FROM runs WHERE backend IS ? AND model IS ? "
+        "ORDER BY queued_at DESC LIMIT ?) r ON r.id = e.run_id "
+        "WHERE e.kind = 'usage' AND e.data LIKE '%\"limit\"%' ORDER BY r.queued_at DESC, e.seq DESC LIMIT 1",
+        (backend, model, WINDOW_RUNS)).fetchone()
+    limit = json.loads(row["data"]).get("limit") if row else None
+    return limit if isinstance(limit, int) and limit > 0 else None
 
 
 def alerts(db: sqlite3.Connection, run_ids: list[str] | None = None) -> dict[str, list[dict]]:
@@ -419,6 +436,30 @@ def thread(db: sqlite3.Connection, run_id: str) -> list[Run] | None:
     return groups[roots[run_id]] if run_id in roots else None
 
 
+def is_compact(run: Run) -> bool:
+    """A run whose whole message is the /compact command (it compacts the resumed session, nothing else)."""
+    return run.prompt.strip() == COMPACT_PROMPT and not run.skill
+
+
+def unforked(db: sqlite3.Connection, run: Run) -> bool:
+    """A go-back that ended before the CLI reported its new session: `session_id` is still its parent's, so the
+    point it was meant to continue from (`resume_at`) is still the one to use."""
+    before = get_run(db, run.parent_run_id) if run.parent_run_id else None
+    return bool(run.resume_at and run.session_id and before and before.session_id == run.session_id)
+
+
+def path(thread: list[Run], run_id: str | None = None) -> list[Run]:
+    """The runs of `thread` that are `run_id` (default: the newest) or its ancestors, oldest first: what the
+    agent remembers. Runs after a go-back that were left behind are not on it."""
+    by_id = {r.id: r for r in thread}
+    found: list[Run] = []
+    run = by_id.get(run_id) if run_id else (thread[-1] if thread else None)
+    while run is not None and run not in found:
+        found.append(run)
+        run = by_id.get(run.parent_run_id)
+    return found[::-1]
+
+
 HANDOVER_CHARS = 24000  # most text of earlier messages passed to an agent that cannot resume the session
 
 
@@ -469,10 +510,13 @@ def remove_workspace(db: sqlite3.Connection, path: str) -> None:
 
 # -- cleaning up -----------------------------------------------------------------------------
 
-def deletable(db: sqlite3.Connection, scope: str | None = None, ids: list[str] | None = None) -> tuple[list[Run], list[dict]]:
+def deletable(db: sqlite3.Connection, scope: str | None = None, ids: list[str] | None = None,
+              empty_changes: set[str] | frozenset[str] = frozenset()) -> tuple[list[Run], list[dict]]:
     """The runs a clean-up would delete, and the ones it keeps with why. `scope`: "automated" (AUTOMATED:
     schedule, review, script, check) or "all"; else `ids`. Kept: runs that are not over, and runs whose project change is
-    still open (Merge all or Discard first: its worktrees and branches belong to it)."""
+    still open with work in it (Merge all or Discard first: its worktrees and branches belong to it). A run of an
+    open change in `empty_changes` (nothing committed or changed, no run of it still going) is deleted; the caller
+    discards that change."""
     if scope == "automated":
         marks = ",".join("?" * len(AUTOMATED))
         rows = db.execute(f"SELECT * FROM runs WHERE source IN ({marks})", AUTOMATED).fetchall()
@@ -488,11 +532,19 @@ def deletable(db: sqlite3.Connection, scope: str | None = None, ids: list[str] |
     for run in (_run(row) for row in rows):
         if run.status not in FINAL:
             kept.append({"id": run.id, "why": "it has not finished"})
-        elif run.change_id and run.change_id in open_changes:
-            kept.append({"id": run.id, "why": "its project change is still open (Merge all or Discard it first)"})
+        elif run.change_id and run.change_id in open_changes and run.change_id not in empty_changes:
+            kept.append({"id": run.id, "why": "its project change has work in it (Merge all or Discard it first)"})
         else:
             delete.append(run)
     return delete, kept
+
+
+def idle_open_changes(db: sqlite3.Connection) -> list[str]:
+    """Open project changes with no run still going (the ones a clean-up may look into)."""
+    marks = ",".join("?" * len(ACTIVE))
+    return [row[0] for row in db.execute(
+        f"SELECT id FROM changes WHERE state = 'open' AND id NOT IN "
+        f"(SELECT change_id FROM runs WHERE change_id IS NOT NULL AND status IN ({marks}))", ACTIVE)]
 
 
 def delete_runs(db: sqlite3.Connection, run_ids: list[str]) -> list[str]:

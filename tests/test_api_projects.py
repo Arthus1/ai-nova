@@ -104,6 +104,35 @@ def test_reply_with_skills_after_the_change_closed_keeps_the_skill(env, two):
     assert again["change_id"] != first["id"] and again["skill"] == "graft"
 
 
+def test_compact_is_refused_once_the_change_is_closed(env, two):
+    client, db, _ = env
+    alive(db)
+    make_project(client, *two)
+    first = post(client, "/api/runs", {"prompt": "x", "project_id": "telemetry"}).json()
+    runs.update_run(db, first["id"], status="finished", session_id="s1", backend="claude")
+    assert post(client, f"/api/changes/{first['id']}/discard").status_code == 200
+    before = len(runs.list_runs(db))
+    r = post(client, f"/api/runs/{first['id']}/compact")
+    assert r.status_code == 409 and "already discarded" in r.json()["error"]
+    assert "nothing to compact" in r.json()["error"]
+    assert len(runs.list_runs(db)) == before
+
+
+def test_context_says_when_the_next_message_starts_a_fresh_session(env, two):
+    client, db, _ = env
+    alive(db)
+    make_project(client, *two)
+    plain = post(client, "/api/runs", {"prompt": "x"}).json()
+    assert client.get(f"/api/runs/{plain['id']}/context").json()["fresh_next"] is False
+    first = post(client, "/api/runs", {"prompt": "x", "project_id": "telemetry"}).json()
+    runs.update_run(db, first["id"], status="finished", session_id="s1", backend="claude")
+    assert client.get(f"/api/runs/{first['id']}/context").json()["fresh_next"] is False
+    assert post(client, f"/api/changes/{first['id']}/discard").status_code == 200
+    assert client.get(f"/api/runs/{first['id']}/context").json()["fresh_next"] is True
+    again = post(client, f"/api/runs/{first['id']}/reply", {"text": "and the docs"}).json()
+    assert client.get(f"/api/runs/{again['id']}/context").json()["fresh_next"] is False
+
+
 def test_leaving_plan_only_in_a_project_opens_a_change_with_branches(env, two):
     client, db, _ = env
     alive(db)
@@ -113,6 +142,8 @@ def test_leaving_plan_only_in_a_project_opens_a_change_with_branches(env, two):
     assert projects.get_change(db, first["id"]).in_place is True
     kept = post(client, f"/api/runs/{first['id']}/reply", {"text": "more"}).json()
     assert kept["change_id"] == first["id"] and kept["mode"] == "ask"
+    db.execute("DELETE FROM runs WHERE id = ?", (kept["id"],))  # the first run is the newest again
+    db.commit()
     work = post(client, f"/api/runs/{first['id']}/reply", {"text": "do it", "mode": "agent"}).json()
     assert work["change_id"] == work["id"] != first["id"] and work["mode"] == "agent"
     assert projects.get_change(db, work["id"]).in_place is False
@@ -147,6 +178,13 @@ def test_change_routes(env, two):
     assert {r["name"]: r["ahead"] for r in status["repos"]} == {"cli": 1, "api": 0}
     d = client.get(f"/api/changes/{run['id']}/diff", params={"repo": "cli"}).json()
     assert "+hello" in d["text"] and d["cut"] is False
+    assert client.get(f"/api/changes/{run['id']}/diff", params={"repo": "cli", "run": run["id"]}).status_code == 404
+    change = projects.get_change(db, run["id"])
+    start = {"cli": change.repos["cli"]["start"]}
+    projects.record_turn(db, change, projects.get_project(db, "telemetry"), run["id"], start)
+    assert client.get(f"/api/changes/{run['id']}").json()["repos"][0]["turns"][run["id"]][0]["path"] == "new.txt"
+    d = client.get(f"/api/changes/{run['id']}/diff", params={"repo": "cli", "run": run["id"]}).json()
+    assert "+hello" in d["text"]
     merged = post(client, f"/api/changes/{run['id']}/merge", {"anyway": False})
     assert merged.status_code == 200 and merged.json() == {"merged": ["cli"]}
     assert (Path(cli) / "new.txt").is_file()
@@ -206,3 +244,43 @@ def test_unknown_change_404(env):
     client, _, _ = env
     assert client.get("/api/changes/r-nope00").status_code == 404
     assert post(client, "/api/changes/r-nope00/merge").status_code == 404
+
+
+def test_cleanup_discards_an_empty_change_and_keeps_one_with_work(env, two):
+    """A stopped run whose change holds nothing can be deleted; its worktrees and branches go with it."""
+    client, db, _ = env
+    alive(db)
+    make_project(client, *two)
+    made = []
+    for _ in range(2):
+        run = post(client, "/api/runs", {"prompt": "x", "project_id": "telemetry"}).json()
+        runs.update_run(db, run["id"], status="cancelled")
+        projects.prepare(db, projects.get_change(db, run["id"]), projects.get_project(db, "telemetry"))
+        made.append(run["id"])
+    idle, busy = made
+    (projects.get_change(db, busy).folder / "cli" / "new.txt").write_text("work in progress")
+    dry = post(client, "/api/runs/delete", {"ids": made, "dry_run": True}).json()
+    assert dry["would_delete"] == 1 and [k["id"] for k in dry["kept"]] == [busy]
+    assert "work in it" in dry["kept"][0]["why"] and projects.get_change(db, idle).state == "open"
+    done = post(client, "/api/runs/delete", {"ids": made}).json()
+    assert done["ids"] == [idle] and runs.get_run(db, busy) is not None
+    gone = projects.get_change(db, idle)
+    assert gone.state == "discarded" and not gone.folder.exists()
+    assert projects.get_change(db, busy).state == "open"
+
+
+def test_going_back_after_the_change_was_merged_opens_a_fresh_change_without_a_session(env, two):
+    client, db, _ = env
+    alive(db)
+    make_project(client, *two)
+    first = post(client, "/api/runs", {"prompt": "x", "project_id": "telemetry"}).json()
+    runs.update_run(db, first["id"], status="finished", session_id="ses_1", backend="opencode")
+    projects.prepare(db, projects.get_change(db, first["id"]), projects.get_project(db, "telemetry"))
+    second = runs.create_run(db, prompt="more", parent_run_id=first["id"], change_id=first["id"], follow_up=True)
+    runs.update_run(db, second.id, status="finished", session_id="ses_1", backend="opencode")
+    assert post(client, f"/api/changes/{first['id']}/merge", {"anyway": False}).status_code == 200
+    again = post(client, f"/api/runs/{first['id']}/reply", {"text": "another way", "back": True})
+    assert again.status_code == 201, again.text
+    run = runs.get_run(db, again.json()["id"])
+    assert run.session_id is None and run.resume_at is None and run.parent_run_id == first["id"]
+    assert run.change_id == run.id != first["id"]
