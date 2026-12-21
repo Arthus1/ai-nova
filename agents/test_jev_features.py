@@ -414,7 +414,7 @@ def test_gate_lets_a_release_for_a_pushed_tag_through_without_asking_jev(monkeyp
                 # another repo, or notes from outside /tmp and the current repo (a private note made public)
                 "gh release create v1.0.0 --verify-tag --repo someone/else",
                 "gh release create v1.0.0 --verify-tag --notes-file ~/.cache/notes/v1.0.0.md",
-                "gh release create v1.0.0 --verify-tag --notes-file /home/u/Documents/Obsidian/private.md",
+                "gh release create v1.0.0 --verify-tag --notes-file /srv/notes/vault/private.md",
                 "gh release create v1.0.0 --verify-tag --notes-file /tmp/../etc/x.md",
                 "gh release create v1.0.0 --verify-tag --notes-file a.md --notes-file /etc/b.md"):
         out = jev_gate.check(bad, "task", "/tmp", "s1", False)

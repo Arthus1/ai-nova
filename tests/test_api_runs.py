@@ -929,7 +929,7 @@ def test_context_of_a_conversation(env):
     assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
     body = r.json()
     assert (body["used"], body["limit"], body["model"]) == (120, 1000, "m")
-    assert body["tokens"] == {"input": 7, "output": 0, "cache_read": 20}
+    assert body["tokens"] == {"input": 120, "output": 0, "cache_read": 20}  # the recorded call, its cache reads included
     assert body["parts"][0] == {"label": "Your messages", "tokens": 10, "count": 1}
     assert client.get("/api/runs/r-000000/context").status_code == 404
 
