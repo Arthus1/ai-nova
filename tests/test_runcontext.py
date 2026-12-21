@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from nova.runcontext import REST, summarise
+from nova.runcontext import REST, REST_COMPACTED, summarise
 
 
 def run(id, session="s1", prompt="", **kw):
@@ -52,3 +52,22 @@ def test_parts_order_merge_and_rest():
     assert got[-3] == {"label": "Agent's words", "tokens": 10, "count": 1}
     assert len(labels) == 8 + 1 + 3 and got[-2]["count"] == 1
     assert sum(p["tokens"] for p in got) == 2000 and got[-1]["count"] == 0
+
+
+def test_only_what_came_after_the_last_compaction_is_counted():
+    thread = [run("a", prompt="p" * 40), run("b", prompt="q" * 80), run("c", prompt="r" * 16)]
+    events = {"a": [ev("text", text="x" * 400)],
+              "b": [ev("text", text="y" * 400), ev("note", text="summarised", compact=True), ev("text", text="z" * 40),
+                    ev("usage", input=1000)],
+              "c": [ev("note", text="an ordinary note"), ev("text", text="w" * 8)]}
+    got = summarise(thread, events)
+    assert got["compactions"] == 1
+    assert got["parts"] == [{"label": "Agent's words", "tokens": 12, "count": 2},
+                            {"label": "Your messages", "tokens": 4, "count": 1},
+                            {"label": REST_COMPACTED, "tokens": 984, "count": 0}]
+
+
+def test_no_compaction_counts_everything():
+    got = summarise([run("a", prompt="p" * 40)], {"a": [ev("text", text="x" * 400), ev("usage", input=500)]})
+    assert got["compactions"] == 0 and got["limit_earlier"] is False
+    assert [p["label"] for p in got["parts"]] == ["Agent's words", "Your messages", REST]

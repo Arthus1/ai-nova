@@ -176,6 +176,15 @@ def default_llamacpp_ctx(cfg: Config) -> Callable[[], int | None]:
     return fetch
 
 
+def declared_window(env: dict[str, str]) -> int | None:
+    """The context window NOVA told opencode a local model has (see `agent_command`); None for any other run."""
+    try:
+        providers = json.loads(env.get("OPENCODE_CONFIG_CONTENT") or "{}").get("provider") or {}
+        return next(model["limit"]["context"] for p in providers.values() for model in p["models"].values())
+    except (ValueError, KeyError, TypeError, AttributeError, StopIteration):
+        return None
+
+
 def agent_command(run: Run, backend: str, cfg: Config, run_dir: Path,
                   ollama_ctx: Callable[[str], int | None] | None = None,
                   llamacpp_ctx: Callable[[], int | None] | None = None) -> tuple[list[str], dict[str, str]]:

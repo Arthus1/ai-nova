@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from nova import runs
-from nova.backends import RunRefused, agent_command, build_prompt, pick_backend, usage_limit, valid_model
+from nova.backends import RunRefused, agent_command, build_prompt, declared_window, pick_backend, usage_limit, valid_model
 from nova.config import Config
 from nova.store import open_db
 
@@ -361,3 +361,11 @@ def test_opencode_llamacpp_config_points_opencode_at_the_server(cfg, db, tmp_pat
 def test_opencode_llamacpp_is_refused_without_a_server(cfg, db, tmp_path):
     with pytest.raises(RunRefused, match=r"\[llamacpp\] url"):
         agent_command(make(db, backend_choice="opencode", model_choice="llamacpp/qwen4"), "opencode", cfg, tmp_path)
+
+
+def test_the_window_declared_for_a_local_opencode_model_is_read_back():
+    config = {"permission": {"question": "deny"},
+              "provider": {"llamacpp": {"models": {"qwen4": {"limit": {"context": 32768, "output": 4096}}}}}}
+    assert declared_window({"OPENCODE_CONFIG_CONTENT": json.dumps(config)}) == 32768
+    assert declared_window({"OPENCODE_CONFIG_CONTENT": json.dumps({"permission": {}})}) is None
+    assert declared_window({}) is None and declared_window({"OPENCODE_CONFIG_CONTENT": "not json"}) is None

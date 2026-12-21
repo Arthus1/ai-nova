@@ -312,6 +312,10 @@ export type RunContext = {
   model: string | null
   used: number | null
   limit: number | null
+  /** the window size is what an earlier run on this model reported: this run has not named its own yet */
+  limit_earlier: boolean
+  /** how often the agent summarised the conversation to free its context */
+  compactions: number
   tokens: { input: number; output: number; cache_read: number }
   cost_usd: number | null
   messages: number
@@ -331,6 +335,9 @@ export function tokenCount(n: number): string {
 /** The thread needs about 27rem beside the 19rem panel; narrower than this the panel folds above it. */
 export const SPLIT_NARROW_REM = 46
 export const splitIsNarrow = (widthPx: number, rootFontPx = 16) => widthPx < SPLIT_NARROW_REM * rootFontPx
+
+/** From this share on the window bar warns: the agent will soon summarise the conversation or run out. */
+export const WINDOW_HIGH = 80
 
 /** How much of the window is used, 0 to 100; null without a window or a count. */
 export function windowPercent(used: number | null, limit: number | null): number | null {

@@ -887,3 +887,22 @@ def test_context_of_a_conversation(env):
     assert body["tokens"] == {"input": 7, "output": 0, "cache_read": 20}
     assert body["parts"][0] == {"label": "Your messages", "tokens": 10, "count": 1}
     assert client.get("/api/runs/r-000000/context").status_code == 404
+
+
+def test_a_working_run_borrows_the_window_an_earlier_run_on_its_model_reported(env):
+    client, db, _ = env
+    old, other, now = make(db, prompt="a"), make(db, prompt="b"), make(db, prompt="c")
+    runs.update_run(db, old.id, status="finished", backend="claude", model="m")
+    runs.append_event(db, old.id, "usage", {"limit": 1000})
+    runs.update_run(db, other.id, status="finished", backend="claude", model="bigger")
+    runs.append_event(db, other.id, "usage", {"limit": 9000})
+    runs.update_run(db, now.id, status="running", backend="claude", model="m")
+    body = client.get(f"/api/runs/{now.id}/context").json()
+    assert (body["used"], body["limit"], body["limit_earlier"]) == (None, None, False)  # nothing to show a share of
+    runs.append_event(db, now.id, "usage", {"input": 100, "cache_read": 0, "cache_write": 0, "output": 1})
+    body = client.get(f"/api/runs/{now.id}/context").json()
+    assert (body["used"], body["limit"], body["limit_earlier"]) == (100, 1000, True)
+    runs.append_event(db, now.id, "usage", {"limit": 2000})
+    body = client.get(f"/api/runs/{now.id}/context").json()
+    assert (body["limit"], body["limit_earlier"]) == (2000, False)
+    assert runs.known_window(db, "claude", "unseen") is None and runs.known_window(db, "claude", "bigger") == 9000

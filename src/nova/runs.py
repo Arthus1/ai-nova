@@ -172,6 +172,20 @@ def events_after(db: sqlite3.Connection, run_id: str, after: int) -> list[dict]:
             for r in rows]
 
 
+WINDOW_RUNS = 30  # how many of the newest runs on a model are searched for its context window
+
+
+def known_window(db: sqlite3.Connection, backend: str | None, model: str | None) -> int | None:
+    """The context window an agent last reported for this model, from its newest runs; None when none did."""
+    row = db.execute(
+        "SELECT e.data FROM run_events e JOIN (SELECT id, queued_at FROM runs WHERE backend IS ? AND model IS ? "
+        "ORDER BY queued_at DESC LIMIT ?) r ON r.id = e.run_id "
+        "WHERE e.kind = 'usage' AND e.data LIKE '%\"limit\"%' ORDER BY r.queued_at DESC, e.seq DESC LIMIT 1",
+        (backend, model, WINDOW_RUNS)).fetchone()
+    limit = json.loads(row["data"]).get("limit") if row else None
+    return limit if isinstance(limit, int) and limit > 0 else None
+
+
 def alerts(db: sqlite3.Connection, run_ids: list[str] | None = None) -> dict[str, list[dict]]:
     """Jev's alerts per run (notes marked as alerts), oldest first."""
     rows = db.execute("SELECT run_id, data FROM run_events WHERE kind = 'note' AND data LIKE '%\"alert\": true%' "

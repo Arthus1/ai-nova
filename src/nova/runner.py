@@ -27,8 +27,8 @@ import httpx
 from . import jev as jevmod
 from . import loopguard, projects, reviewq, runs, schedules, uploads
 from .agentstream import StreamParser, Summary
-from .backends import (RunRefused, agent_command, auth_error, build_prompt, listed_model, model_for, pick_backend,
-                       resume_id, usage_limit)
+from .backends import (RunRefused, agent_command, auth_error, build_prompt, declared_window, listed_model, model_for,
+                       pick_backend, resume_id, usage_limit)
 from .config import Config
 from .store import open_db
 
@@ -517,6 +517,9 @@ class Runner:
                 f"so far is passed along ({len(earlier)} earlier {"message" if len(earlier) == 1 else "messages"}).")})
         elif why_not:
             runs.append_event(self.db, run.id, "note", {"text": f"Starting fresh: {why_not}."})
+        window = declared_window(env)
+        if window:  # opencode never reports a window: for a local model NOVA set it itself
+            runs.append_event(self.db, run.id, "usage", {"limit": window})
         if self._stop_asked(run.id):
             return Attempt("cancelled", None, empty_summary())
         # never write the status here: a Stop that arrived meanwhile must not be overwritten

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { cost, runsApi, tokenCount, windowPercent, type RunContext } from '../lib/runs'
+import { cost, runsApi, tokenCount, windowPercent, WINDOW_HIGH, type RunContext } from '../lib/runs'
 
 const POLL_MS = 5000
 const SHADES = ['--gold', '--sky', '--ok', '--alarm', '--spend', '--starlight']
@@ -86,13 +86,19 @@ function ContextBody({ data }: { data: RunContext }) {
           <p>This agent does not report how full its context is.</p>
         ) : data.limit ? (
           <>
-            <div className="context-bar" role="meter" aria-label="Context window used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? 0}>
+            <div className="context-bar" data-high={(pct ?? 0) >= WINDOW_HIGH || undefined} role="meter" aria-label="Context window used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? 0}>
               <i style={{ width: `${pct}%` }} />
             </div>
             <p>{tokenCount(data.used)} of {tokenCount(data.limit)} tokens · {pct}%</p>
+            {data.limit_earlier && <p className="context-note">Window size as an earlier run on this model reported it.</p>}
           </>
         ) : (
           <p>{tokenCount(data.used)} tokens in the window</p>
+        )}
+        {data.compactions > 0 && (
+          <p className="context-note">
+            The agent summarised the conversation {data.compactions === 1 ? 'once' : `${data.compactions} times`} to free its context; the list below counts what came after.
+          </p>
         )}
       </section>
       {data.parts.length > 0 && (

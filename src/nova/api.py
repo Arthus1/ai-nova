@@ -702,7 +702,12 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
                 thread = runs.thread(own, run_id)
                 if thread is None:
                     return None
-                return runcontext.summarise(thread, {r.id: runs.events_after(own, r.id, 0) for r in thread})
+                found = runcontext.summarise(thread, {r.id: runs.events_after(own, r.id, 0) for r in thread})
+                if found["used"] is not None and found["limit"] is None:
+                    # Claude names the window only when a run ends: until then, what it said for this model before
+                    found["limit"] = runs.known_window(own, found["backend"], found["model"])
+                    found["limit_earlier"] = found["limit"] is not None
+                return found
             finally:
                 own.close()
         found = await asyncio.to_thread(work)

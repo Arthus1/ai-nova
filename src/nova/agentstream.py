@@ -338,6 +338,11 @@ class StreamParser:
             self.model = ev.get("model") or self.model
         elif kind == "system" and ev.get("subtype") in ("task_started", "task_notification"):
             self._claude_task(ev, out)
+        elif kind == "system" and ev.get("subtype") == "compact_boundary":
+            meta = ev.get("compact_metadata")
+            held = _int(meta.get("pre_tokens")) if isinstance(meta, dict) else 0
+            out.append(("note", {"compact": True, "text": "The agent summarised the conversation so far to free "
+                                 "its context" + (f" (it held {held:,} tokens)." if held else ".")}))
         elif kind == "stream_event":
             inner = ev.get("event") or {}
             if inner.get("type") == "message_start":

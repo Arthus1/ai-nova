@@ -7,6 +7,7 @@ from nova.runs import Run
 CHARS_PER_TOKEN = 4
 TOP_TOOLS = 8
 REST = "System prompt, tool definitions and the rest"
+REST_COMPACTED = "Summary of the earlier conversation, system prompt and the rest"
 
 
 def _session(thread: list[Run]) -> list[Run]:
@@ -28,11 +29,27 @@ def _newest(runs: list[Run], events: dict[str, list[dict]], key: str) -> dict | 
     return None
 
 
-def _parts(session: list[Run], events: dict[str, list[dict]], used: int | None) -> list[dict]:
+def _since_compaction(session: list[Run], events: dict[str, list[dict]]) -> tuple[list[tuple[Run, list[dict]]], int]:
+    """Each run of the session with the events still in the context: what came before the agent's last
+    compaction is gone from it (that run's own message too). Also how many compactions there were."""
+    kept: list[tuple[Run, list[dict]]] = []
+    count = 0
+    for run in session:
+        mine = events.get(run.id, [])
+        marks = [i for i, e in enumerate(mine) if e["kind"] == "note" and e["data"].get("compact")]
+        if marks:
+            count += len(marks)
+            kept = [(run, mine[marks[-1] + 1:])]
+        else:
+            kept.append((run, mine))
+    return kept, count
+
+
+def _parts(kept: list[tuple[Run, list[dict]]], compacted: bool, used: int | None) -> list[dict]:
     words = count = 0
     tools: dict[str, list[int]] = {}  # tool -> [characters, calls]
-    for run in session:
-        for event in events.get(run.id, []):
+    for _, mine in kept:
+        for event in mine:
             data = event["data"]
             if data.get("parent"):  # a sub-agent's own steps never enter the main context
                 continue
@@ -51,11 +68,12 @@ def _parts(session: list[Run], events: dict[str, list[dict]], used: int | None) 
         parts.append({"label": "Other tools", "tokens": sum(s[0] for _, s in other) // CHARS_PER_TOKEN,
                       "count": sum(s[1] for _, s in other)})
     parts.append({"label": "Agent's words", "tokens": words // CHARS_PER_TOKEN, "count": count})
-    parts.append({"label": "Your messages", "tokens": sum(len(r.prompt) for r in session) // CHARS_PER_TOKEN,
-                  "count": len(session)})
+    asked = [run for run, _ in kept[1 if compacted else 0:]]  # the compacting run's message is in the summary
+    parts.append({"label": "Your messages", "tokens": sum(len(r.prompt) for r in asked) // CHARS_PER_TOKEN,
+                  "count": len(asked)})
     known = sum(p["tokens"] for p in parts)
     if used is not None and used > known:
-        parts.append({"label": REST, "tokens": used - known, "count": 0})
+        parts.append({"label": REST_COMPACTED if compacted else REST, "tokens": used - known, "count": 0})
     return [p for p in parts if p["tokens"] > 0]
 
 
@@ -66,14 +84,15 @@ def summarise(thread: list[Run], events: dict[str, list[dict]]) -> dict:
     call = _newest(session, events, "input")
     used = call["input"] + call.get("cache_read", 0) + call.get("cache_write", 0) if call else None
     window = _newest(session, events, "limit")
+    kept, compactions = _since_compaction(session, events)
     costs = [r.cost_usd for r in thread if r.cost_usd is not None]
     return {
         "backend": last.backend, "model": last.model, "used": used,
-        "limit": window["limit"] if window else None,
+        "limit": window["limit"] if window else None, "limit_earlier": False,
         "tokens": {"input": sum(r.input_tokens for r in thread), "output": sum(r.output_tokens for r in thread),
                    "cache_read": sum(e["data"].get("cache_read", 0) for r in thread for e in events.get(r.id, [])
                                      if e["kind"] == "usage")},
         "cost_usd": sum(costs) if costs else None,
         "messages": len(thread), "turns": sum(r.turns for r in thread), "steps": sum(r.tool_count for r in thread),
-        "parts": _parts(session, events, used),
+        "compactions": compactions, "parts": _parts(kept, compactions > 0, used),
     }

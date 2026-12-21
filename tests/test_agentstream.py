@@ -314,3 +314,14 @@ def test_claude_usage_needs_a_string_message_id_and_is_never_negative():
     assert assistant("m1", {"input_tokens": -5, "output_tokens": 3}) == [
         ("usage", {"input": 0, "cache_read": 0, "cache_write": 0, "output": 3})]
     assert assistant("m1", {"input_tokens": 1}) == []
+
+
+def test_a_claude_compaction_is_a_marked_note():
+    def boundary(**more):
+        return json.dumps({"type": "system", "subtype": "compact_boundary", **more})
+    events, _ = parse([boundary(compact_metadata={"trigger": "auto", "pre_tokens": 167000}), boundary(),
+                       boundary(compact_metadata="odd")])
+    notes = of(events, "note")
+    assert [n["compact"] for n in notes] == [True, True, True]
+    assert notes[0]["text"].endswith("(it held 167,000 tokens).") and notes[1]["text"] == notes[2]["text"]
+    assert notes[1]["text"].endswith("its context.")
