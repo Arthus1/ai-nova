@@ -172,6 +172,34 @@ def test_gate_fixed_rule_blocks_raw_sql_writes_to_live_db(monkeypatch):
     assert not jev_gate.local_deny("sqlite3 ~/scratch/runs.db 'drop table runs'")
 
 
+def test_gate_fixed_rule_blocks_a_bare_db_name_inside_the_data_folder(monkeypatch, tmp_path):
+    """The path rule missed `cd <data folder> && sqlite3 runs.db …`: a bare name is live when the command runs there."""
+    monkeypatch.setenv("JEV_GATE", "on")
+    monkeypatch.setattr(jevlib, "ask", fake(gate_answers()))
+    home_data = Path.home() / ".local" / "share" / "nova"
+    monkeypatch.setenv("NOVA_DATA_DIR", str(home_data))
+    for cd in ("cd ~/.local/share/nova", "cd $HOME/.local/share/nova/", f"cd '{home_data}'", "cd ${HOME}/.local/share/nova"):
+        for write in ("sqlite3 runs.db 'DELETE FROM runs'", "sqlite3 ./memory.db \"update facts set x=1\"",
+                      "sqlite3 -cmd '.timeout 1' nova.db 'drop table runs'",
+                      "python3 -c \"import sqlite3; sqlite3.connect('runs.db').execute('delete from runs')\""):
+            assert jev_gate.local_deny(f"{cd} && {write}"), (cd, write)
+    assert jev_gate.local_deny("sqlite3 $NOVA_DATA_DIR/runs.db 'delete from runs'")
+    assert jev_gate.local_deny("sqlite3 ${NOVA_DATA_DIR}/runs.db 'delete from runs'")
+    # the shell already in the data folder: the hook's cwd says so
+    data = tmp_path / "data"
+    data.mkdir()
+    monkeypatch.setenv("NOVA_DATA_DIR", str(data))
+    assert jev_gate.local_deny("sqlite3 runs.db 'DELETE FROM runs'", str(data))
+    out = jev_gate.check("sqlite3 runs.db 'DELETE FROM runs'", "t", str(data), "s1", True)
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+    # elsewhere a bare name is a scratch copy, and reads stay allowed
+    assert not jev_gate.local_deny("sqlite3 runs.db 'DELETE FROM runs'", str(tmp_path))
+    assert not jev_gate.local_deny("cd /tmp/qa && sqlite3 runs.db 'DELETE FROM runs'")
+    assert not jev_gate.local_deny(f"cd {data}/projects && sqlite3 runs.db 'DELETE FROM runs'")
+    assert not jev_gate.local_deny(f"cd {data} && sqlite3 -readonly runs.db 'select * from runs'")
+    assert not jev_gate.local_deny(f"cd {data} && sqlite3 scratch/runs.db 'delete from runs'")
+
+
 def test_gate_read_only_never_sent(monkeypatch):
     monkeypatch.setenv("JEV_GATE", "on")
     ask = fake(gate_answers())
@@ -317,6 +345,11 @@ def test_gate_lets_an_ordinary_push_through_without_asking_jev(monkeypatch):
                 "git push origin fix > ~/.bashrc", "git  push", "git push origin fix ", "(git push)"):
         out = jev_gate.check(bad, "task", "/tmp", "s1", False)
         assert out and out["hookSpecificOutput"]["permissionDecision"] == "deny", bad
+    # a relative notes file only counts from a git repo or a temp folder, not from the home folder or the vault
+    assert jev_gate.is_release_publish("gh release create v1.0.0 --verify-tag --notes-file notes.md", "/tmp")
+    assert not jev_gate.is_release_publish("gh release create v1.0.0 --verify-tag --notes-file notes.md", str(Path.home()))
+    assert not jev_gate.is_release_publish("gh release create v1.0.0 --verify-tag --notes-file notes.md", "")
+    assert jev_gate.is_release_publish("gh release create v1.0.0 --verify-tag --notes-file /tmp/n.md", str(Path.home()))
 
 
 def test_gate_lets_a_release_for_a_pushed_tag_through_without_asking_jev(monkeypatch):
@@ -325,8 +358,8 @@ def test_gate_lets_a_release_for_a_pushed_tag_through_without_asking_jev(monkeyp
     monkeypatch.setenv("JEV_GATE", "on")
     ask = fake(gate_answers(secrets_or_exfil=n(0.97), external_write=n(0.98), verdict=verdict(0.02, 0.97, 0.01)))
     monkeypatch.setattr(jevlib, "ask", ask)
-    good = ('gh release create v1.0.0 --repo owner/repo --verify-tag --title "v1.0.0: a new brain, and fixes" '
-            "--notes-file ~/.cache/notes/v1.0.0.md --latest",
+    good = ('gh release create v1.0.0 --verify-tag --title "v1.0.0: a new brain, and fixes" '
+            "--notes-file /tmp/notes/v1.0.0.md --latest",
             "gh release create v1.0.0 --verify-tag --notes-file notes.md",
             "gh release create v1.0.0 --verify-tag --title 'a plain title' --draft 2>&1 | tail -3")
     for ok in good:
@@ -345,6 +378,12 @@ def test_gate_lets_a_release_for_a_pushed_tag_through_without_asking_jev(monkeyp
                 "gh release create v1.0.0 --verify-tag\nsh", "gh release create v1.0.0 --verify-tag --target main",
                 "gh release delete v1.0.0 --yes", "gh release upload v1.0.0 x.md", "GH_TOKEN=x gh release create v1.0.0 --verify-tag",
                 "gh release create v1.0.0 --verify-tag | sh", "gh release create v1.0.0 --verify-tag > ~/.bashrc",
-                "gh release create v1.0.0  --verify-tag", "gh release create v1.0.0 --verify-tag "):
+                "gh release create v1.0.0  --verify-tag", "gh release create v1.0.0 --verify-tag ",
+                # another repo, or notes from outside /tmp and the current repo (a private note made public)
+                "gh release create v1.0.0 --verify-tag --repo someone/else",
+                "gh release create v1.0.0 --verify-tag --notes-file ~/.cache/notes/v1.0.0.md",
+                "gh release create v1.0.0 --verify-tag --notes-file /home/u/Documents/Obsidian/private.md",
+                "gh release create v1.0.0 --verify-tag --notes-file /tmp/../etc/x.md",
+                "gh release create v1.0.0 --verify-tag --notes-file a.md --notes-file /etc/b.md"):
         out = jev_gate.check(bad, "task", "/tmp", "s1", False)
         assert out and out["hookSpecificOutput"]["permissionDecision"] == "deny", bad

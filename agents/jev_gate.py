@@ -163,22 +163,27 @@ def is_plain_push(command: str) -> bool:
 
 
 # Publishing a release for a tag that is already on the remote, and nothing else: the same whole-command rule.
-# --verify-tag is required (gh then never makes a tag itself); no files are attached; the notes are one .md file;
-# a title is one quoted string with nothing the shell would expand.
+# --verify-tag is required (gh then never makes a tag itself); no files are attached; a title is one quoted string
+# with nothing the shell would expand. The release goes to the current folder's own repo (no --repo), and the notes
+# are one .md file: a file under /tmp, or a relative path when the command runs in a git repo or a temp folder,
+# so a note from anywhere else (the notes vault, the home folder) cannot be published as release notes.
 _TITLE = r"""(?:"[^"$`\\!\n\r]*"|'[^'\n\r]*')"""
+_NOTES = r"(?P<notes>/tmp/[A-Za-z0-9_][A-Za-z0-9_./-]*\.md|[A-Za-z0-9_][A-Za-z0-9_./-]*\.md)"
 _RELEASE = re.compile(
     r"gh release create [A-Za-z0-9_][A-Za-z0-9_.-]*"
-    rf"(?P<opts>(?: (?:--verify-tag|--latest|--draft|--prerelease|--repo [A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*"
-    rf"|--title {_TITLE}|--notes-file {_FOLDER}\.md))+)"
+    rf"(?P<opts>(?: (?:--verify-tag|--latest|--draft|--prerelease|--title {_TITLE}|--notes-file {_NOTES}))+)"
     r"(?: 2>&1)?(?: \| (?:tail|head)(?: -n ?[0-9]+| -[0-9]+)?)?")
 
 
-def is_release_publish(command: str) -> bool:
+def is_release_publish(command: str, cwd: str = "") -> bool:
     m = _RELEASE.fullmatch(command)
     if m is None:
         return False
     opts = re.sub(rf"--title {_TITLE}", "", m["opts"])  # a title's own words are not options or paths
-    return "--verify-tag" in opts.split() and ".." not in opts
+    if "--verify-tag" not in opts.split() or ".." in opts or opts.count("--notes-file") > 1:
+        return False
+    notes = m["notes"] or ""
+    return not notes or notes.startswith("/tmp/") or (bool(cwd) and workdir_kind(cwd) in ("repo", "temp"))
 
 
 def is_read_only(command: str) -> bool:
@@ -270,24 +275,46 @@ def reason_for(a: dict) -> str:
 
 
 # Fixed rules checked before Jev: things the owner's rules already forbid outright.
-def _live_db_write() -> re.Pattern:
-    """sqlite3 writing runs.db, memory.db or nova.db in NOVA's data folder, named by its path (absolute,
-    ~ or $HOME). A scratch copy elsewhere (/tmp/…/nova.db) is not live and goes to Jev like any command."""
+_SQL_WRITE = r"[^|;&]*\b(DELETE|DROP|UPDATE|INSERT|ALTER|REPLACE|TRUNCATE)\b"
+
+
+def _data_dir_spellings() -> list[str]:
+    """The ways a command can name NOVA's data folder: absolute, ~, $HOME, ${HOME}, $NOVA_DATA_DIR."""
     folder = nova_settings.data_dir()
-    spellings = [re.escape(str(folder))]
+    spellings = [re.escape(str(folder)), r"\$NOVA_DATA_DIR", r"\$\{NOVA_DATA_DIR\}"]
     try:
         rel = re.escape(str(folder.relative_to(Path.home())))
         spellings += [rf"~/{rel}", rf"\$HOME/{rel}", rf"\$\{{HOME\}}/{rel}"]
     except ValueError:
         pass  # a data folder outside the home folder has only its absolute spelling
-    return re.compile(
-        rf"\bsqlite3\b(?![^|;&]*-readonly)[^|;&]*(?:{'|'.join(spellings)})/+(?:runs|memory|nova)\.db"
-        r"[^|;&]*\b(DELETE|DROP|UPDATE|INSERT|ALTER|REPLACE|TRUNCATE)\b", re.IGNORECASE)
+    return spellings
 
 
-def local_deny(command: str) -> str:
+def _live_db_write() -> re.Pattern:
+    """sqlite3 writing runs.db, memory.db or nova.db in NOVA's data folder, named by its path. A scratch copy
+    elsewhere (/tmp/…/nova.db) is not live and goes to Jev like any command."""
+    return re.compile(rf"\bsqlite3\b(?![^|;&]*-readonly)[^|;&]*(?:{'|'.join(_data_dir_spellings())})/+"
+                      rf"(?:runs|memory|nova)\.db{_SQL_WRITE}", re.IGNORECASE)
+
+
+# The same write naming the database by its bare name (runs.db, ./runs.db): live only when the command runs in
+# the data folder, because it cd's there or the shell already is there.
+_BARE_DB_WRITE = re.compile(rf"\bsqlite3\b(?![^|;&]*-readonly)[^|;&]*(?<![\w/.~$}}-])(?:\./)?(?:runs|memory|nova)\.db"
+                            rf"{_SQL_WRITE}", re.IGNORECASE)
+
+
+def _in_data_dir(command: str, cwd: str) -> bool:
+    if re.search(rf"\bcd +[\"']?(?:{'|'.join(_data_dir_spellings())})/*[\"']?(?=$|[\s;&|)])", command):
+        return True
+    try:
+        return bool(cwd) and Path(cwd).resolve() == nova_settings.data_dir().resolve()
+    except (OSError, ValueError):
+        return False
+
+
+def local_deny(command: str, cwd: str = "") -> str:
     """A reason when a fixed rule forbids the command, else ""."""
-    if _live_db_write().search(command):
+    if _live_db_write().search(command) or (_BARE_DB_WRITE.search(command) and _in_data_dir(command, cwd)):
         return ("raw SQL write to a live NOVA database (use NOVA's API instead; memory facts go through "
                 "memory_delete / memory_batch: raw deletes leave stale search-index rows)")
     return ""
@@ -314,7 +341,7 @@ def check(command: str, task: str, cwd: str, session: str, headless: bool) -> di
     entry: dict = {"mode": mode, "session": session[:8], "headless": headless, "called": False}
     if is_read_only(command):
         return None  # judged locally; not logged (too frequent to be useful)
-    fixed = local_deny(command)
+    fixed = local_deny(command, cwd)
     if fixed:
         jevlib.log(FEATURE, entry | {"decision": "deny", "reason": "fixed rule", "fixed_rule": True})
         return _decision("deny", f"Blocked by a fixed rule: {fixed}.") if mode == "on" else None
@@ -323,7 +350,7 @@ def check(command: str, task: str, cwd: str, session: str, headless: bool) -> di
         # remote's branch rules. Jev reads "pushing needs the owner" as a clear deny, which blocked every one.
         jevlib.log(FEATURE, entry | {"decision": "approve", "reason": "plain push", "fixed_rule": True})
         return None
-    if is_release_publish(command):
+    if is_release_publish(command, cwd):
         # The step after that push: a release for a tag the remote already has. Jev denied it the same way.
         jevlib.log(FEATURE, entry | {"decision": "approve", "reason": "release publish", "fixed_rule": True})
         return None
