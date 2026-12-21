@@ -287,18 +287,22 @@ _LIVE_DBS = ("runs.db", "memory.db", "nova.db")
 _SQL_WRITE = re.compile(
     r"\b(DELETE|DROP|UPDATE|INSERT|ALTER|REPLACE|TRUNCATE|VACUUM|CREATE|REINDEX|ANALYZE)\b"
     r"|\bPRAGMA\s+[\w.]+\s*[=(]|(?<![\w/])\.(?:import|read|restore|load|shell|system|recover)\b"
-    r"|executescript\s*\(|\.commit\s*\(|\.(?:output|once)\s+['\"]?\|", re.IGNORECASE)
+    r"|executescript\s*\(|\.commit\s*\(|\.(?:output|once)(?:\s+--?[A-Za-z][\w-]*)*\s+['\"]?\|"
+    r"|\b(?:writefile|load_extension|edit)\s*\(|\.ar\b", re.IGNORECASE)
 _REDIRECT = re.compile(r"<(?!\s*/dev/null\b)(?!\()")  # SQL from a file, a here-document or a here-string
 _CD = re.compile(r"""(?:^|[\s;&|(){}'"!`])(?:cd|pushd)(?:\s+-[-\w@]*)*(?:\s+('[^']*'|"[^"]*"|[^\s;&|)'"`]+))?""")
 _NAME_END = re.compile(r"(?:runs|memory|nova)\.db(?![\w.-])")
 _STOP = re.compile(r"[\s'\"();|&<>=,`]")
 _WORD = r"""['"]?([^\s'";|&<>()]+)['"]?"""
 # the files a step writes as a whole: .backup / .clone / .save / .output / .once FILE, and > FILE
+_OPT = r"--?[A-Za-z][\w-]*"  # one option word: a letter after the dashes, so it splits only one way
 _WRITES_FILE = re.compile(rf"\.(?:backup|clone|save|output|once|log|trace|testcase)\s+(?:{_WORD}\s+)?{_WORD}"
-                          rf"|\.open(?:\s+-{{1,2}}[\w-]+)*\s+-{{1,2}}new(?:\s+-{{1,2}}[\w-]+)*\s+{_WORD}"
+                          rf"|\.open(?:\s+{_OPT})*?\s+--?new(?:\s+{_OPT})*\s+{_WORD}"
+                          rf"|\bwritefile\s*\(\s*{_WORD}"
                           rf"|>>?[|&]?\s*{_WORD}", re.IGNORECASE)
 # dot-commands that run a shell command: .shell / .system, and .read / .output / .once / .import with a leading |
-_RUNS_SHELL = re.compile(r"""\.(?:shell|system)\b|\.(?:read|output|once|import)\s+['"]?\|""", re.IGNORECASE)
+_RUNS_SHELL = re.compile(rf"""\.(?:shell|system|ar)\b|\.(?:read|output|once|import)(?:\s+{_OPT})*\s+['"]?\|"""
+                         r"|\b(?:writefile|load_extension|edit)\s*\(", re.IGNORECASE)
 _SQLITE_CALL = re.compile(r"\bsqlite3\b(?!\.)")
 _READONLY_CALL = re.compile(r"\bsqlite3\s+(?:-(?!-?readonly\b)\S+\s+)*--?readonly\b")
 

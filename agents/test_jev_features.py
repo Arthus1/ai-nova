@@ -563,3 +563,25 @@ def test_gate_fixed_rule_sixth_review(monkeypatch, tmp_path):
                 f"sqlite3 {d}/nova.db \".backup '/mnt/backup/nova-data/db/nova.db'\" 2>&1",
                 f"sqlite3 -readonly {live} 'select 1' 2>&1 | tail -3"):
         assert not jev_gate.local_deny(cmd, "/tmp"), cmd
+
+
+def test_gate_fixed_rule_seventh_review(monkeypatch, tmp_path):
+    """writefile() and the other SQL functions that reach outside the database, options before a .once / .output /
+    .import pipe, and no exponential backtracking on a run of option words after .open."""
+    home = tmp_path / "home"
+    data = home / ".local" / "share" / "nova"
+    data.mkdir(parents=True)
+    monkeypatch.setenv("NOVA_DATA_DIR", str(data))
+    monkeypatch.setattr(jev_gate.Path, "home", classmethod(lambda cls: home))
+    live = f"{data}/runs.db"
+    for cmd in (f"sqlite3 /tmp/a.db \"select writefile('{live}', readfile('/tmp/e.db'))\"",
+                f"sqlite3 -readonly {live} \"select writefile('{live}', x'00')\"",
+                f"sqlite3 -readonly {live} \"select load_extension('/tmp/x.so')\"",
+                f'sqlite3 -readonly {live} ".once -e |cp /tmp/e.db {live}"',
+                f'sqlite3 -readonly {live} ".output --bom |cp /tmp/e.db {live}"',
+                f"sqlite3 -readonly {live} \".import --csv '|cp /tmp/e.db {live}' t\""):
+        assert jev_gate.local_deny(cmd, "/tmp"), cmd
+    for n in (24, 400):
+        started = time.monotonic()
+        jev_gate.local_deny('sqlite3 /tmp/a.db ".open ' + "--a " * n + 'x"', "/tmp")
+        assert time.monotonic() - started < 0.5, n
