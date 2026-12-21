@@ -29,6 +29,18 @@ def _newest(runs: list[Run], events: dict[str, list[dict]], key: str) -> dict | 
     return None
 
 
+def _stale(runs: list[Run], events: dict[str, list[dict]]) -> bool:
+    """True when the session's newest compaction came after its newest measure of the context size."""
+    stale = False
+    for run in runs:
+        for event in events.get(run.id, []):
+            if event["kind"] == "note" and event["data"].get("compact"):
+                stale = True
+            elif event["kind"] == "usage" and "input" in event["data"]:
+                stale = False
+    return stale
+
+
 def _since_compaction(session: list[Run], events: dict[str, list[dict]]) -> tuple[list[tuple[Run, list[dict]]], int]:
     """Each run of the session with the events still in the context: what came before the agent's last
     compaction is gone from it (that run's own message too). Also how many compactions there were."""
@@ -89,6 +101,7 @@ def summarise(thread: list[Run], events: dict[str, list[dict]]) -> dict:
     return {
         "backend": last.backend, "model": last.model, "used": used,
         "limit": window["limit"] if window else None, "limit_earlier": False,
+        "used_stale": _stale(session, events),
         "tokens": {"input": sum(r.input_tokens for r in thread), "output": sum(r.output_tokens for r in thread),
                    "cache_read": sum(e["data"].get("cache_read", 0) for r in thread for e in events.get(r.id, [])
                                      if e["kind"] == "usage")},

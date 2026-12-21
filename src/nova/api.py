@@ -903,6 +903,22 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
             run = runs.request_stop(db, run_id)
         return follow_up(run, text.strip(), *choice)
 
+    @app.post("/api/runs/{run_id}/compact")
+    async def compact_run(run_id: str):
+        run = find(run_id)
+        if run is None:
+            return _error(404, "no such run")
+        if run.status not in runs.FINAL:
+            return _error(409, "Wait for the run to finish, or stop it first.")
+        if not run.session_id:
+            return _error(409, NO_SESSION)
+        if (run.backend or run.backend_choice) not in ("claude", "ollama") or run.session_id.startswith("ses_"):
+            return _error(409, "Only a Claude conversation can be compacted.")
+        change = projects.get_change(db, run.change_id) if run.change_id else None
+        if change is not None and change.state != "open":
+            return _error(409, f"This run's change was already {change.state}, so its session cannot be continued.")
+        return follow_up(run, runs.COMPACT_PROMPT)
+
     @app.post("/api/runs/{run_id}/resume")
     async def resume_run(run_id: str, request: Request):
         run = find(run_id)

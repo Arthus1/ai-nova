@@ -153,6 +153,14 @@ export function RunThread({ runId, runner, ollamaModels, llamacppModels, workspa
 
   const first = thread?.runs[0]
   const actions = last ? lastRunActions(last) : null
+  // like a sent reply: the compacting run joins the thread and opens (a failure goes to the panel, which asked)
+  const compact = async () => {
+    if (!last) return
+    const next = await runsApi.compact(last.id)
+    setThread((now) => now && { ...now, runs: [...now.runs, next] })
+    onChanged()
+    onOpen(next.id)
+  }
   const writable = !!actions && (actions.reply || actions.resume)
   const total = thread ? threadCost(thread.runs) : null
   const space = thread ? workspaces.find((w) => w.key === thread.workspace) : undefined
@@ -329,7 +337,7 @@ export function RunThread({ runId, runner, ollamaModels, llamacppModels, workspa
   return (
     <div className="runs-split" ref={splitRef} data-narrow={narrow || undefined}>
       {article}
-      <ContextPanel runId={runId} live={!!last && !isFinal(last)} narrow={narrow} />
+      <ContextPanel runId={runId} live={!!last && !isFinal(last)} narrow={narrow} onCompact={compact} />
     </div>
   )
 }

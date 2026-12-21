@@ -632,6 +632,11 @@ button.link { background: none; border: 0; padding: 0; color: var(--gold); text-
 .context-totals dt { color: var(--haze); }
 .context-totals dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
 .context-panel > button.quiet { width: fit-content; }
+.context-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.context-actions button { min-height: 1.5rem; min-width: 1.5rem; width: fit-content; }
+.context-actions .composer-send { padding: 0.45rem 0.9rem; font-size: var(--text-s); }
+.context-actions button.quiet:disabled { opacity: 0.5; cursor: default; }
+.context-confirm { display: grid; gap: 0.6rem; padding: 0.6rem 0.7rem; border: 1px solid var(--rim-strong); border-radius: var(--radius); }
 .context-messages { width: min(52rem, calc(100vw - 1.5rem)); max-height: calc(100vh - 3rem); padding: 0; border: 1px solid var(--rim-strong); border-radius: var(--radius); background: var(--dusk); color: inherit; overflow: hidden; }
 .context-messages[open] { display: flex; flex-direction: column; }
 .context-messages::backdrop { background: var(--void); opacity: 0.7; }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { cost, elapsed, isFinal, runsApi, STATUS_WORDS, streamRun, timelineFrom, type Run, type RunEvent, type TimelineItem } from '../lib/runs'
+import { COMPACT_PROMPT, cost, elapsed, isFinal, runsApi, STATUS_WORDS, streamRun, timelineFrom, type Run, type RunEvent, type TimelineItem } from '../lib/runs'
 import { skillsLabel } from '../lib/skillpick'
 import { Markdown } from './Markdown'
 
@@ -142,7 +142,7 @@ export function RunTurn({ run, last, onRun, after }: Props) {
       <section className="timeline" aria-label="What the agent did" aria-live={final ? undefined : 'polite'}>
         <div className="tl-you">
           <h3>You</h3>
-          <p>{run.prompt}</p>
+          <p>{run.prompt.trim() === COMPACT_PROMPT ? 'Compact the conversation' : run.prompt}</p>
           {run.attachments?.length > 0 && (
             <ul className="tl-files" aria-label="Attached files">
               {run.attachments.map((a) => (

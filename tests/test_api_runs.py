@@ -195,6 +195,39 @@ def test_reply_continues_the_session(env):
     assert (reply.backend_choice, reply.model_choice) == ("opencode", "opencode/m")
 
 
+def test_compact_resumes_the_claude_session_with_the_compact_prompt(env):
+    client, db, _ = env
+    alive(db)
+    first = make(db, backend_choice="auto", model_choice="sonnet", mode="ask")
+    runs.update_run(db, first.id, status="finished", backend="claude", model="sonnet", session_id="abc-1")
+    r = post(client, f"/api/runs/{first.id}/compact")
+    assert r.status_code == 201
+    compact = runs.get_run(db, r.json()["id"])
+    assert (compact.prompt, compact.session_id, compact.parent_run_id, compact.skill) == ("/compact", "abc-1", first.id, None)
+    assert (compact.backend_choice, compact.model_choice, compact.mode, compact.follow_up) == ("claude", "sonnet", "ask", True)
+    assert compact.attachment_list() == []
+
+
+def test_compact_is_refused_with_a_reason_and_queues_nothing(env):
+    client, db, _ = env
+    alive(db)
+    assert post(client, "/api/runs/nope/compact").status_code == 404
+    running = make(db, backend_choice="claude")
+    runs.update_run(db, running.id, status="running", backend="claude", session_id="abc-1")
+    nosession = make(db, backend_choice="claude")
+    runs.update_run(db, nosession.id, status="finished", backend="claude")
+    opencode = make(db, backend_choice="opencode")
+    runs.update_run(db, opencode.id, status="finished", backend="opencode", session_id="abc-2")
+    foreign = make(db, backend_choice="claude")
+    runs.update_run(db, foreign.id, status="finished", backend="claude", session_id="ses_1")
+    before = len(runs.list_runs(db))
+    for run, why in ((running, "Wait for the run to finish"), (nosession, "no agent session"),
+                     (opencode, "Only a Claude conversation"), (foreign, "Only a Claude conversation")):
+        r = post(client, f"/api/runs/{run.id}/compact")
+        assert r.status_code == 409 and why in r.json()["error"], (run.id, r.text)
+    assert len(runs.list_runs(db)) == before
+
+
 def test_reply_can_pick_another_model_or_backend(env):
     client, db, _ = env
     alive(db)

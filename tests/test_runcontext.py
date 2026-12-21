@@ -71,3 +71,14 @@ def test_no_compaction_counts_everything():
     got = summarise([run("a", prompt="p" * 40)], {"a": [ev("text", text="x" * 400), ev("usage", input=500)]})
     assert got["compactions"] == 0 and got["limit_earlier"] is False
     assert [p["label"] for p in got["parts"]] == ["Agent's words", "Your messages", REST]
+
+
+def test_used_is_stale_until_a_usage_event_follows_the_newest_compaction():
+    thread = [run("a"), run("b")]
+    before = ev("usage", input=900)
+    note = ev("note", text="summarised", compact=True)
+    assert summarise(thread, {"a": [before]})["used_stale"] is False
+    assert summarise(thread, {"a": [before], "b": [note]})["used_stale"] is True
+    assert summarise(thread, {"a": [before], "b": [note, ev("usage", limit=1000)]})["used_stale"] is True
+    assert summarise(thread, {"a": [before], "b": [note, ev("usage", input=300)]})["used_stale"] is False
+    assert summarise(thread, {"a": [note, before]})["used_stale"] is False

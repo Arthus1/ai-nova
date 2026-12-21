@@ -6,7 +6,7 @@ const POLL_MS = 5000
 const SHADES = ['--gold', '--sky', '--ok', '--alarm', '--spend', '--starlight']
 
 /** How full the agent's context is, the totals, and an estimate of what filled it. `live`: the conversation's last run is not final. */
-export function ContextPanel({ runId, live, narrow }: { runId: string; live: boolean; narrow: boolean }) {
+export function ContextPanel({ runId, live, narrow, onCompact }: { runId: string; live: boolean; narrow: boolean; onCompact(): Promise<void> }) {
   const [data, setData] = useState<RunContext | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [showing, setShowing] = useState(false)
@@ -67,10 +67,16 @@ export function ContextPanel({ runId, live, narrow }: { runId: string; live: boo
     }
   }, [narrow, showing])
 
+  // the opened (folded) panel lies over the thread: close it so the new turn shows
+  const compactAndClose = async () => {
+    await onCompact()
+    if (folded.current) folded.current.open = false
+  }
+
   const body = (
     <>
       {error && <p className="context-error answer-error" role="status">Could not load the context: {error}</p>}
-      {data && <ContextBody data={data} onShow={() => setShowing(true)} />}
+      {data && <ContextBody data={data} live={live} onShow={() => setShowing(true)} onCompact={compactAndClose} />}
     </>
   )
   return (
@@ -103,7 +109,42 @@ function Glance({ data }: { data: RunContext | null }) {
   )
 }
 
-function ContextBody({ data, onShow }: { data: RunContext; onShow: () => void }) {
+function ContextBody({ data, live, onShow, onCompact }: { data: RunContext; live: boolean; onShow: () => void; onCompact(): Promise<void> }) {
+  const [asking, setAsking] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
+  const sending = useRef(false) // two clicks before the re-render send one request
+  const compactNow = useRef<HTMLButtonElement>(null)
+  const cancel = useRef<HTMLButtonElement>(null)
+  const focusBack = useRef(false)
+  const compact = async () => {
+    if (sending.current) return
+    sending.current = true
+    setBusy(true)
+    setFailure(null)
+    try {
+      await onCompact()
+      focusBack.current = true
+      setAsking(false)
+    } catch (e) {
+      setFailure((e as Error).message)
+    } finally {
+      sending.current = false
+      setBusy(false)
+    }
+  }
+  const dismiss = () => {
+    focusBack.current = true
+    setAsking(false)
+  }
+  // the button that opened the confirmation is disabled meanwhile: focus goes to the safe choice, and back
+  useEffect(() => {
+    if (asking) cancel.current?.focus()
+    else if (focusBack.current) {
+      focusBack.current = false
+      if (!live) compactNow.current?.focus()
+    }
+  }, [asking, live])
   const pct = windowPercent(data.used, data.limit)
   const sum = data.parts.reduce((n, p) => n + p.tokens, 0)
   const share = (tokens: number) => (sum > 0 ? Math.round((tokens / sum) * 100) : 0)
@@ -133,6 +174,9 @@ function ContextBody({ data, onShow }: { data: RunContext; onShow: () => void })
         ) : (
           <p>{tokenCount(data.used)} tokens in the window</p>
         )}
+        {data.used != null && data.used_stale && (
+          <p className="context-note">Measured before the last compaction; the new size shows after the next message.</p>
+        )}
         {data.compactions > 0 && (
           <p className="context-note">
             The agent summarised the conversation {data.compactions === 1 ? 'once' : `${data.compactions} times`} to free its context; the list below counts what came after.
@@ -140,8 +184,25 @@ function ContextBody({ data, onShow }: { data: RunContext; onShow: () => void })
         )}
       </section>
       {(data.backend === 'claude' || data.backend === 'ollama') && (
-        <button type="button" className="quiet" onClick={onShow}>Show the messages</button>
+        <div className="context-actions">
+          <button type="button" className="quiet" onClick={onShow}>Show the messages</button>
+          <button type="button" className="quiet" ref={compactNow} disabled={live || asking} onClick={() => { setFailure(null); setAsking(true) }}>Compact now</button>
+        </div>
       )}
+      {asking && (
+        <div className="context-confirm" role="alertdialog" aria-label="Confirm compacting" onKeyDown={(e) => {
+          if (e.key !== 'Escape' || busy) return
+          e.preventDefault() // the folded panel's own Escape handler leaves a handled key alone
+          dismiss()
+        }}>
+          <p>The agent will summarise the conversation and drop the details. This cannot be undone.</p>
+          <div className="context-actions">
+            <button type="button" className="composer-send" disabled={busy || live} onClick={() => void compact()}>{busy ? 'Compacting…' : 'Compact'}</button>
+            <button type="button" className="quiet" ref={cancel} disabled={busy} onClick={dismiss}>Cancel</button>
+          </div>
+        </div>
+      )}
+      {failure && <p className="context-error answer-error" role="status">Could not compact: {failure}</p>}
       {data.parts.length > 0 && (
         <section className="context-parts">
           <h3>What filled it</h3>

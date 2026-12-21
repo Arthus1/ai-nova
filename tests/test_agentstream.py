@@ -325,3 +325,24 @@ def test_a_claude_compaction_is_a_marked_note():
     assert [n["compact"] for n in notes] == [True, True, True]
     assert notes[0]["text"].endswith("(it held 167,000 tokens).") and notes[1]["text"] == notes[2]["text"]
     assert notes[1]["text"].endswith("its context.")
+
+
+def test_a_compaction_reports_no_usage_of_its_own():
+    # post_tokens is not the size of the window the next message sees, so it is not recorded as usage
+    boundary = json.dumps({"type": "system", "subtype": "compact_boundary",
+                           "compact_metadata": {"trigger": "manual", "pre_tokens": 50050, "post_tokens": 14509}})
+    assert of(parse([boundary])[0], "usage") == []
+
+
+def test_a_compact_stream_is_a_finished_run_with_the_note_and_no_thread_items():
+    lines = [json.dumps(e) for e in (
+        {"type": "system", "subtype": "init", "session_id": "s1", "model": "claude-haiku-5-5"},
+        {"type": "system", "subtype": "compact_boundary", "session_id": "s1",
+         "compact_metadata": {"trigger": "manual", "pre_tokens": 50050, "post_tokens": 14509}},
+        {"type": "user", "session_id": "s1", "message": {"content": "This session is being continued..."}},
+        {"type": "user", "session_id": "s1", "message": {"content": "<local-command-stdout>Compacted </local-command-stdout>"}},
+        {"type": "result", "subtype": "success", "is_error": False, "num_turns": 0, "total_cost_usd": 0.01,
+         "session_id": "s1", "usage": {"input_tokens": 0, "output_tokens": 0}})]
+    events, summary = parse(lines)
+    assert [k for k, _ in events] == ["note"]
+    assert (summary.error, summary.text, summary.session_id, summary.turns) == (None, "", "s1", 0)

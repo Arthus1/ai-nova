@@ -201,6 +201,9 @@ export function modelsFor(runner: Pick<RunnerInfo, 'models' | 'pin'> | null, bac
   if (choice === 'claude' || choice === 'cursor' || choice === 'codex') return listed(choice)
   return [...listed('claude'), ...listed('opencode')]
 }
+/** The prompt of a run that only compacts the agent's session (`COMPACT_PROMPT` in runs.py). */
+export const COMPACT_PROMPT = '/compact'
+
 /** What a reply or resume asks for besides its text; each left out when the owner kept the last run's. */
 export type FollowUpChoice = { backend?: string; model?: string | null; skills?: string[]; mode?: 'agent' | 'ask'; attachments?: string[] }
 
@@ -314,6 +317,8 @@ export type RunContext = {
   limit: number | null
   /** the window size is what an earlier run on this model reported: this run has not named its own yet */
   limit_earlier: boolean
+  /** `used` was measured before the conversation's last compaction */
+  used_stale: boolean
   /** how often the agent summarised the conversation to free its context */
   compactions: number
   tokens: { input: number; output: number; cache_read: number }
@@ -414,6 +419,7 @@ export const runsApi = {
   create: (run: NewRun) => call<Run>('/api/runs', run),
   stop: (id: string) => call<Run>(`/api/runs/${id}/stop`, {}),
   reply: (id: string, text: string, choice?: FollowUpChoice) => call<Run>(`/api/runs/${id}/reply`, { text, ...choice }),
+  compact: (id: string) => call<Run>(`/api/runs/${id}/compact`, {}),
   resume: (id: string, text = '', choice?: FollowUpChoice) => call<Run>(`/api/runs/${id}/resume`, { text, ...choice }),
   restart: (id: string) => call<Run>(`/api/runs/${id}/restart`, {}),
   runner: () => call<RunnerInfo>('/api/runner'),

@@ -17,6 +17,7 @@ from nova import projects, runskills, uploads
 STATUSES = ("queued", "running", "cancelling", "finished", "error", "cancelled")
 FINAL = {"finished", "error", "cancelled"}
 ACTIVE = ("running", "cancelling", "queued")
+COMPACT_PROMPT = "/compact"  # Claude Code compacts the resumed session when this is the whole prompt
 
 
 @dataclass

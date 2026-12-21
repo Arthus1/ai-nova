@@ -104,6 +104,19 @@ def test_reply_with_skills_after_the_change_closed_keeps_the_skill(env, two):
     assert again["change_id"] != first["id"] and again["skill"] == "graft"
 
 
+def test_compact_is_refused_once_the_change_is_closed(env, two):
+    client, db, _ = env
+    alive(db)
+    make_project(client, *two)
+    first = post(client, "/api/runs", {"prompt": "x", "project_id": "telemetry"}).json()
+    runs.update_run(db, first["id"], status="finished", session_id="s1", backend="claude")
+    assert post(client, f"/api/changes/{first['id']}/discard").status_code == 200
+    before = len(runs.list_runs(db))
+    r = post(client, f"/api/runs/{first['id']}/compact")
+    assert r.status_code == 409 and "already discarded" in r.json()["error"]
+    assert len(runs.list_runs(db)) == before
+
+
 def test_leaving_plan_only_in_a_project_opens_a_change_with_branches(env, two):
     client, db, _ = env
     alive(db)

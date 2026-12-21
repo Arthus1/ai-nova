@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({ context: vi.fn(), transcript: vi.fn(), transcriptItem: vi.fn() }))
+const noCompact = async () => {}
 vi.mock('../lib/runs', async (importOriginal) => {
   const real = await importOriginal<typeof import('../lib/runs')>()
   return { ...real, runsApi: { ...real.runsApi, ...api } }
@@ -34,7 +35,7 @@ describe('ContextPanel messages', () => {
   const render = async (backend: string) => {
     api.context.mockResolvedValue(context(backend))
     await act(async () => {
-      root.render(createElement(ContextPanel, { runId: 'r-1', live: false, narrow: false }))
+      root.render(createElement(ContextPanel, { runId: 'r-1', live: false, narrow: false, onCompact: noCompact }))
     })
   }
   const button = (name: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === name)
@@ -50,7 +51,7 @@ describe('ContextPanel messages', () => {
     await render('claude')
     const shown = button('Show the messages')!
     expect(shown.compareDocumentPosition(host.querySelector('.context-parts')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(host.querySelector('.context-window')!.nextElementSibling).toBe(shown)
+    expect(host.querySelector('.context-window')!.nextElementSibling).toBe(shown.parentElement)
     expect(api.transcript).not.toHaveBeenCalled()
   })
 
@@ -113,7 +114,7 @@ describe('ContextPanel messages', () => {
     await open()
     expect(host.textContent).toContain('Loading…')
     await act(async () => {
-      root.render(createElement(ContextPanel, { runId: 'r-2', live: false, narrow: false }))
+      root.render(createElement(ContextPanel, { runId: 'r-2', live: false, narrow: false, onCompact: noCompact }))
     })
     await act(async () => { late(cutList('stale')) })
     expect(host.querySelector('dialog')).toBeNull()
@@ -171,7 +172,7 @@ describe('ContextPanel folded (narrow)', () => {
     if (data) api.context.mockResolvedValue(data)
     else api.context.mockReturnValue(new Promise(() => {}))
     await act(async () => {
-      root.render(createElement(ContextPanel, { runId: 'r-1', live: false, narrow }))
+      root.render(createElement(ContextPanel, { runId: 'r-1', live: false, narrow, onCompact: noCompact }))
     })
   }
   const summary = () => host.querySelector('summary')!
@@ -222,9 +223,62 @@ describe('ContextPanel folded (narrow)', () => {
     await render(context('claude'))
     await act(async () => { [...host.querySelectorAll('button')].find((b) => b.textContent === 'Show the messages')!.click() })
     expect(host.querySelector('dialog')).not.toBeNull()
-    await act(async () => { root.render(createElement(ContextPanel, { runId: 'r-1', live: false, narrow: false })) })
+    await act(async () => { root.render(createElement(ContextPanel, { runId: 'r-1', live: false, narrow: false, onCompact: noCompact })) })
     expect(host.querySelector('dialog')).not.toBeNull()
     expect(host.querySelector('.context-panel > details')).toBeNull()
   })
 })
 
+describe('ContextPanel compact', () => {
+  let host: HTMLDivElement
+  let root: Root
+  beforeEach(() => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+  })
+  afterEach(() => { act(() => root.unmount()); host.remove(); vi.clearAllMocks() })
+
+  const render = async (backend: string, live: boolean, onCompact = noCompact) => {
+    api.context.mockResolvedValue(context(backend))
+    await act(async () => { root.render(createElement(ContextPanel, { runId: 'r-1', live, narrow: false, onCompact })) })
+  }
+  const button = (name: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === name)
+
+  it('offers Compact now only for a Claude conversation, and not while it runs', async () => {
+    await render('opencode', false)
+    expect(button('Compact now')).toBeUndefined()
+    act(() => root.unmount())
+    root = createRoot(host)
+    await render('claude', true)
+    expect(button('Compact now')!.disabled).toBe(true)
+    act(() => root.unmount())
+    root = createRoot(host)
+    await render('claude', false)
+    expect(button('Compact now')!.disabled).toBe(false)
+  })
+
+  it('asks first, and Cancel sends nothing', async () => {
+    const onCompact = vi.fn(async () => {})
+    await render('claude', false, onCompact)
+    await act(async () => { button('Compact now')!.click() })
+    expect(host.textContent).toContain('This cannot be undone.')
+    expect(onCompact).not.toHaveBeenCalled()
+    await act(async () => { button('Cancel')!.click() })
+    expect(host.textContent).not.toContain('This cannot be undone.')
+    expect(onCompact).not.toHaveBeenCalled()
+  })
+
+  it('compacts after Compact and shows a failure', async () => {
+    const onCompact = vi.fn().mockRejectedValueOnce(new Error('Only a Claude conversation can be compacted.')).mockResolvedValue(undefined)
+    await render('claude', false, onCompact)
+    await act(async () => { button('Compact now')!.click() })
+    await act(async () => { button('Compact')!.click() })
+    expect(host.textContent).toContain('Could not compact: Only a Claude conversation can be compacted.')
+    expect(host.textContent).toContain('This cannot be undone.')
+    await act(async () => { button('Compact')!.click() })
+    expect(onCompact).toHaveBeenCalledTimes(2)
+    expect(host.textContent).not.toContain('This cannot be undone.')
+  })
+})

@@ -11,6 +11,8 @@ from nova.backends import _claude_session, valid_session
 ITEM_CHARS = 4000
 FULL_CHARS = 400_000
 MAX_ITEMS = 2000
+# rows Claude Code writes for a slash command it ran itself (/compact): not messages anyone wrote or read
+COMMAND_ROWS = ("<command-name>", "<local-command-stdout>", "<local-command-caveat>")
 
 
 def find_session(projects: Path, session_id: str | None) -> Path | None:
@@ -90,6 +92,8 @@ def _walk(path: Path, full: int | None):
                 continue
             message = row["message"]
             role = "assistant" if (message.get("role") or row["type"]) == "assistant" else "user"
+            if role == "user" and _flat(message.get("content")).lstrip().startswith(COMMAND_ROWS):
+                continue
             for kind, tool, text in _blocks(message.get("content"), bool(row.get("isCompactSummary")), names):
                 if count == full:
                     whole = (text[:FULL_CHARS], len(text))

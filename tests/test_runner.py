@@ -586,7 +586,7 @@ def test_runner_sweeps_old_uploads(cfg, db):
 
 # -- projects --------------------------------------------------------------------
 
-def project_run(cfg, db, tmp_path, *, break_base=False):
+def project_run(cfg, db, tmp_path, *, break_base=False, prompt="Rename the field", **more):
     from nova import projects
     from test_projects import repo
     cli, api = repo(tmp_path, "cli"), repo(tmp_path, "api")
@@ -596,8 +596,8 @@ def project_run(cfg, db, tmp_path, *, break_base=False):
         subprocess.run(["git", "-C", api, "branch", "-m", "main", "trunk"], check=True)
     run_id = runs.new_run_id()
     change = projects.open_change(db, cfg, project, run_id, in_place=False)
-    run = runs.create_run(db, prompt="Rename the field", backend_choice="claude", workspace=str(change.folder),
-                          change_id=change.id, run_id=run_id)
+    run = runs.create_run(db, prompt=prompt, backend_choice="claude", workspace=str(change.folder),
+                          change_id=change.id, run_id=run_id, **more)
     return run, change, cli
 
 
@@ -665,6 +665,17 @@ async def test_cancelled_run_commits_but_does_not_test(cfg, db, agents, tmp_path
                          capture_output=True, text=True, check=True).stdout.strip()
     assert log == f"NOVA {run.id}: Rename the field"
     assert projects.get_change(db, run.id).tests == {}
+
+
+async def test_a_compact_run_in_a_project_does_not_run_the_tests(cfg, db, agents, tmp_path):
+    from nova import projects
+    agents.script("claude", {"lines": compact_lines()})
+    run, _, _ = project_run(cfg, db, tmp_path, prompt="/compact", session_id="abc-1")
+    await run_one(cfg, db)
+    assert runs.get_run(db, run.id).status == "finished"
+    assert projects.get_change(db, run.id).tests == {}
+    notes = [e["data"]["text"] for e in runs.events_after(db, run.id, 0) if e["kind"] == "note"]
+    assert "api: tests passed" not in notes
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -1041,3 +1052,53 @@ def test_loop_guard_off_and_forgets_finished_runs(cfg, db):
     del runner.active[run.id]
     runner._loop_guard()
     assert runner._guards == {}
+
+
+def compact_lines(session="abc-1"):
+    return [
+        {"type": "system", "subtype": "init", "session_id": session, "model": "claude-haiku-5-5"},
+        {"type": "system", "subtype": "compact_boundary", "session_id": session,
+         "compact_metadata": {"trigger": "manual", "pre_tokens": 50050, "post_tokens": 14509}},
+        {"type": "user", "session_id": session, "message": {"content": "<local-command-stdout>Compacted </local-command-stdout>"}},
+        {"type": "result", "subtype": "success", "is_error": False, "num_turns": 0, "total_cost_usd": 0.01,
+         "session_id": session, "usage": {"input_tokens": 0, "output_tokens": 0}},
+    ]
+
+
+def compact_after(db, **kw):
+    first = runs.create_run(db, prompt="first question", backend_choice=kw.get("backend_choice", "claude"))
+    runs.update_run(db, first.id, status="finished", backend="claude", output="first answer", session_id=kw.get("first_session", "abc-1"))
+    return runs.create_run(db, prompt="/compact", parent_run_id=first.id, follow_up=True,
+                           **{k: v for k, v in kw.items() if k != "first_session"})
+
+
+async def test_a_compact_run_resumes_the_session_and_finishes_without_an_answer(cfg, db, agents):
+    agents.script("claude", {"lines": compact_lines()})
+    run = compact_after(db, backend_choice="claude", session_id="abc-1")
+    await run_one(cfg, db)
+    done = runs.get_run(db, run.id)
+    assert (done.status, done.error, done.output, done.session_id) == ("finished", None, "", "abc-1")
+    call = agents.calls()[0]
+    assert "--resume" in call["argv"] and call["stdin"] == "/compact"
+    kinds = [(e["kind"], e["data"]) for e in runs.events_after(db, run.id, 0) if e["kind"] in ("note", "usage")]
+    assert not [k for k, _ in kinds if k == "usage"]
+    assert any(k == "note" and d.get("compact") for k, d in kinds)
+
+
+async def test_a_compact_run_without_a_session_never_reaches_an_agent(cfg, db, agents):
+    run = compact_after(db, backend_choice="claude", first_session=None)
+    await run_one(cfg, db)
+    done = runs.get_run(db, run.id)
+    assert (done.status, done.error) == ("error", "There is no Claude session to compact.")
+    assert agents.calls() == []
+    assert not [e for e in runs.events_after(db, run.id, 0) if e["kind"] == "note"]  # no handover, no "starting fresh"
+
+
+async def test_a_compact_run_on_another_backend_never_reaches_an_agent_and_does_not_fail_over(cfg, db, agents):
+    agents.script("claude", {"lines": claude_lines()})
+    run = compact_after(db, backend_choice="auto", session_id="ses_1", first_session="ses_1")
+    await run_one(cfg, db)
+    done = runs.get_run(db, run.id)
+    assert (done.status, done.error, done.session_id) == ("error", "There is no Claude session to compact.", "ses_1")
+    assert done.fallback_from is None
+    assert agents.calls() == []

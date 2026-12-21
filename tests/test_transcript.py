@@ -117,3 +117,17 @@ def test_odd_blocks_and_a_half_written_last_line(tmp_path):
     ])
     items = read_items(path)[0]
     assert [i["text"] for i in items] == ["ok"]
+
+
+def test_rows_the_cli_writes_for_its_own_command_are_not_messages(tmp_path):
+    path = write(tmp_path / "s.jsonl", [
+        msg("user", "before"), {"type": "system", "subtype": "compact_boundary"},
+        msg("user", "This session is being continued...", isCompactSummary=True),
+        msg("user", "<local-command-caveat>The command below was run directly in Claude Code.</local-command-caveat>", isMeta=True),
+        msg("user", "<command-name>/compact</command-name>\n  <command-message>compact</command-message>"),
+        msg("user", "<local-command-stdout>Compacted </local-command-stdout>"),
+        msg("user", [{"type": "text", "text": "<local-command-stdout>Compacted </local-command-stdout>"}]),
+        msg("user", "after")])
+    items, _, earlier, compactions = read_items(path)
+    assert [(i["kind"], i["text"][:5]) for i in items] == [("summary", "This "), ("text", "after")]
+    assert (earlier, compactions) == (0, 1)
