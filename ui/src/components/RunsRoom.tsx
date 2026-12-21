@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { skillsLabel } from '../lib/skillpick'
 import { isFinal, runsApi, sessionMeta, STATUS_WORDS, type Run, type RunnerInfo, type RunSession, type Workspace } from '../lib/runs'
 import { useListResize } from './ListResizer'
 import { NewRunForm } from './NewRunForm'
 import { ProjectsPanel } from './ProjectsPanel'
+import { closeTab, isOpenTab, loadSeen, loadTabs, nextSeen, saveSeen, saveTabs, syncTabs, unreadSessions, type Convo, type Seen, type Tab } from '../lib/runtabs'
 import { RunThread } from './RunThread'
 import { SchedulesPanel } from './SchedulesPanel'
 import { WorkspaceTree } from './WorkspaceTree'
@@ -23,9 +24,11 @@ type Props = {
   contextPanel?: boolean
   /** Diffs file by file with line comments, and what each message changed. */
   diffReview?: boolean
+  /** Open conversations as tabs above the thread, and a dot on the ones that finished since the owner looked. */
+  tabs?: boolean
 }
 
-export function RunsRoom({ runs, runner, ollamaModels, llamacppModels, openId, onOpen, onChanged, draft = null, onDraftTaken, contextPanel = false, diffReview = false }: Props) {
+export function RunsRoom({ runs, runner, ollamaModels, llamacppModels, openId, onOpen, onChanged, draft = null, onDraftTaken, contextPanel = false, diffReview = false, tabs: tabsOn = false }: Props) {
   const [creating, setCreating] = useState(draft !== null)
   // a new chat from a workspace's "+" starts in that folder or project
   const [newIn, setNewIn] = useState<{ n: number; workspace?: string; projectId?: string }>({ n: 0 })
@@ -152,14 +155,65 @@ export function RunsRoom({ runs, runner, ollamaModels, llamacppModels, openId, o
     onOpen(null)
   }
 
+  // tabs: the open ones, what was seen, and the conversations the owner closed (no tab again until opened on purpose)
+  const [openTabs, setOpenTabs] = useState<Tab[]>(() => (tabsOn ? loadTabs() : []))
+  const [seen, setSeen] = useState<Seen | null>(() => (tabsOn ? loadSeen() : null))
+  const [closed, setClosed] = useState<Set<string>>(new Set())
+  const convos: Convo[] = (spaces ?? []).flatMap((w) => w.sessions).filter((s) => !s.ids.some((id) => gone.has(id)))
+  const known: Convo[] = [...convos, ...(found ?? []).filter((s) => !gone.has(s.latest.id)).map((s) => ({ ...s, ids: [s.latest.id] }))]
+  const convoOf = (id: string) => known.find((c) => c.ids.includes(id))
+
+  useEffect(() => {
+    if (!tabsOn) return
+    const next = syncTabs(openTabs, known, openId, gone, closed)
+    if (next !== openTabs) {
+      setOpenTabs(next)
+      saveTabs(next)
+    }
+    // known is rebuilt every render: it changes with spaces and found
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tabsOn, spaces, found, gone, openId, closed, openTabs])
+
+  useEffect(() => {
+    if (!tabsOn || spaces === null) return
+    const next = nextSeen(seen, convos, openTabs, openId)
+    if (next !== seen) {
+      setSeen(next)
+      saveSeen(next)
+    }
+    // convos is rebuilt every render: it changes with spaces and gone
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tabsOn, spaces, gone, openId, openTabs, seen])
+
+  const unread = useMemo(
+    () => (tabsOn ? unreadSessions(seen, convos, openId, new Set((spaces ?? []).filter((w) => w.kind === 'automated').flatMap((w) => w.sessions.map((s) => s.session)))) : undefined),
+    // convos is rebuilt every render: it changes with spaces and gone
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [tabsOn, seen, spaces, gone, openId],
+  )
+
+  // the open conversation's tab stays in view when the strip is longer than the pane
+  const stripRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    stripRef.current?.querySelector('.run-tab[data-selected]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [openId, openTabs, creating])
+
   const open = (id: string) => {
+    const c = convoOf(id)
+    if (c && closed.has(c.session)) setClosed((now) => new Set([...now].filter((s) => s !== c.session)))
     setCreating(false)
     setFront(true)
     onOpen(id)
   }
 
   useEffect(() => {
-    if (!openId && !creating && shown[0]) onOpen(shown[0].id)
+    if (openId || creating || !shown[0]) return
+    // opening it for the owner does not make a tab, which would bring back one they just closed
+    const c = tabsOn ? convoOf(shown[0].id) : undefined
+    if (c) setClosed((now) => new Set(now).add(c.session))
+    onOpen(shown[0].id)
+    // convoOf reads known, rebuilt every render
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openId, creating, shown, onOpen])
 
   const tabs = (
@@ -306,6 +360,7 @@ export function RunsRoom({ runs, runner, ollamaModels, llamacppModels, openId, o
             {shownSpaces.length === 0 && <p className="rail-empty">No runs yet. Start one here, or with the Run button in the Brain room.</p>}
             <WorkspaceTree
               workspaces={shownSpaces}
+              unread={unread}
               openId={openId}
               picking={cleaning}
               picked={picked}
@@ -331,6 +386,37 @@ export function RunsRoom({ runs, runner, ollamaModels, llamacppModels, openId, o
       {resize.separator}
       <div className="runs-pane">
         <button type="button" className="runs-back quiet" onClick={() => setFront(false)}>All runs</button>
+        {tabsOn && openTabs.length > 0 && (
+          <nav className="run-tabs" aria-label="Open conversations" ref={stripRef}>
+            {openTabs.map((t) => {
+              const c = known.find((x) => x.session === t.session)
+              const selected = !creating && isOpenTab(t, openId, known)
+              return (
+                <span key={t.session} className="run-tab" data-selected={selected || undefined}>
+                  <button type="button" aria-current={selected ? 'true' : undefined} title={t.title} onClick={() => open(t.latest)}>
+                    {unread?.has(t.session) && <span className="ws-unread" role="img" aria-label="Unread" />}
+                    {c && <span className="run-status" data-status={c.latest.status}>{STATUS_WORDS[c.latest.status]}</span>}
+                    <span className="run-tab-title">{t.title}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="run-tab-close"
+                    aria-label={`Close tab ${t.title}`}
+                    onClick={() => {
+                      const done = closeTab(openTabs, t.session, selected)
+                      setClosed((now) => new Set(now).add(t.session))
+                      setOpenTabs(done.tabs)
+                      saveTabs(done.tabs)
+                      if (done.open) open(done.open)
+                    }}
+                  >
+                    ×
+                  </button>
+                </span>
+              )
+            })}
+          </nav>
+        )}
         {creating ? (
           <NewRunForm
             key={newIn.n}

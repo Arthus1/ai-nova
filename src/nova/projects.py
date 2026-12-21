@@ -377,19 +377,39 @@ def record_turn(db: sqlite3.Connection, change: Change, project: Project, run_id
     change = get_change(db, change.id) or change  # as stored now: another run of this change may have recorded its own
     now = heads(change, project)
     record = {name: dict(info) for name, info in change.repos.items()}
+    bases = {r.name: f"refs/heads/{r.base}" for r in project.repos}
     for name, start in before.items():
         end = now.get(name)
         if not end or end == start or name not in record:
             continue
+        path = str(change.folder / name)
+        turn = {"from": start, "to": end}
+        # the base moved under the branch during the run (rebase or merge): remember where it went
+        old = git(path, "merge-base", start, bases.get(name, ""))
+        new = git(path, "merge-base", end, bases.get(name, ""))
+        if old.returncode == 0 and new.returncode == 0 and new.stdout.strip() != old.stdout.strip():
+            turn["onto"] = new.stdout.strip()
+        turn["files"] = _numstat(path, _turn_left(path, turn), end, "..")
         turns = dict(record[name].get("turns") or {})
-        turns[run_id] = {"from": start, "to": end, "files": _numstat(str(change.folder / name), start, end, "..")}
+        turns[run_id] = turn
         record[name]["turns"] = turns
     if record != change.repos:
         _store(db, change, repos=record)
 
 
+def _turn_left(path, turn: dict) -> str:
+    """What to diff a turn from: where the branch started, or, when the run moved it onto a newer base,
+    the branch as it was before the run replayed on that base, so the base's own commits do not show."""
+    if turn.get("onto"):
+        tree = git(path, "merge-tree", "--write-tree", turn["onto"], turn["from"])
+        if tree.returncode == 0 and tree.stdout.strip():
+            return tree.stdout.splitlines()[0].strip()
+    return turn["from"]
+
+
 def _numstat(path: str, start: str, branch: str, dots: str = "...") -> list[dict]:
-    out = git(path, "-c", "core.quotePath=false", "diff", "--numstat", f"{start}{dots}{branch}").stdout
+    spans = [f"{start}{dots}{branch}"] if dots == "..." else [start, branch]  # a tree id has no range form
+    out = git(path, "-c", "core.quotePath=false", "diff", "--numstat", *spans).stdout
     files = []
     for line in out.splitlines():
         parts = line.split("\t", 2)
@@ -454,7 +474,8 @@ def diff(change: Change, name: str, run_id: str = "", repo_path: str = "") -> tu
         path = change.folder / name if (change.folder / name).is_dir() else Path(repo_path) if repo_path else None
         if not turn or path is None:
             return "", False
-        out = git(path, "-c", "core.quotePath=false", "diff", "--no-color", f"{turn['from']}..{turn['to']}").stdout
+        out = git(path, "-c", "core.quotePath=false", "diff", "--no-color",
+                  _turn_left(path, turn), turn["to"]).stdout
     else:
         if change.in_place or not info.get("start") or not (change.folder / name).is_dir():
             return "", False

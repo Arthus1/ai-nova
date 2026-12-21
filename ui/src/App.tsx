@@ -600,6 +600,7 @@ export function App() {
             onDraftTaken={() => setRunDraft(null)}
             contextPanel={prefs.runContext}
             diffReview={prefs.runReview}
+            tabs={prefs.runTabs}
           />
         </main>
       )}
@@ -658,10 +659,12 @@ export function App() {
             menu={prefs.menu}
             runContext={prefs.runContext}
             runReview={prefs.runReview}
+            runTabs={prefs.runTabs}
             onTheme={(id) => setPrefs((p) => ({ ...p, theme: id }))}
             onMenu={(menu) => setPrefs((p) => ({ ...p, menu }))}
             onRunContext={(runContext) => setPrefs((p) => ({ ...p, runContext }))}
             onRunReview={(runReview) => setPrefs((p) => ({ ...p, runReview }))}
+            onRunTabs={(runTabs) => setPrefs((p) => ({ ...p, runTabs }))}
           />
         </main>
       )}

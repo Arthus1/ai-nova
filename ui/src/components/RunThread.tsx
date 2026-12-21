@@ -5,7 +5,7 @@ import { AttachButton, AttachList, useAttachments } from './Attachments'
 import { ContextPanel } from './ContextPanel'
 import { ChangesSection, TurnChanges } from './ChangesSection'
 import type { Review } from './DiffView'
-import { withComments, type LineComment } from '../lib/diff'
+import { loadComments, saveComments, withComments, type LineComment } from '../lib/diff'
 import type { ChangeStatus } from '../lib/projects'
 import { RunTurn } from './RunTurn'
 import { ReplyField } from './ReplyField'
@@ -71,9 +71,18 @@ export function RunThread({ runId, runner, ollamaModels, llamacppModels, workspa
     }
   }, [runId])
 
-  // comments belong to one conversation
+  // comments belong to one conversation and are kept in this browser until sent or removed
   const firstId = thread?.runs[0]?.id
-  useEffect(() => setComments([]), [firstId])
+  const commentsOf = useRef<string | undefined>(undefined) // the conversation `comments` is the state of
+  useEffect(() => {
+    if (commentsOf.current) saveComments(commentsOf.current, comments)
+  }, [comments])
+  useEffect(() => {
+    // with Diff review off the saved comments stay where they are: not shown, not sent
+    const id = diffReview ? firstId : undefined
+    commentsOf.current = id
+    setComments(id ? loadComments(id) : [])
+  }, [firstId, diffReview])
 
   useEffect(() => {
     runsApi.runSkills().then(setSkills, () => setSkills([]))

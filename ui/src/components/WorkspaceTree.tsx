@@ -23,6 +23,8 @@ type Props = {
   onNew(space: Workspace): void
   onAdd(path: string): Promise<void>
   onRemove(path: string): void
+  /** conversations that finished since the owner looked: a dot on their row */
+  unread?: Set<string>
 }
 
 const KIND_HINT: Record<string, string> = {
@@ -31,7 +33,7 @@ const KIND_HINT: Record<string, string> = {
 }
 
 /** The Runs sidebar: each workspace with its conversations, folded as the owner left it. */
-export function WorkspaceTree({ workspaces, openId, picking, picked, onTogglePick, onOpen, onNew, onAdd, onRemove }: Props) {
+export function WorkspaceTree({ workspaces, openId, picking, picked, onTogglePick, onOpen, onNew, onAdd, onRemove, unread }: Props) {
   const [folded, setFolded] = useState(loadFolded)
   const [adding, setAdding] = useState(false)
   const [path, setPath] = useState('')
@@ -89,7 +91,7 @@ export function WorkspaceTree({ workspaces, openId, picking, picked, onTogglePic
                                 disabled={!isFinal(s.latest)}
                                 onChange={() => onTogglePick(s.session)}
                               />
-                              <SessionRow s={s} automated={space.kind === 'automated'} />
+                              <SessionRow s={s} automated={space.kind === 'automated'} unread={unread?.has(s.session)} />
                             </label>
                           ) : (
                             <button
@@ -97,7 +99,7 @@ export function WorkspaceTree({ workspaces, openId, picking, picked, onTogglePic
                               aria-current={openId && s.ids.includes(openId) ? 'true' : undefined}
                               onClick={() => onOpen(s.latest.id)}
                             >
-                              <SessionRow s={s} automated={space.kind === 'automated'} />
+                              <SessionRow s={s} automated={space.kind === 'automated'} unread={unread?.has(s.session)} />
                             </button>
                           )}
                         </li>
@@ -159,11 +161,14 @@ export function WorkspaceTree({ workspaces, openId, picking, picked, onTogglePic
 }
 
 /** A conversation in the tree: status of its latest run, what it was about, and when it last ran. */
-function SessionRow({ s, automated }: { s: WorkspaceSession; automated: boolean }) {
+function SessionRow({ s, automated, unread }: { s: WorkspaceSession; automated: boolean; unread?: boolean }) {
   return (
     <>
       <span className="run-status" data-status={s.latest.status}>{STATUS_WORDS[s.latest.status]}</span>
-      <span className="runs-title">{s.skill ? `${skillsLabel(s.skill)}: ${s.title}` : s.title}</span>
+      <span className="runs-title">
+        {unread && <span className="ws-unread" role="img" aria-label="Unread" />}
+        {s.skill ? `${skillsLabel(s.skill)}: ${s.title}` : s.title}
+      </span>
       <span className="runs-meta">
         {automated && s.source && SOURCE_LABEL[s.source] && <span className="runs-source">{SOURCE_LABEL[s.source]}</span>}
         {conversationMeta(s)}

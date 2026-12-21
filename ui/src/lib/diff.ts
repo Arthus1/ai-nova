@@ -84,6 +84,32 @@ export type LineComment = { scope: string; repo: string; path: string; line: num
 export const sameLine = (a: LineComment, b: Pick<LineComment, 'scope' | 'repo' | 'path' | 'line' | 'removed'>) =>
   a.scope === b.scope && a.repo === b.repo && a.path === b.path && a.line === b.line && a.removed === b.removed
 
+type Storage = { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }
+const defaultStorage = (): Storage | undefined => (typeof localStorage === 'undefined' ? undefined : localStorage)
+const commentsKey = (conversation: string) => `nova.runComments.${conversation}`
+
+/** The comments left on a conversation (by its first run id) and not sent yet; broken storage gives none. */
+export function loadComments(conversation: string, storage: Storage | undefined = defaultStorage()): LineComment[] {
+  try {
+    const saved = JSON.parse(storage?.getItem(commentsKey(conversation)) ?? '[]')
+    return Array.isArray(saved)
+      ? saved.filter((c) => c && typeof c.text === 'string' && typeof c.path === 'string' && typeof c.line === 'number')
+      : []
+  } catch {
+    return []
+  }
+}
+
+/** Keeps them across a reload; an empty list removes the key. */
+export function saveComments(conversation: string, comments: LineComment[], storage: Storage | undefined = defaultStorage()): void {
+  try {
+    if (comments.length) storage?.setItem(commentsKey(conversation), JSON.stringify(comments))
+    else storage?.removeItem(commentsKey(conversation))
+  } catch {
+    // blocked storage: the comments last until reload
+  }
+}
+
 const CODE_MAX = 120
 
 /** The message as the agent gets it: the owner's words, then each comment with its file, line and the line's text. */

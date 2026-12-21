@@ -278,6 +278,33 @@ def test_each_run_keeps_its_own_diff(db, cfg, proj, two):
     assert projects.status(change, proj)["repos"][0]["turns"]["r-one"]
 
 
+def moved_base_turn(db, cfg, proj, two, how):
+    """A run that brings a newer main in (`how`) and adds its own file: the turn shows only that file."""
+    cli, _ = two
+    change = ready(db, cfg, proj)
+    folder = change.folder / "cli"
+    commit_in(folder, "mine.txt", "before the run\n")
+    commit_in(Path(cli), "theirs.txt", "from main\n")
+    before = projects.heads(change, proj)
+    git(folder, "-c", "user.email=a@b.c", "-c", "user.name=A", *how)
+    commit_in(folder, "own.txt", "the run\n")
+    projects.record_turn(db, change, proj, "r-one", before)
+    change = projects.get_change(db, CID)
+    turn = change.repos["cli"]["turns"]["r-one"]
+    assert turn["onto"] == git(cli, "rev-parse", "main")
+    assert [f["path"] for f in turn["files"]] == ["own.txt"]
+    text, _ = projects.diff(change, "cli", "r-one")
+    assert "+the run" in text and "theirs.txt" not in text and "mine.txt" not in text
+
+
+def test_a_rebase_onto_main_does_not_show_in_the_turn(db, cfg, proj, two):
+    moved_base_turn(db, cfg, proj, two, ["rebase", "main"])
+
+
+def test_a_merge_of_main_does_not_show_in_the_turn(db, cfg, proj, two):
+    moved_base_turn(db, cfg, proj, two, ["merge", "--no-edit", "main"])
+
+
 def test_in_place_has_no_heads(db, cfg, proj):
     change = ready(db, cfg, proj, in_place=True)
     assert projects.heads(change, proj) == {}

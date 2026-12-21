@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { diffLineCount, parseDiff, withComments, type LineComment } from './diff'
+import { diffLineCount, loadComments, parseDiff, saveComments, withComments, type LineComment } from './diff'
 
 const DIFF = `diff --git a/src/a.py b/src/a.py
 index 1111111..2222222 100644
@@ -99,5 +99,39 @@ describe('withComments', () => {
     expect(sent.startsWith('Comments on the changes:\n- nova/src/a.py, line 5 (`xxx')).toBe(true)
     expect(sent).toContain('…`): rename this')
     expect(sent.length).toBeLessThan(220)
+  })
+})
+
+describe('kept comments', () => {
+  const store = (initial: Record<string, string> = {}) => {
+    const data = new Map(Object.entries(initial))
+    return {
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => void data.set(k, v),
+      removeItem: (k: string) => void data.delete(k),
+      data,
+    }
+  }
+  const note: LineComment = { scope: '', repo: 'cli', path: 'a.py', line: 3, removed: false, code: 'x', text: 'why?' }
+  it('come back as saved, per conversation', () => {
+    const s = store()
+    saveComments('r-1', [note], s)
+    expect(loadComments('r-1', s)).toEqual([note])
+    expect(loadComments('r-2', s)).toEqual([])
+  })
+  it('remove the key when none are left', () => {
+    const s = store()
+    saveComments('r-1', [note], s)
+    saveComments('r-1', [], s)
+    expect(s.data.size).toBe(0)
+  })
+  it('ignore broken JSON, wrong shapes and a storage that throws', () => {
+    expect(loadComments('r-1', store({ 'nova.runComments.r-1': '{oops' }))).toEqual([])
+    expect(loadComments('r-1', store({ 'nova.runComments.r-1': '{"a":1}' }))).toEqual([])
+    expect(loadComments('r-1', store({ 'nova.runComments.r-1': '[1, null, {"text":"t","path":"p","line":1}]' }))).toHaveLength(1)
+    const broken = { getItem: () => { throw new Error('blocked') }, setItem: () => { throw new Error('blocked') }, removeItem: () => { throw new Error('blocked') } }
+    expect(loadComments('r-1', broken)).toEqual([])
+    expect(() => saveComments('r-1', [note], broken)).not.toThrow()
+    expect(() => saveComments('r-1', [], broken)).not.toThrow()
   })
 })

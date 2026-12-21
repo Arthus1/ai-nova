@@ -66,17 +66,22 @@ function Line({ scope, repo, path, line, review }: { scope: string; repo: string
 
 function FileDiff({ scope, repo, file, review, startOpen }: { scope: string; repo: string; file: DiffFile; review: Review; startOpen: boolean }) {
   const [open, setOpen] = useState(startOpen)
+  const [opened, setOpened] = useState(startOpen) // once opened the body stays mounted, so a draft survives folding
   const notes = review.comments.filter((c) => c.scope === scope && c.repo === repo && c.path === file.path).length
   return (
-    <details className="diff-file" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <details className="diff-file" open={open} onToggle={(e) => {
+      const now = e.currentTarget.open
+      setOpen(now)
+      if (now) setOpened(true)
+    }}>
       <summary>
         <span className="diff-path">{file.from ? `${file.from} → ${file.path}` : file.path}</span>
         {STATE_WORDS[file.state] && <span className="diff-state">{STATE_WORDS[file.state]}</span>}
         {notes > 0 && <span className="diff-state">{notes} {notes === 1 ? 'comment' : 'comments'}</span>}
         <span className="changes-count"><i className="changes-add">+{file.added}</i> <i className="changes-del">−{file.removed}</i></span>
       </summary>
-      {open && (
-        <div className="diff-body">
+      {opened && (
+        <div className="diff-body" hidden={!open}>
           {file.binary && <p className="run-note">A binary file: no lines to show.</p>}
           {!file.binary && file.hunks.length === 0 && <p className="run-note">No line changed.</p>}
           {file.hunks.map((hunk, h) => (

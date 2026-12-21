@@ -489,6 +489,18 @@ button.link { background: none; border: 0; padding: 0; color: var(--gold); text-
 .ws-help b { color: var(--starlight); font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { .ws-fold::before { transition: none; } }
 
+.ws-unread { display: inline-block; flex: none; width: 0.5rem; height: 0.5rem; margin-right: 0.4rem; border-radius: 50%; background: var(--gold); }
+
+.run-tabs { display: flex; gap: 0.2rem; min-width: 0; padding: 0.4rem 0.8rem 0; overflow-x: auto; scrollbar-width: thin; border-bottom: 1px solid var(--rim); }
+.run-tab { flex: none; display: inline-flex; align-items: center; max-width: 16rem; border-radius: 0.4rem 0.4rem 0 0; }
+.run-tab button { display: inline-flex; align-items: center; gap: 0.4rem; min-width: 0; background: none; border: 0; padding: 0.3rem 0.5rem; color: var(--haze); font-size: var(--text-s); }
+.run-tab button:hover { color: var(--starlight); }
+.run-tab button:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+.run-tab-title { max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-tab[data-selected] { background: var(--dusk); box-shadow: inset 0 -2px 0 var(--gold); }
+.run-tab[data-selected] button { color: var(--starlight); }
+.run-tab .run-tab-close { padding: 0.3rem 0.45rem; line-height: 1; }
+
 .run-status { font-size: var(--text-s); font-weight: 600; color: var(--haze); white-space: nowrap; }
 .run-status[data-status='running'], .run-status[data-status='cancelling'] { color: var(--gold); }
 .run-status[data-status='finished'] { color: var(--ok); }
@@ -613,6 +625,7 @@ button.link { background: none; border: 0; padding: 0; color: var(--gold); text-
   .runs-list-head { flex-wrap: wrap; gap: 0.6rem; }
   .runs:not([data-front]) > .runs-pane, .runs[data-front] > .runs-list { display: none; }
   .runs-back { display: inline-flex; justify-self: start; margin: 0.8rem 1rem 0; }
+  .runs-pane:has(> .run-tabs) { grid-template-rows: auto auto minmax(0, 1fr); }
   .run-detail, .new-run { padding: 1rem 1rem 1.6rem; }
   .new-run-row { grid-template-columns: minmax(0, 1fr); }
 }
