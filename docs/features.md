@@ -265,8 +265,11 @@ after the main agent's last turn, is switched off in runs. NOVA shows the steps 
   `cd` / `pushd` target) and shows any sign of a write (a write statement, a `PRAGMA` that sets a value, a dot-command such as
   `.import` or `.restore`, SQL from a redirect or a pipe) is refused, and so is any step that writes a live file whole (`.backup`,
   `.output` or `>` into it). Reading needs `-readonly` among the options of every `sqlite3` call (or a
-  `file:…?mode=ro` name); without it, a read that mentions a write word is refused too. A `.backup` out of a live
-  file, a live file only copied (`cp`), and a scratch copy elsewhere go to Jev. A name in a variable or a
+  `file:…?mode=ro` name); without it, a read that mentions a write word is refused too. A live name anywhere in a
+  command that writes is enough, so copy a live file in a command of its own. A `.backup` out of a live file and a
+  scratch copy elsewhere go to Jev. A command too large to resolve (over 100 KB, 128 `cd`s, 512 database names, or
+  too many folder and name pairs to try)
+  is refused when it shows any sign of a write. A name in a variable or a
   glob, or a script the command runs, is not seen: it is a guard against mistakes, not a sandbox.
   Let through: one plain `git push`, and `gh release create` for a
   tag already on the remote (`--verify-tag`), to the current folder's own repo, with no attached files and notes

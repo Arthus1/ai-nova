@@ -500,8 +500,7 @@ def test_gate_fixed_rule_fourth_review(monkeypatch, tmp_path):
                 "cd a; cd b; cd c; cd d; cd e; cd f; cd ~/.local/share/nova; sqlite3 runs.db 'DELETE FROM x'",
                 f'sqlite3 "file:{live}?mode=rw" "delete from x"'):
         assert jev_gate.local_deny(cmd, "/tmp"), cmd
-    for cmd in (f'cp {live} /tmp/s.db && sqlite3 /tmp/s.db "delete from x"',
-                f'sqlite3 "file:{live}?mode=ro" "select * from runs where kind=\'update\'"',
+    for cmd in (f'sqlite3 "file:{live}?mode=ro" "select * from runs where kind=\'update\'"',
                 f"sqlite3 {d}/nova.db \".backup '/mnt/backup/nova-data/db/nova-20261221.db'\"",  # the backup skill
                 f"sqlite3 -readonly {live} .dump | sqlite3 /tmp/copy.db",
                 f"sqlite3 -readonly {d}/memory.db \"SELECT id FROM memory_sessions WHERE x = '${{NOVA_RUN_ID:-}}'\""):
@@ -511,3 +510,33 @@ def test_gate_fixed_rule_fourth_review(monkeypatch, tmp_path):
         jev_gate.local_deny(big, d)
         assert time.monotonic() - started < 0.5
     assert jev_gate.local_deny("cd x; sqlite3 runs.db | " * 20000, d)  # past 100 KB it decides conservatively
+
+    # deliberate: a live name anywhere next to a write is refused (copy it in a command of its own)
+    assert jev_gate.local_deny(f'cp {live} /tmp/s.db && sqlite3 /tmp/s.db "delete from x"', "/tmp")
+
+
+def test_gate_fixed_rule_fifth_review(monkeypatch, tmp_path):
+    """Names hidden by a step split (continued lines, a here-document .open, a Python variable), //home, a URI that
+    sets ro and then rwc, .shell under -readonly, and every bound refusing instead of allowing."""
+    home = tmp_path / "home"
+    data = home / ".local" / "share" / "nova"
+    data.mkdir(parents=True)
+    monkeypatch.setenv("NOVA_DATA_DIR", str(data))
+    monkeypatch.setattr(jev_gate.Path, "home", classmethod(lambda cls: home))
+    d, live = str(data), f"{data}/runs.db"
+    for cmd in (f'sqlite3 \\\n  {live} \\\n  "DELETE FROM x"',
+                f"cd {d} && \\\nsqlite3 \\\n runs.db 'DELETE FROM x'",
+                f"sqlite3 /tmp/x.db <<EOF\n.open {live}\ndelete from t;\nEOF",
+                f"python3 -c \"import sqlite3; db='{live}'; c=sqlite3.connect(db); c.execute('delete from t')\"",
+                f"python3 - <<EOF\nimport sqlite3\nDB = \"{live}\"\nsqlite3.connect(DB).execute('delete from t')\nEOF",
+                f'sqlite3 /{live} "DELETE FROM x"',
+                f'sqlite3 "file:{live}?mode=ro&mode=rwc" "DELETE FROM x"',
+                f'sqlite3 "file:{live}?immutable=1&mode=rwc" "DELETE FROM x"',
+                f'sqlite3 -readonly {live} ".shell cp /tmp/e.db {live}"',
+                "".join(f"cd d{i}; " for i in range(130)) + f"cd {d}; sqlite3 runs.db 'DELETE FROM x'",
+                "sqlite3 " + " ".join(f"/tmp/x{i}/runs.db" for i in range(600)) + f" {live} 'DELETE FROM x'",
+                f'sqlite3 /tmp/g.db ".backup {live}" # ' + "x" * 100_001,
+                f'sqlite3 /tmp/g.db ".dump" > {live} # ' + "x" * 100_001):
+        assert jev_gate.local_deny(cmd, "/tmp"), cmd[:120]
+    assert not jev_gate.local_deny(f'sqlite3 "file:{live}?mode=ro" "select 1"', "/tmp")
+    assert not jev_gate.local_deny(f'sqlite3 "file:{live}?immutable=1" "select 1"', "/tmp")

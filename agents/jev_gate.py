@@ -18,6 +18,7 @@ import os
 import re
 import shlex
 import time
+import urllib.parse
 from pathlib import Path
 
 import jevlib
@@ -291,7 +292,6 @@ _REDIRECT = re.compile(r"<(?!\s*/dev/null\b)(?!\()")  # SQL from a file, a here-
 _CD = re.compile(r"""(?:^|[\s;&|(){}'"!`])(?:cd|pushd)(?:\s+-[-\w@]*)*(?:\s+('[^']*'|"[^"]*"|[^\s;&|)'"`]+))?""")
 _NAME_END = re.compile(r"(?:runs|memory|nova)\.db(?![\w.-])")
 _STOP = re.compile(r"[\s'\"();|&<>=,`]")
-_PART = re.compile(r"&&|\|\||[;|\n]")  # a rough split into steps; quoting is ignored on purpose
 _WORD = r"""['"]?([^\s'";|&<>()]+)['"]?"""
 # the files a step writes as a whole: .backup / .clone / .save / .output / .once FILE, and > FILE
 _WRITES_FILE = re.compile(rf"\.(?:backup|clone|save|output|once)\s+(?:{_WORD}\s+)?{_WORD}|>>?\|?\s*{_WORD}",
@@ -300,12 +300,31 @@ _SQLITE_CALL = re.compile(r"\bsqlite3\b(?!\.)")
 _READONLY_CALL = re.compile(r"\bsqlite3\s+(?:-(?!-?readonly\b)\S+\s+)*--?readonly\b")
 
 
+class _TooBig(Exception):
+    """Past the rule's bounds: decided conservatively, never allowed for being large."""
+
+
+def _conservative(command: str) -> bool:
+    """Too large to resolve: refuse when it names a live-looking file and shows any sign of a write."""
+    return bool(_NAME_END.search(command)) and bool(
+        _SQL_WRITE.search(command) or _REDIRECT.search(command) or ">" in command
+        or re.search(r"\|[^|\n]*\bsqlite3\b", command)
+        or re.search(r"\.(?:backup|clone|save|output|once)\b", command, re.IGNORECASE))
+
+
+def _read_only_uri(name: str) -> bool:
+    """A file: URI that SQLite opens read-only: every mode= is ro, or immutable=1 and no other mode."""
+    query = urllib.parse.parse_qs(name.partition("?")[2])
+    modes = query.get("mode", [])
+    return (bool(modes) and all(m == "ro" for m in modes)) or (query.get("immutable") == ["1"] and not modes)
+
+
 def _expand(word: str, base: str) -> str:
     """A folder or file word as an absolute path: quotes off, ~ / $HOME / $NOVA_DATA_DIR expanded, a relative one
     joined to base ("" when that is unknown). A file: URI is its path."""
     word = word.strip("\"'").removeprefix("file:").split("?")[0]
     if word.startswith("//"):
-        word = word[2:] if word.startswith("///") else word  # file:///path
+        word = "/" + word.lstrip("/")  # file:///path, and //home is /home
     data = str(nova_settings.data_dir())
     for var in ("${NOVA_DATA_DIR}", "$NOVA_DATA_DIR"):
         if word == var or word.startswith(var + "/"):
@@ -325,7 +344,9 @@ def _folders(command: str, cwd: str) -> list[str]:
     each relative target taken from each of those and from the folder reached step by step (a cd in a subshell,
     a failed cd or one inside a bash -c string may or may not apply)."""
     roots = [f for f in (cwd, str(Path.home())) if f]
-    targets = [m.group(1) or "~" for m in _CD.finditer(command)][:128]
+    targets = [m.group(1) or "~" for m in _CD.finditer(command)]
+    if len(targets) > 128:
+        raise _TooBig
     for t in targets:
         spot = _expand(t, "")
         if spot and spot not in roots:
@@ -346,7 +367,10 @@ def _names(text: str) -> list[str]:
     """Every word that ends in runs.db, memory.db or nova.db, with a file: URI's ?… query (at most 512)."""
     stops = [m.start() for m in _STOP.finditer(text)]
     names = []
-    for m in list(_NAME_END.finditer(text))[:512]:
+    found = list(_NAME_END.finditer(text))
+    if len(found) > 512:
+        raise _TooBig
+    for m in found:
         i = bisect.bisect_left(stops, m.start())
         start = stops[i - 1] + 1 if i else 0
         end = m.end()
@@ -361,8 +385,14 @@ def _live_db_write(command: str, cwd: str) -> bool:
     if "sqlite3" not in command:
         return False
     if len(command) > 100_000:  # no real command is this long: decide without the per-step work
-        return bool(_NAME_END.search(command)) and bool(_SQL_WRITE.search(command) or _REDIRECT.search(command)
-                                                        or re.search(r"\|[^|\n]*\bsqlite3\b", command))
+        return _conservative(command)
+    try:
+        return _resolved_write(command, cwd)
+    except _TooBig:
+        return _conservative(command)
+
+
+def _resolved_write(command: str, cwd: str) -> bool:
     data = os.path.normpath(str(nova_settings.data_dir()))
     live = {os.path.join(data, name) for name in _LIVE_DBS}
     folders = _folders(command, cwd)
@@ -376,18 +406,22 @@ def _live_db_write(command: str, cwd: str) -> bool:
             seen[name] = bool(live & set(spots))
         return seen[name]
 
-    # a live file counts where a step opens it with sqlite3 (not where it is only copied or listed)
-    parts = [p for p in _PART.split(command) if "sqlite3" in p or "connect(" in p or "attach" in p.lower()]
-    refs = [n for p in parts for n in _names(p) if is_live(n)]
+    # every live name in the text counts: a step split loses names in continued lines, here-documents and
+    # variables; so a live file only copied (cp) next to a write on a copy is refused too
+    names = _names(command)
+    if len(folders) * len(names) > 20_000:
+        raise _TooBig
+    refs = [n for n in names if is_live(n)]
     targets = [w for m in _WRITES_FILE.finditer(command) for w in m.groups() if w]
     if any(is_live(t) for t in targets):
         return True  # .backup / .output / > into a live file replaces it
     if not refs:
         return False
-    if all(re.search(r"[?&](?:mode=ro|immutable=1)\b", n) for n in refs):
+    if all(_read_only_uri(n) for n in refs):
         return False  # opened read-only by its URI
     calls = len(_SQLITE_CALL.findall(command))
-    if "connect(" not in command and calls and calls == len(_READONLY_CALL.findall(command)):
+    if "connect(" not in command and calls and calls == len(_READONLY_CALL.findall(command)) \
+            and not re.search(r"\.(?:shell|system)\b", command):
         return False  # every sqlite3 call, quoted ones too, opens its database with -readonly
     if _SQL_WRITE.search(command) or _REDIRECT.search(command):
         return True
