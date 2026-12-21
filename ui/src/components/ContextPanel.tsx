@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { ContextMessages } from './ContextMessages'
 import { cost, runsApi, tokenCount, windowPercent, WINDOW_HIGH, type RunContext } from '../lib/runs'
 
 const POLL_MS = 5000
@@ -8,10 +9,12 @@ const SHADES = ['--gold', '--sky', '--ok', '--alarm', '--spend', '--starlight']
 export function ContextPanel({ runId, live, narrow }: { runId: string; live: boolean; narrow: boolean }) {
   const [data, setData] = useState<RunContext | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [showing, setShowing] = useState(false)
 
   useEffect(() => {
     setData(null)
     setError(null)
+    setShowing(false)
   }, [runId])
 
   // fetched when the run changes, every few seconds while it works, and once more when it ends
@@ -45,7 +48,7 @@ export function ContextPanel({ runId, live, narrow }: { runId: string; live: boo
   const body = (
     <>
       {error && <p className="context-error answer-error" role="status">Could not load the context: {error}</p>}
-      {data && <ContextBody data={data} />}
+      {data && <ContextBody data={data} onShow={() => setShowing(true)} />}
     </>
   )
   return (
@@ -61,11 +64,12 @@ export function ContextPanel({ runId, live, narrow }: { runId: string; live: boo
           {body}
         </>
       )}
+      {showing && <ContextMessages runId={runId} onClose={() => setShowing(false)} />}
     </aside>
   )
 }
 
-function ContextBody({ data }: { data: RunContext }) {
+function ContextBody({ data, onShow }: { data: RunContext; onShow: () => void }) {
   const pct = windowPercent(data.used, data.limit)
   const sum = data.parts.reduce((n, p) => n + p.tokens, 0)
   const share = (tokens: number) => (sum > 0 ? Math.round((tokens / sum) * 100) : 0)
@@ -101,6 +105,9 @@ function ContextBody({ data }: { data: RunContext }) {
           </p>
         )}
       </section>
+      {(data.backend === 'claude' || data.backend === 'ollama') && (
+        <button type="button" className="quiet" onClick={onShow}>Show the messages</button>
+      )}
       {data.parts.length > 0 && (
         <section className="context-parts">
           <h3>What filled it</h3>

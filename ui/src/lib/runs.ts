@@ -324,6 +324,21 @@ export type RunContext = {
   parts: { label: string; tokens: number; count: number }[]
 }
 
+/** One message block in the agent's context, its text cut to a few thousand characters when `cut`. */
+export type ContextItem = {
+  n: number
+  role: 'user' | 'assistant'
+  kind: 'text' | 'thinking' | 'tool_use' | 'tool_result' | 'summary' | 'image'
+  tool: string | null
+  text: string
+  chars: number
+  cut: boolean
+}
+
+export type Transcript =
+  | { available: true; compactions: number; chars: number; earlier: number; items: ContextItem[] }
+  | { available: false; reason: string }
+
 /** A token count in few characters: 950, 12.3k, 1.2M. */
 export function tokenCount(n: number): string {
   if (n < 1000) return String(Math.round(n))
@@ -392,6 +407,9 @@ export const runsApi = {
   removeWorkspace: (path: string) => call<{ workspaces: Workspace[] }>('/api/runs/workspaces', { path }, 'DELETE'),
   thread: (runId: string) => call<Thread>(`/api/runs/sessions/${runId}`),
   context: (id: string) => call<RunContext>(`/api/runs/${id}/context`),
+  transcript: (id: string) => call<Transcript>(`/api/runs/${id}/transcript`),
+  transcriptItem: (id: string, n: number, compactions: number) =>
+    call<{ n: number; text: string; chars: number; cut: boolean }>(`/api/runs/${id}/transcript?item=${n}&compactions=${compactions}`),
   get: (id: string) => call<{ run: Run; events: RunEvent[] }>(`/api/runs/${id}`),
   create: (run: NewRun) => call<Run>('/api/runs', run),
   stop: (id: string) => call<Run>(`/api/runs/${id}/stop`, {}),

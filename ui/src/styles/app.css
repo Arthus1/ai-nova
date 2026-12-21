@@ -499,7 +499,7 @@ button.link { background: none; border: 0; padding: 0; color: var(--gold); text-
 .run-tab-title { max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .run-tab[data-selected] { background: var(--dusk); box-shadow: inset 0 -2px 0 var(--gold); }
 .run-tab[data-selected] button { color: var(--starlight); }
-.run-tab .run-tab-close { padding: 0.3rem 0.45rem; line-height: 1; }
+.run-tab .run-tab-close { min-width: 1.5rem; min-height: 1.5rem; justify-content: center; padding: 0 0.3rem; line-height: 1; }
 
 .run-status { font-size: var(--text-s); font-weight: 600; color: var(--haze); white-space: nowrap; }
 .run-status[data-status='running'], .run-status[data-status='cancelling'] { color: var(--gold); }
@@ -614,6 +614,23 @@ button.link { background: none; border: 0; padding: 0; color: var(--gold); text-
 .context-totals div { display: flex; justify-content: space-between; gap: 0.8rem; }
 .context-totals dt { color: var(--haze); }
 .context-totals dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.context-panel > button.quiet { width: fit-content; }
+.context-messages { width: min(52rem, calc(100vw - 1.5rem)); max-height: calc(100vh - 3rem); padding: 0; border: 1px solid var(--rim-strong); border-radius: var(--radius); background: var(--dusk); color: inherit; overflow: hidden; }
+.context-messages[open] { display: flex; flex-direction: column; }
+.context-messages::backdrop { background: var(--void); opacity: 0.7; }
+.context-messages header { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.8rem 1rem; border-bottom: 1px solid var(--rim); }
+.context-messages h2 { flex: 1 1 auto; min-width: 0; }
+.context-messages-body { flex: 1 1 auto; min-width: 0; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0.8rem 1rem 1rem; }
+.context-message-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.4rem; margin-top: 0.6rem; }
+.context-message { min-width: 0; border: 1px solid var(--rim); border-radius: var(--radius); padding: 0.4rem 0.6rem; }
+.context-message[data-role='user'] { border-left: 3px solid var(--sky); }
+.context-message[data-role='assistant'] { border-left: 3px solid var(--gold); }
+.context-message summary { font-weight: 400; }
+.context-message summary .data { float: right; margin-left: 0.6rem; color: var(--haze); }
+.context-message summary b { color: var(--starlight); overflow-wrap: anywhere; }
+.context-message .context-first { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--haze); }
+.context-message[open] .context-first { display: none; }
+.context-message pre { margin: 0.6rem 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-data); font-size: var(--text-s); max-height: 24rem; overflow: auto; }
 .runs-split[data-narrow] { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
 .runs-split[data-narrow] .context-panel { order: -1; border-left: 0; border-bottom: 1px solid var(--rim); padding: 0.6rem 1rem; max-height: 40vh; }
 

@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
-from . import __version__, auth, authapi, backlogapi, commands, connections, homeapi, kitchenapi, memapi, overview, playerapi, projects, runcontext, runs, runskills, schedules, skillapi, skillscan, system, uploads, usage, voiceapi
+from . import __version__, auth, authapi, backlogapi, commands, connections, homeapi, kitchenapi, memapi, overview, playerapi, projects, runcontext, runs, runskills, schedules, skillapi, skillscan, system, transcript, uploads, usage, voiceapi
 from .backends import CHOICES, RunRefused, check_pin, terminal_command, valid_model
 from .chat import skill_names
 from .runner import record_receipt
@@ -713,6 +713,44 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
         found = await asyncio.to_thread(work)
         if found is None:
             return _error(404, "no such run")
+        return JSONResponse(found, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/runs/{run_id}/transcript")
+    async def run_transcript(run_id: str, item: int | None = None, compactions: int | None = None):
+        """The newest messages in the agent's context (Claude sessions only), or one in full with `?item=`.
+        `compactions` says which context the caller's list came from: another one is a 409."""
+        gone = {"available": False, "reason": "The session file is no longer on this machine."}
+
+        def work():
+            """The session file can be huge: read off the event loop, on a connection of its own."""
+            own = open_db(cfg.db_path)
+            try:
+                thread = runs.thread(own, run_id)
+            finally:
+                own.close()
+            if thread is None:
+                return 404, "no such run"
+            session = thread[-1].session_id
+            if not session:
+                return 200, {"available": False, "reason": "This conversation has no agent session yet."}
+            if session.startswith("ses_"):
+                return 200, {"available": False, "reason": "Only Claude conversations keep a session file NOVA can read."}
+            try:
+                path = transcript.find_session(cfg.claude_projects, session)
+                if path is None:
+                    return 200, gone
+                if item is not None:
+                    one, now = transcript.read_item(path, item)
+                    if compactions is not None and compactions != now:
+                        return 409, "the context changed"
+                    return (200, one) if one else (404, "no such item")
+                items, chars, earlier, now = transcript.read_items(path)
+            except OSError:
+                return 200, gone
+            return 200, {"available": True, "compactions": now, "chars": chars, "earlier": earlier, "items": items}
+        status, found = await asyncio.to_thread(work)
+        if status != 200:
+            return _error(status, found)
         return JSONResponse(found, headers={"Cache-Control": "no-store"})
 
     @app.get("/api/runs")

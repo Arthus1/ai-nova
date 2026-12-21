@@ -1,0 +1,155 @@
+// @vitest-environment jsdom
+import { act, createElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const api = vi.hoisted(() => ({ context: vi.fn(), transcript: vi.fn(), transcriptItem: vi.fn() }))
+vi.mock('../lib/runs', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../lib/runs')>()
+  return { ...real, runsApi: { ...real.runsApi, ...api } }
+})
+
+import { ContextPanel } from './ContextPanel'
+
+const context = (backend: string) => ({
+  backend, model: 'm', used: 100, limit: 1000, limit_earlier: false, compactions: 0,
+  tokens: { input: 1, output: 1, cache_read: 0 }, cost_usd: null, messages: 1, turns: 1, steps: 1,
+  parts: [{ label: 'Your messages', tokens: 10, count: 1 }],
+})
+const item = (over: object) => ({ n: 0, role: 'user', kind: 'text', tool: null, text: 'hello', chars: 5, cut: false, ...over })
+
+describe('ContextPanel messages', () => {
+  let host: HTMLDivElement
+  let root: Root
+  beforeEach(() => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    HTMLDialogElement.prototype.showModal = vi.fn()
+    HTMLDialogElement.prototype.close = vi.fn()
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+  })
+  afterEach(() => { act(() => root.unmount()); host.remove(); vi.clearAllMocks() })
+
+  const render = async (backend: string) => {
+    api.context.mockResolvedValue(context(backend))
+    await act(async () => {
+      root.render(createElement(ContextPanel, { runId: 'r-1', live: false, narrow: false }))
+    })
+  }
+  const button = (name: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === name)
+  const open = async () => {
+    await act(async () => { button('Show the messages')!.click() })
+  }
+
+  it('shows the button only for a Claude conversation', async () => {
+    await render('opencode')
+    expect(button('Show the messages')).toBeUndefined()
+    act(() => root.unmount())
+    root = createRoot(host)
+    await render('claude')
+    const shown = button('Show the messages')!
+    expect(shown.compareDocumentPosition(host.querySelector('.context-parts')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(host.querySelector('.context-window')!.nextElementSibling).toBe(shown)
+    expect(api.transcript).not.toHaveBeenCalled()
+  })
+
+  it('loads and lists the messages when opened', async () => {
+    api.transcript.mockResolvedValue({
+      available: true, compactions: 1, chars: 4000, earlier: 0,
+      items: [item({}), item({ n: 1, role: 'assistant', kind: 'tool_use', tool: 'Read', text: '{"a":1}', chars: 7 }),
+        item({ n: 2, kind: 'tool_result', tool: 'Read', text: 'out', chars: 3 })],
+    })
+    await render('claude')
+    await open()
+    expect(HTMLDialogElement.prototype.showModal).toHaveBeenCalled()
+    const text = host.querySelector('dialog')!.textContent!
+    expect(text).toContain('3 messages · about 1k tokens')
+    expect(text).toContain("after the agent's last compaction")
+    expect(text).toContain('Agent → Read')
+    expect(text).toContain('Read → result')
+    expect(text).toContain('You')
+  })
+
+  it('says why there is nothing to show', async () => {
+    api.transcript.mockResolvedValue({ available: false, reason: 'The session file is no longer on this machine.' })
+    await render('claude')
+    await open()
+    expect(host.querySelector('dialog')!.textContent).toContain('The session file is no longer on this machine.')
+  })
+
+  it('replaces a cut message with the whole text', async () => {
+    api.transcript.mockResolvedValue({ available: true, compactions: 0, chars: 9000, earlier: 0, items: [item({ text: 'start', chars: 9000, cut: true })] })
+    api.transcriptItem.mockResolvedValue({ n: 0, text: 'start and the rest', chars: 9000, cut: false })
+    await render('claude')
+    await open()
+    await act(async () => { button('Show all')!.click() })
+    expect(api.transcriptItem).toHaveBeenCalledWith('r-1', 0, 0)
+    expect(host.querySelector('pre')!.textContent).toBe('start and the rest')
+    expect(button('Show all')).toBeUndefined()
+  })
+
+  const cutList = (text: string, extra: object = {}) => ({
+    available: true, compactions: 0, chars: 9000, earlier: 0, items: [item({ text, chars: 9000, cut: true })], ...extra,
+  })
+
+  it('starts each row fresh after Refresh', async () => {
+    api.transcript.mockResolvedValue(cutList('start'))
+    api.transcriptItem.mockResolvedValue({ n: 0, text: 'start and the rest', chars: 9000, cut: false })
+    await render('claude')
+    await open()
+    await act(async () => { button('Show all')!.click() })
+    expect(host.querySelector('pre')!.textContent).toBe('start and the rest')
+    api.transcript.mockResolvedValue(cutList('start'))
+    await act(async () => { button('Refresh')!.click() })
+    expect(host.querySelector('pre')!.textContent).toBe('start')
+    expect(button('Show all')).toBeDefined()
+  })
+
+  it('drops an answer that arrives after the conversation changed', async () => {
+    let late!: (v: unknown) => void
+    api.transcript.mockReturnValueOnce(new Promise((r) => { late = r }))
+    await render('claude')
+    await open()
+    expect(host.textContent).toContain('Loading…')
+    await act(async () => {
+      root.render(createElement(ContextPanel, { runId: 'r-2', live: false, narrow: false }))
+    })
+    await act(async () => { late(cutList('stale')) })
+    expect(host.querySelector('dialog')).toBeNull()
+    expect(host.textContent).not.toContain('stale')
+  })
+
+  it('tells the owner when the context changed under "Show all"', async () => {
+    api.transcript.mockResolvedValue(cutList('start'))
+    api.transcriptItem.mockRejectedValue(new Error('the context changed'))
+    await render('claude')
+    await open()
+    await act(async () => { button('Show all')!.click() })
+    expect(host.querySelector('dialog')!.textContent).toContain('The context changed. Refresh to see it.')
+  })
+
+  it('says when the oldest messages are not listed', async () => {
+    api.transcript.mockResolvedValue(cutList('start', { earlier: 7 }))
+    await render('claude')
+    await open()
+    expect(host.querySelector('dialog')!.textContent).toContain('8 messages')
+    expect(host.querySelector('dialog')!.textContent).toContain('· the 7 oldest are not listed')
+  })
+
+  it('lists the largest first on request', async () => {
+    api.transcript.mockResolvedValue({
+      available: true, compactions: 0, chars: 410, earlier: 0,
+      items: [item({ n: 0, text: 'small', chars: 10 }), item({ n: 1, text: 'big', chars: 400 })],
+    })
+    await render('claude')
+    await open()
+    const order = () => [...host.querySelectorAll('.context-first')].map((e) => e.textContent)
+    expect(order()).toEqual(['small', 'big'])
+    const toggle = button('Largest first')!
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    await act(async () => { toggle.click() })
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    expect(order()).toEqual(['big', 'small'])
+  })
+})

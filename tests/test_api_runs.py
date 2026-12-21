@@ -889,6 +889,56 @@ def test_context_of_a_conversation(env):
     assert client.get("/api/runs/r-000000/context").status_code == 404
 
 
+def test_transcript_of_a_conversation(env):
+    client, db, cfg = env
+    run = make(db, prompt="x")
+    assert client.get("/api/runs/r-000000/transcript").status_code == 404
+    runs.update_run(db, run.id, status="finished", backend="opencode", session_id="ses_1")
+    body = client.get(f"/api/runs/{run.id}/transcript").json()
+    assert body["available"] is False and "Only Claude" in body["reason"]
+    runs.update_run(db, run.id, backend="claude", session_id="sess1")
+    r = client.get(f"/api/runs/{run.id}/transcript")
+    assert r.json() == {"available": False, "reason": "The session file is no longer on this machine."}
+    folder = cfg.claude_projects / "-some-folder"
+    folder.mkdir(parents=True)
+    rows = [{"type": "user", "message": {"role": "user", "content": "hi"}},
+            {"type": "assistant", "message": {"role": "assistant", "content": "y" * 5000}}]
+    (folder / "sess1.jsonl").write_text("\n".join(json.dumps(x) for x in rows))
+    r = client.get(f"/api/runs/{run.id}/transcript")
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+    body = r.json()
+    assert (body["available"], body["compactions"], body["chars"]) == (True, 0, 5002)
+    assert [i["kind"] for i in body["items"]] == ["text", "text"] and body["items"][1]["cut"] is True
+    assert str(cfg.claude_projects) not in r.text
+    one = client.get(f"/api/runs/{run.id}/transcript", params={"item": 1}).json()
+    assert one == {"n": 1, "text": "y" * 5000, "chars": 5000, "cut": False}
+    assert client.get(f"/api/runs/{run.id}/transcript", params={"item": 2}).status_code == 404
+    assert (body["earlier"], client.get(f"/api/runs/{run.id}/transcript", params={"item": 1, "compactions": 0}).status_code) == (0, 200)
+    r = client.get(f"/api/runs/{run.id}/transcript", params={"item": 1, "compactions": 3})
+    assert r.status_code == 409 and r.json()["error"] == "the context changed"
+
+
+def test_transcript_without_a_session_or_a_readable_file(env, monkeypatch):
+    client, db, cfg = env
+    run = make(db, prompt="x")
+    runs.update_run(db, run.id, status="queued", backend="claude")
+    assert client.get(f"/api/runs/{run.id}/transcript").json() == {"available": False, "reason": "This conversation has no agent session yet."}
+    runs.update_run(db, run.id, session_id="sess2")
+    folder = cfg.claude_projects / "f"
+    folder.mkdir(parents=True)
+    (folder / "sess2.jsonl").mkdir()  # not a file: nothing found
+    assert "no longer" in client.get(f"/api/runs/{run.id}/transcript").json()["reason"]
+    (folder / "sess2.jsonl").rmdir()
+    (folder / "sess2.jsonl").write_text("{}")
+    from nova import transcript
+
+    def broken(path):
+        raise OSError("gone")
+    monkeypatch.setattr(transcript, "read_items", broken)
+    r = client.get(f"/api/runs/{run.id}/transcript")
+    assert r.status_code == 200 and "no longer" in r.json()["reason"]
+
+
 def test_a_working_run_borrows_the_window_an_earlier_run_on_its_model_reported(env):
     client, db, _ = env
     old, other, now = make(db, prompt="a"), make(db, prompt="b"), make(db, prompt="c")
