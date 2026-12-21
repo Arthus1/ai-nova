@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MAX_ATTACH, MAX_ATTACH_BYTES, attachProblem, backendOptions, modelsFor, elapsed, fileSize, needsALook, timelineFrom, toBase64, sessionMeta, isAutomated, isFolded, loadFolded, saveFolded, lastRunActions, lastChoice, followUpChoice, runsApi, whenLabel, conversationMeta, threadCost, tokenCount, windowPercent, splitIsNarrow, type Run, type RunEvent, type RunnerInfo } from './runs'
+import { MAX_ATTACH, MAX_ATTACH_BYTES, attachProblem, backendOptions, modelsFor, elapsed, fileSize, needsALook, timelineFrom, toBase64, sessionMeta, isAutomated, isFolded, loadFolded, saveFolded, lastRunActions, goBackTarget, lastChoice, followUpChoice, runsApi, whenLabel, conversationMeta, threadCost, tokenCount, windowPercent, splitIsNarrow, type Run, type RunEvent, type RunnerInfo } from './runs'
 import { clampListWidth, LIST_MIN } from './listWidth'
 
 const ev = (seq: number, kind: string, data: any): RunEvent => ({ seq, at: '2026-11-17T10:00:00Z', kind, data })
@@ -284,5 +284,36 @@ describe('the context panel numbers', () => {
   })
   it('leaves usage events out of the timeline', () => {
     expect(timelineFrom([ev(1, 'usage', { input: 5 }), ev(2, 'usage', { limit: 9 })])).toEqual([])
+  })
+})
+
+describe('goBackTarget', () => {
+  const r = (id: string, over: Partial<Run> = {}) => ({ id, prompt: 'hi', skill: null, status: 'finished', backend: 'claude', backend_choice: 'auto', session_id: `s-${id}`, parent_run_id: null, ...over }) as Run
+  const thread = [r('a'), r('b', { parent_run_id: 'a' }), r('c', { parent_run_id: 'b' })]
+  it('goes back to the run before the message, never for the first one', () => {
+    expect(goBackTarget(thread, 'c')?.before.id).toBe('b')
+    expect(goBackTarget(thread, 'b')?.before.id).toBe('a')
+    expect(goBackTarget(thread, 'a')).toBeNull()
+    expect(goBackTarget(thread, 'nope')).toBeNull()
+    expect(goBackTarget([r('b', { parent_run_id: 'a' })], 'b')).toBeNull() // the run before it is not loaded
+  })
+  it('is not offered on a left-behind message or while the conversation works', () => {
+    expect(goBackTarget([thread[0], { ...thread[1], reverted: true }, thread[2]], 'b')).toBeNull()
+    expect(goBackTarget([...thread.slice(0, 2), r('c', { parent_run_id: 'b', status: 'running' })], 'b')).toBeNull()
+  })
+  it('is not offered right after a Compact message: the cut would undo the compaction', () => {
+    const compacted = [r('a'), r('b', { parent_run_id: 'a', prompt: '/compact' }), r('c', { parent_run_id: 'b' })]
+    expect(goBackTarget(compacted, 'c')).toBeNull()
+    expect(goBackTarget(compacted, 'b')?.before.id).toBe('a') // before the Compact message itself is fine
+    expect(goBackTarget([compacted[0], { ...compacted[1], skill: 'graft' }, compacted[2]], 'c')?.before.id).toBe('b')
+  })
+  it('needs a Claude session, or a closed change where the next message starts fresh', () => {
+    const open = [r('a', { backend: 'opencode', session_id: 'ses_1' }), r('b', { parent_run_id: 'a' })]
+    expect(goBackTarget(open, 'b', 'open')).toBeNull()
+    expect(goBackTarget(open, 'b')).toBeNull()
+    expect(goBackTarget(open, 'b', 'merged')?.before.id).toBe('a')
+    expect(goBackTarget([r('a', { session_id: 'ses_1' }), r('b', { parent_run_id: 'a' })], 'b')).toBeNull()
+    expect(goBackTarget([r('a', { backend: 'ollama' }), r('b', { parent_run_id: 'a' })], 'b')?.before.id).toBe('a')
+    expect(goBackTarget([r('a', { session_id: null }), r('b', { parent_run_id: 'a' })], 'b', 'merged')).toBeNull() // the API needs a session
   })
 })

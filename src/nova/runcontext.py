@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from nova.runs import Run
+from nova.runs import Run, path
 
 CHARS_PER_TOKEN = 4
 TOP_TOOLS = 8
@@ -11,12 +11,13 @@ REST_COMPACTED = "Summary of the earlier conversation, system prompt and the res
 
 
 def _session(thread: list[Run]) -> list[Run]:
-    """The trailing runs that share the last run's agent session (just the last run without one)."""
+    """The trailing runs that share the last run's agent session (just the last run without one). A run that
+    went back (`resume_at`) runs in a copy of its parent's session: the runs before it count as its own."""
     last = thread[-1]
     if not last.session_id:
         return [last]
     run = len(thread)
-    while run > 1 and thread[run - 2].session_id == last.session_id:
+    while run > 1 and (thread[run - 2].session_id == thread[run - 1].session_id or thread[run - 1].resume_at):
         run -= 1
     return thread[run - 1:]
 
@@ -90,10 +91,16 @@ def _parts(kept: list[tuple[Run, list[dict]]], compacted: bool, used: int | None
 
 
 def summarise(thread: list[Run], events: dict[str, list[dict]]) -> dict:
-    """What the Context panel shows for a conversation (`thread` oldest first, `events` per run id)."""
+    """What the Context panel shows for a conversation (`thread` oldest first, `events` per run id). The
+    size and the parts are the agent's context: only the runs it remembers. The totals are every run's."""
     last = thread[-1]
-    session = _session(thread)
-    call = _newest(session, events, "input")
+    session_path = path(thread)
+    session = _session(session_path)
+    # a run that went back has a new, shorter context: what an older run measured is not its size, so the
+    # size stays unknown until the run reports its own
+    forks = [i for i, r in enumerate(session) if r.resume_at]
+    measured = session[forks[-1]:] if forks else session
+    call = _newest(measured, events, "input")
     used = call["input"] + call.get("cache_read", 0) + call.get("cache_write", 0) if call else None
     window = _newest(session, events, "limit")
     kept, compactions = _since_compaction(session, events)
@@ -101,11 +108,12 @@ def summarise(thread: list[Run], events: dict[str, list[dict]]) -> dict:
     return {
         "backend": last.backend, "model": last.model, "used": used,
         "limit": window["limit"] if window else None, "limit_earlier": False,
-        "used_stale": _stale(session, events),
+        "used_stale": _stale(measured, events),
+        "went_back": used is None and bool(forks),  # the size is unknown because the conversation went back
         "tokens": {"input": sum(r.input_tokens for r in thread), "output": sum(r.output_tokens for r in thread),
                    "cache_read": sum(e["data"].get("cache_read", 0) for r in thread for e in events.get(r.id, [])
                                      if e["kind"] == "usage")},
         "cost_usd": sum(costs) if costs else None,
-        "messages": len(thread), "turns": sum(r.turns for r in thread), "steps": sum(r.tool_count for r in thread),
+        "messages": len(session_path), "turns": sum(r.turns for r in thread), "steps": sum(r.tool_count for r in thread),
         "compactions": compactions, "parts": _parts(kept, compactions > 0, used),
     }

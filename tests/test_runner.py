@@ -1102,3 +1102,47 @@ async def test_a_compact_run_on_another_backend_never_reaches_an_agent_and_does_
     assert (done.status, done.error, done.session_id) == ("error", "There is no Claude session to compact.", "ses_1")
     assert done.fallback_from is None
     assert agents.calls() == []
+
+
+ANSWER = "11111111-2222-4333-8444-555555555555"
+
+
+def branched(db, backend="claude", session="abc-1"):
+    """first and second answered; the third replies to the first (the second was left behind)."""
+    first = runs.create_run(db, prompt="first question", backend_choice=backend)
+    runs.update_run(db, first.id, status="finished", backend=backend, output="first answer", session_id=session)
+    second = runs.create_run(db, prompt="second question", backend_choice=backend, session_id=session,
+                             parent_run_id=first.id, follow_up=True)
+    runs.update_run(db, second.id, status="finished", backend=backend, output="second answer", session_id=session)
+    return runs.create_run(db, prompt="third question", backend_choice=backend, session_id=session,
+                           parent_run_id=first.id, follow_up=True, resume_at=ANSWER)
+
+
+async def test_going_back_resumes_a_copy_of_the_session_and_keeps_the_new_session_id(cfg, db, agents):
+    agents.script("claude", {"lines": claude_lines(session="sess-new")})
+    third = branched(db)
+    await run_one(cfg, db)
+    argv = agents.calls()[0]["argv"]
+    i = argv.index("--resume")
+    assert argv[i:i + 4] == ["--resume", "abc-1", "--resume-session-at", ANSWER] and "--fork-session" in argv
+    assert runs.get_run(db, third.id).session_id == "sess-new"
+
+
+async def test_going_back_on_another_agent_passes_only_the_kept_messages(cfg, db, agents):
+    agents.script("claude", {"lines": claude_lines()})
+    third = branched(db, session="ses_1")  # an opencode session: Claude cannot resume it
+    await run_one(cfg, db)
+    stdin = agents.calls()[0]["stdin"]
+    assert "first answer" in stdin and "second" not in stdin
+    assert "--resume-session-at" not in agents.calls()[0]["argv"]
+    assert runs.get_run(db, third.id).status in runs.FINAL
+
+
+async def test_a_going_back_run_that_falls_back_gets_only_the_kept_messages(cfg, db, agents):
+    agents.script("claude", {"lines": [], "exit": 1, "stderr": "Claude AI usage limit reached|1999999999"})
+    agents.script("opencode", {"lines": opencode_lines()})
+    branched(db, backend="auto")
+    await run_one(cfg, db)
+    last = agents.calls()[-1]
+    assert "--resume-session-at" not in last["argv"]
+    assert "first answer" in last["stdin"] and "second" not in last["stdin"]

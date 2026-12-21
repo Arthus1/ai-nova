@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import deque
+from datetime import datetime
 from pathlib import Path
 
 from nova.backends import _claude_session, valid_session
@@ -118,3 +119,31 @@ def read_item(path: Path, n: int) -> tuple[dict | None, int]:
         return None, compactions
     text, chars = whole
     return {"n": n, "text": text, "chars": chars, "cut": chars > FULL_CHARS}, compactions
+
+
+def _time(text) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def last_answer(path: Path, before: str) -> str | None:
+    """The uuid of the agent's last answer (not a sub-agent's) written no later than `before` (an ISO time):
+    the point `--resume-session-at` can cut the session at. None when there is none."""
+    limit = _time(before)
+    found = None
+    if limit is None:
+        return None
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(row, dict) or row.get("isSidechain") or row.get("type") != "assistant":
+                continue
+            when = _time(row.get("timestamp"))
+            if when is not None and when <= limit and valid_session(row.get("uuid")):
+                found = row["uuid"]
+    return found

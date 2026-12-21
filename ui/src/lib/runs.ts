@@ -37,6 +37,10 @@ export type Run = {
   terminal_command?: string | null
   /** Who started it: you, or NOVA on its own (a schedule, the review queue, a script, preflight) */
   source?: RunSource
+  /** The agent no longer remembers this run: the conversation went back to before a later message (thread only) */
+  reverted?: boolean
+  /** The agent's answer in `session_id` this run continued from, as a new session (going back) */
+  resume_at?: string | null
 }
 
 export type RunSource = 'you' | 'schedule' | 'review' | 'script' | 'check'
@@ -131,6 +135,22 @@ export function lastRunActions(run: Pick<Run, 'status' | 'session_id'>) {
     resume: (run.status === 'error' || run.status === 'cancelled') && !!run.session_id,
     restart: final,
   }
+}
+
+/**
+ * Going back to before `turnId`'s message: the run a reply goes to (`before`, the turn's parent), or null when it
+ * is not offered: the first message, one already left behind, a conversation that is still working, or an agent
+ * session that cannot be cut there (only Claude's can; with the change closed the next message starts fresh anyway),
+ * or a compaction right before it.
+ */
+export function goBackTarget(runs: Run[], turnId: string, changeState?: string): { turn: Run; before: Run } | null {
+  const turn = runs.find((r) => r.id === turnId)
+  const before = turn && runs.find((r) => r.id === turn.parent_run_id)
+  const newest = runs.at(-1)
+  if (!turn || !before || !newest || turn.reverted || !isFinal(newest) || !isFinal(before) || !before.session_id) return null
+  if (before.prompt.trim() === COMPACT_PROMPT && !before.skill) return null // the cut would fall before the compaction and undo it
+  const claude = ['claude', 'ollama'].includes(before.backend ?? before.backend_choice) && !before.session_id.startsWith('ses_')
+  return claude || (!!changeState && changeState !== 'open') ? { turn, before } : null
 }
 
 /** "just now", "5 min ago", "3 h ago", "2 d ago", then the date ("2 Dec", with the year when it is not this one). */
@@ -321,6 +341,8 @@ export type RunContext = {
   used_stale: boolean
   /** the conversation's change is closed: the next message starts a fresh agent session */
   fresh_next: boolean
+  /** the conversation went back to an earlier message and the agent has not reported its size since */
+  went_back: boolean
   /** how often the agent summarised the conversation to free its context */
   compactions: number
   tokens: { input: number; output: number; cache_read: number }
@@ -420,7 +442,8 @@ export const runsApi = {
   get: (id: string) => call<{ run: Run; events: RunEvent[] }>(`/api/runs/${id}`),
   create: (run: NewRun) => call<Run>('/api/runs', run),
   stop: (id: string) => call<Run>(`/api/runs/${id}/stop`, {}),
-  reply: (id: string, text: string, choice?: FollowUpChoice) => call<Run>(`/api/runs/${id}/reply`, { text, ...choice }),
+  /** `back`: the reply goes back to before the message after run `id` (else it joins the end of the conversation) */
+  reply: (id: string, text: string, choice?: FollowUpChoice, back = false) => call<Run>(`/api/runs/${id}/reply`, { text, ...choice, ...(back ? { back } : {}) }),
   compact: (id: string) => call<Run>(`/api/runs/${id}/compact`, {}),
   resume: (id: string, text = '', choice?: FollowUpChoice) => call<Run>(`/api/runs/${id}/resume`, { text, ...choice }),
   restart: (id: string) => call<Run>(`/api/runs/${id}/restart`, {}),

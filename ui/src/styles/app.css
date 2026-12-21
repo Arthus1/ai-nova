@@ -847,6 +847,21 @@ button.link { background: none; border: 0; padding: 0; color: var(--gold); text-
 .tl-you, .tl-text { background: var(--dusk); border: 1px solid var(--rim); border-radius: var(--radius); padding: 0.65rem 0.9rem; }
 .tl-you p, .tl-text p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
 .tl-you { border-left: 3px solid var(--sky); }
+/* "Go back to before this message": quiet until the message is hovered or focused; always there without hover */
+.tl-you { position: relative; }
+.tl-you[data-back] { padding-right: 2.4rem; }
+.tl-back { position: absolute; top: 0.4rem; right: 0.45rem; width: 24px; height: 24px; display: grid; place-items: center; padding: 0; background: none; border: 1px solid transparent; border-radius: calc(var(--radius) / 2); color: var(--haze); cursor: pointer; opacity: 0; }
+.tl-back svg { width: 14px; height: 14px; }
+.tl-you:hover .tl-back, .tl-you:focus-within .tl-back { opacity: 1; }
+.tl-back:hover { color: var(--starlight); border-color: var(--rim-strong); }
+.tl-back:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+@media (hover: none), (max-width: 720px) { .tl-back { opacity: 1; } }
+/* messages the agent will not remember: a left rule and a flat, dashed look, the text stays at full haze contrast */
+.turn[data-faded] { border-left: 3px solid var(--rim-strong); padding-left: 0.8rem; }
+.turn[data-faded] .tl-you, .turn[data-faded] .tl-text { background: transparent; border-style: dashed; color: var(--haze); }
+.turn-reverted { border-left: 3px solid var(--gold); padding-left: 0.6rem; }
+.thread-back { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; border-left: 3px solid var(--gold); padding: 0.35rem 0.7rem; color: var(--starlight); }
+.thread-back span { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
 .tl-files { list-style: none; margin: 0.55rem 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; font-size: var(--text-s); }
 .tl-files a { color: var(--sky); }
 .tl-files span { color: var(--haze); margin-left: 0.35rem; }

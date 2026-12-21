@@ -689,8 +689,9 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
             return _error(404, "no such run")
         space = runs.workspace_for(db, thread[0], cfg.runs_workspace)
         every = runs.alerts(db, [r.id for r in thread])
+        kept = {r.id for r in runs.path(thread)}
         return JSONResponse({"session": thread[0].id, "workspace": space["key"],
-                             "runs": [run_json(r, every) for r in thread]}, headers={"Cache-Control": "no-store"})
+                             "runs": [{**run_json(r, every), "reverted": r.id not in kept} for r in thread]}, headers={"Cache-Control": "no-store"})
 
     @app.get("/api/runs/{run_id}/context")
     async def run_context(run_id: str):
@@ -829,8 +830,9 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
 
     def follow_up(run: runs.Run, prompt: str, backend: str | None = None, model: str | None = None,
                   skill: str | None = None, mode: str | None = None,
-                  attachments: list[dict] | None = None) -> JSONResponse:
-        """A new run in the same agent session, on the backend that owns the session (or the one picked)."""
+                  attachments: list[dict] | None = None, resume_at: str | None = None) -> JSONResponse:
+        """A new run in the same agent session, on the backend that owns the session (or the one picked).
+        `resume_at`: continue the session as it was after that answer, in a new session (going back)."""
         prev = run.backend or run.backend_choice
         if backend and backend != prev:
             backend_choice, model_choice = backend, model
@@ -839,6 +841,8 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
             model_choice = model or run.model or run.model_choice
         # another agent cannot resume this session: the runner passes the conversation along as text instead
         session_id = None if switches(run, backend) else run.session_id
+        if resume_at is None and session_id and runs.unforked(db, run):
+            resume_at = run.resume_at  # the go-back never got its own session: continuing it must not resume all of the old one
         mode = mode or run.mode
         change = projects.get_change(db, run.change_id) if run.change_id else None
         # a plan-only change is in place (the owner's own checkouts): leaving plan-only there must not edit them
@@ -856,7 +860,31 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
         return queue(prompt=prompt, skill=skill, mode=mode, backend_choice=backend_choice,
                      model_choice=model_choice, workspace=run.workspace,
                      session_id=session_id, parent_run_id=run.id, conversation_id=run.conversation_id, source=run.source,
-                     change_id=run.change_id, attachments=attachments, follow_up=True)
+                     change_id=run.change_id, attachments=attachments, follow_up=True,
+                     resume_at=resume_at if session_id else None)
+
+    def newer(run: runs.Run) -> JSONResponse | None:
+        """Refuse an action on a run that is not the conversation's newest: its child would leave the newer
+        messages, which the agent remembers, greyed out."""
+        thread = runs.thread(db, run.id)
+        if thread and thread[-1].id != run.id:
+            return _error(409, "This conversation has newer messages: open it again and use its last message.")
+        return None
+
+    def resumes(run: runs.Run, backend: str | None, mode: str | None) -> bool:
+        """Will `follow_up` pass this run's session on? (the same tests, in the same order)"""
+        change = projects.get_change(db, run.change_id) if run.change_id else None
+        leaving = change is not None and change.in_place and run.mode == "ask" and (mode or run.mode) == "agent"
+        return not switches(run, backend) and (change is None or (change.state == "open" and not leaving))
+
+    def went_back_to(run: runs.Run) -> str | None:
+        """The agent's answer that ends `run`, read off the session file (off the event loop); None when
+        the file or the answer is gone."""
+        path = transcript.find_session(cfg.claude_projects, run.session_id)
+        try:
+            return transcript.last_answer(path, run.finished_at) if path and run.finished_at else None
+        except OSError:
+            return None
 
     def picked(body: dict) -> tuple[str | None, str | None, str | None, str | None, list[dict]] | JSONResponse:
         """The backend, model, skills, mode (None for each it leaves out) and files of a reply or resume."""
@@ -894,6 +922,29 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
         choice = picked(body)
         if isinstance(choice, JSONResponse):
             return choice
+        back = body.get("back", False)
+        if not isinstance(back, bool):
+            return _error(400, "back must be true or false")
+        thread = runs.thread(db, run_id) or [run]
+        if thread[-1].id != run.id and not back:
+            # the conversation has one line the agent remembers: a reply from a page that is behind
+            # (it has not loaded the newest message yet) joins the end of it and forgets nothing
+            run = thread[-1]
+        elif thread[-1].id != run.id:  # asked for: the conversation goes back to before the next message
+            if thread[-1].status not in runs.FINAL:
+                return _error(409, "Wait for the conversation to finish, or stop it first.")
+            if not run.session_id and not switches(run, choice[0]):
+                return _error(409, NO_SESSION)
+            at = None
+            if resumes(run, choice[0], choice[3]):
+                if runs.is_compact(run):  # the cut would fall before the compaction and undo it
+                    return _error(409, "Go back to before the Compact message instead.")
+                if (run.backend or run.backend_choice) not in ("claude", "ollama") or run.session_id.startswith("ses_"):
+                    return _error(409, "Only a Claude conversation can go back to an earlier message.")
+                at = run.resume_at if runs.unforked(db, run) else await asyncio.to_thread(went_back_to, run)
+                if at is None:
+                    return _error(409, "The agent's record of that message is no longer on this machine, so NOVA cannot go back to it.")
+            return follow_up(run, text.strip(), *choice, resume_at=at)
         active = run.status not in runs.FINAL
         if active and (run.status == "queued" or not run.session_id):
             return _error(409, "Wait for the run to finish, or stop it first.")
@@ -902,7 +953,7 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
         if active:
             # an agent that asked its question can stay alive for minutes (a background command it left):
             # the reply stops that run, and the runner starts the reply only once it is over
-            run = runs.request_stop(db, run_id)
+            run = runs.request_stop(db, run.id)
         return follow_up(run, text.strip(), *choice)
 
     @app.post("/api/runs/{run_id}/compact")
@@ -910,6 +961,8 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
         run = find(run_id)
         if run is None:
             return _error(404, "no such run")
+        if (stale := newer(run)) is not None:
+            return stale
         if run.status not in runs.FINAL:
             return _error(409, "Wait for the run to finish, or stop it first.")
         if not run.session_id:
@@ -926,6 +979,8 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
         run = find(run_id)
         if run is None:
             return _error(404, "no such run")
+        if (stale := newer(run)) is not None:
+            return stale
         if run.status not in ("error", "cancelled"):
             return _error(409, "Only a run that failed or was stopped can be resumed.")
         body = await _body(request) or {}
@@ -945,6 +1000,8 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
         run = find(run_id)
         if run is None:
             return _error(404, "no such run")
+        if (stale := newer(run)) is not None:
+            return stale
         if run.status not in runs.FINAL:
             return _error(409, "Wait for the run to finish, or stop it first.")
         if any(not Path(m.get("path", "")).is_file() for m in run.attachment_list()):

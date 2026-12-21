@@ -56,7 +56,7 @@ class RunnerBusy(RuntimeError):
 
 
 def is_compact(run: runs.Run) -> bool:
-    return run.prompt.strip() == runs.COMPACT_PROMPT and not run.skill
+    return runs.is_compact(run)
 
 
 @dataclass
@@ -500,10 +500,8 @@ class Runner:
         earlier: list[runs.Run] = []
         if run.follow_up and sid is None:
             # a reply with no session to resume: pass the conversation so far along as text
-            for r in runs.thread(self.db, run.id) or []:
-                if r.id == run.id:
-                    break
-                earlier.append(r)
+            # only the messages the agent remembers: after a go-back the later ones stay out
+            earlier = runs.path(runs.thread(self.db, run.id) or [], run.id)[:-1]
         handover = runs.conversation_handover(earlier)
         if handover:
             prompt = f"{handover}\n\n{prompt}"

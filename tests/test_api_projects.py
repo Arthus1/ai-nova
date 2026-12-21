@@ -142,6 +142,8 @@ def test_leaving_plan_only_in_a_project_opens_a_change_with_branches(env, two):
     assert projects.get_change(db, first["id"]).in_place is True
     kept = post(client, f"/api/runs/{first['id']}/reply", {"text": "more"}).json()
     assert kept["change_id"] == first["id"] and kept["mode"] == "ask"
+    db.execute("DELETE FROM runs WHERE id = ?", (kept["id"],))  # the first run is the newest again
+    db.commit()
     work = post(client, f"/api/runs/{first['id']}/reply", {"text": "do it", "mode": "agent"}).json()
     assert work["change_id"] == work["id"] != first["id"] and work["mode"] == "agent"
     assert projects.get_change(db, work["id"]).in_place is False
@@ -265,3 +267,20 @@ def test_cleanup_discards_an_empty_change_and_keeps_one_with_work(env, two):
     gone = projects.get_change(db, idle)
     assert gone.state == "discarded" and not gone.folder.exists()
     assert projects.get_change(db, busy).state == "open"
+
+
+def test_going_back_after_the_change_was_merged_opens_a_fresh_change_without_a_session(env, two):
+    client, db, _ = env
+    alive(db)
+    make_project(client, *two)
+    first = post(client, "/api/runs", {"prompt": "x", "project_id": "telemetry"}).json()
+    runs.update_run(db, first["id"], status="finished", session_id="ses_1", backend="opencode")
+    projects.prepare(db, projects.get_change(db, first["id"]), projects.get_project(db, "telemetry"))
+    second = runs.create_run(db, prompt="more", parent_run_id=first["id"], change_id=first["id"], follow_up=True)
+    runs.update_run(db, second.id, status="finished", session_id="ses_1", backend="opencode")
+    assert post(client, f"/api/changes/{first['id']}/merge", {"anyway": False}).status_code == 200
+    again = post(client, f"/api/runs/{first['id']}/reply", {"text": "another way", "back": True})
+    assert again.status_code == 201, again.text
+    run = runs.get_run(db, again.json()["id"])
+    assert run.session_id is None and run.resume_at is None and run.parent_run_id == first["id"]
+    assert run.change_id == run.id != first["id"]

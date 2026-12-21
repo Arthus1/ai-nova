@@ -52,6 +52,7 @@ class Run:
     change_id: str | None = None  # the project change this run works on (projects.py)
     source: str = "you"  # who started it: you, schedule, review, script or check (SOURCES)
     follow_up: int = 0  # 1 for a reply or a resume: the earlier conversation may be passed along as text
+    resume_at: str | None = None  # the agent's answer in `session_id` this run continues from, as a new session
 
     def as_dict(self) -> dict:
         return {f.name: getattr(self, f.name) for f in fields(self)}
@@ -87,7 +88,8 @@ def create_run(db: sqlite3.Connection, *, prompt: str, skill: str | None = None,
                workspace: str | None = None, parent_run_id: str | None = None,
                session_id: str | None = None, conversation_id: str | None = None,
                attachments: list[dict] | None = None, change_id: str | None = None,
-               run_id: str | None = None, source: str = "you", follow_up: bool = False) -> Run:
+               run_id: str | None = None, source: str = "you", follow_up: bool = False,
+               resume_at: str | None = None) -> Run:
     """`run_id` is given when something else must carry the same id (a project change)."""
     if source not in SOURCES:
         raise ValueError(f"unknown run source {source!r}")
@@ -96,11 +98,11 @@ def create_run(db: sqlite3.Connection, *, prompt: str, skill: str | None = None,
         try:
             db.execute(
                 "INSERT INTO runs(id, prompt, skill, mode, backend_choice, model_choice, workspace, "
-                "parent_run_id, session_id, conversation_id, queued_at, attachments, change_id, source, follow_up) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "parent_run_id, session_id, conversation_id, queued_at, attachments, change_id, source, follow_up, resume_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (run_id, prompt, skill, mode, backend_choice, model_choice, workspace,
                  parent_run_id, session_id, conversation_id, now_iso(), json.dumps(attachments or []), change_id,
-                 source, int(follow_up)),
+                 source, int(follow_up), resume_at),
             )
             db.commit()
             return get_run(db, run_id)  # type: ignore[return-value]
@@ -432,6 +434,30 @@ def thread(db: sqlite3.Connection, run_id: str) -> list[Run] | None:
     """Every run of the conversation that holds `run_id`, oldest first; None for an unknown run."""
     groups, roots = _groups(db)
     return groups[roots[run_id]] if run_id in roots else None
+
+
+def is_compact(run: Run) -> bool:
+    """A run whose whole message is the /compact command (it compacts the resumed session, nothing else)."""
+    return run.prompt.strip() == COMPACT_PROMPT and not run.skill
+
+
+def unforked(db: sqlite3.Connection, run: Run) -> bool:
+    """A go-back that ended before the CLI reported its new session: `session_id` is still its parent's, so the
+    point it was meant to continue from (`resume_at`) is still the one to use."""
+    before = get_run(db, run.parent_run_id) if run.parent_run_id else None
+    return bool(run.resume_at and run.session_id and before and before.session_id == run.session_id)
+
+
+def path(thread: list[Run], run_id: str | None = None) -> list[Run]:
+    """The runs of `thread` that are `run_id` (default: the newest) or its ancestors, oldest first: what the
+    agent remembers. Runs after a go-back that were left behind are not on it."""
+    by_id = {r.id: r for r in thread}
+    found: list[Run] = []
+    run = by_id.get(run_id) if run_id else (thread[-1] if thread else None)
+    while run is not None and run not in found:
+        found.append(run)
+        run = by_id.get(run.parent_run_id)
+    return found[::-1]
 
 
 HANDOVER_CHARS = 24000  # most text of earlier messages passed to an agent that cannot resume the session

@@ -8,7 +8,15 @@ vi.mock('../lib/runs', async (importOriginal) => {
   const real = await importOriginal<typeof import('../lib/runs')>()
   return { ...real, runsApi: { ...real.runsApi, ...api } }
 })
-vi.mock('./RunTurn', () => ({ RunTurn: () => null }))
+vi.mock('./RunTurn', async () => {
+  const { createElement } = await import('react')
+  // `mock-set` is the run being fetched on its own: it reports the run without the thread's `reverted`
+  return { RunTurn: (p: { run: { id: string; status: string }; faded?: boolean; revertedNote?: boolean; onBack?: () => void; onRun(run: object): void }) =>
+    createElement('div', { className: 'turn-mock', 'data-id': p.run.id, 'data-faded': p.faded || undefined, 'data-note': p.revertedNote || undefined },
+      p.onBack && createElement('button', { className: 'mock-back', onClick: p.onBack }, 'back'),
+      createElement('button', { className: 'mock-set', onClick: () => p.onRun({ ...p.run, reverted: undefined }) }, 'fetched'),
+      createElement('button', { className: 'mock-status', onClick: () => p.onRun({ ...p.run, status: p.run.status === 'running' ? 'finished' : 'running' }) }, 'status')) }
+})
 vi.mock('./ChangesSection', () => ({ ChangesSection: () => null }))
 
 import { RunThread } from './RunThread'
@@ -221,5 +229,91 @@ describe('RunThread follow-ups', () => {
     await type(host.querySelector<HTMLInputElement>('#thread-message')!, 'go')
     await send()
     expect(api.reply).toHaveBeenCalledWith('r-1', 'go', { mode: 'agent' })
+  })
+
+  describe('going back to before a message', () => {
+    const chain = [run({ id: 'r-1', prompt: 'first' }), run({ id: 'r-2', prompt: 'second', parent_run_id: 'r-1', backend: 'claude' }),
+      run({ id: 'r-3', prompt: 'third '.repeat(20), parent_run_id: 'r-2' })]
+    const open = async (runs: Run[]) => {
+      api.thread.mockResolvedValue({ session: 's', workspace: 'w', runs })
+      await act(async () => {
+        root.render(createElement(RunThread, { runId: runs.at(-1)!.id, runner: null, ollamaModels: [], workspaces: [], onOpen() {}, onChanged() {} }))
+      })
+    }
+    const backs = () => [...host.querySelectorAll('.turn-mock')].filter((t) => t.querySelector('.mock-back')).map((t) => t.getAttribute('data-id'))
+    const click = async (id: string) => { await act(async () => { host.querySelector<HTMLButtonElement>(`.turn-mock[data-id="${id}"] .mock-back`)!.click() }) }
+
+    it('is offered on every message but the first, and greys it and the later ones once chosen', async () => {
+      await open(chain)
+      expect(backs()).toEqual(['r-2', 'r-3'])
+      await click('r-2')
+      expect([...host.querySelectorAll('.turn-mock')].map((t) => t.getAttribute('data-faded'))).toEqual([null, 'true', 'true'])
+      const notice = host.querySelector('[role="status"]')!
+      expect(notice.textContent).toContain('Your next message continues from before “second”. The agent forgets the greyed messages; files stay as they are.')
+      expect(document.activeElement?.id).toBe('thread-message')
+    })
+
+    it('Cancel clears it, and the notice cuts a long message', async () => {
+      await open(chain)
+      await click('r-3')
+      expect(host.querySelector('[role="status"]')!.textContent).toContain('“' + 'third '.repeat(20).trim().slice(0, 40) + '…”')
+      await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.thread-back button')].find((b) => b.textContent === 'Cancel')!.click() })
+      expect(host.querySelector('[role="status"]')).toBeNull()
+      expect(host.querySelector('.turn-mock[data-faded]')).toBeNull()
+      expect(document.activeElement?.id).toBe('thread-message')
+    })
+
+    it('offers no go-back on the greyed messages while choosing, but keeps it on the earlier ones', async () => {
+      await open([...chain, run({ id: 'r-4', parent_run_id: 'r-3' })])
+      await click('r-3')
+      expect(backs()).toEqual(['r-2'])
+    })
+
+    it('drops the choice when it stops being possible, so it does not come back by itself', async () => {
+      await open(chain)
+      await click('r-2')
+      const toggle = () => act(async () => { host.querySelector<HTMLButtonElement>('.turn-mock[data-id="r-3"] .mock-status')!.click() })
+      await toggle() // the conversation works again
+      expect(host.querySelector('[role="status"]')).toBeNull()
+      await toggle()
+      expect(host.querySelector('[role="status"]')).toBeNull()
+      expect(host.querySelector('.turn-mock[data-faded]')).toBeNull()
+    })
+
+    it('keeps what the thread says is left behind when a turn reports its own run', async () => {
+      await open([chain[0], { ...chain[1], reverted: true }, run({ id: 'r-4', parent_run_id: 'r-1' })])
+      await act(async () => { host.querySelector<HTMLButtonElement>('.turn-mock[data-id="r-2"] .mock-set')!.click() })
+      expect(host.querySelector('.turn-mock[data-id="r-2"]')!.getAttribute('data-faded')).toBe('true')
+    })
+
+    it('sends the next message as a reply to the run before it, even when the last run failed', async () => {
+      await open([chain[0], chain[1], run({ id: 'r-3', status: 'error', parent_run_id: 'r-2', error: 'boom' })])
+      await click('r-3')
+      expect(host.textContent).not.toContain('Restart from scratch') // not while choosing
+      await type(host.querySelector<HTMLInputElement>('#thread-message')!, 'another way')
+      await send()
+      expect(api.reply).toHaveBeenCalledWith('r-2', 'another way', undefined, true)
+      expect(api.resume).not.toHaveBeenCalled()
+      expect(host.querySelector('[role="status"]')).toBeNull()
+    })
+
+    it('stays pending when the send is refused, and an empty message is not sent', async () => {
+      api.reply.mockRejectedValueOnce(new Error('Wait for the conversation to finish, or stop it first.'))
+      await open(chain)
+      await click('r-2')
+      await send()
+      expect(api.reply).not.toHaveBeenCalled()
+      await type(host.querySelector<HTMLInputElement>('#thread-message')!, 'x')
+      await send()
+      expect(host.querySelector('.answer-error')?.textContent).toContain('Wait for the conversation')
+      expect(host.querySelector('[role="status"]')).not.toBeNull()
+    })
+
+    it('labels the first message of a left-behind group and offers nothing on it', async () => {
+      await open([chain[0], { ...chain[1], reverted: true }, { ...chain[2], reverted: true }, run({ id: 'r-4', parent_run_id: 'r-1' })])
+      expect([...host.querySelectorAll('.turn-mock')].map((t) => [t.getAttribute('data-faded'), t.getAttribute('data-note')]))
+        .toEqual([[null, null], ['true', 'true'], ['true', null], [null, null]])
+      expect(backs()).toEqual(['r-4'])
+    })
   })
 })

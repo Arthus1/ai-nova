@@ -5,7 +5,8 @@ from nova.runcontext import REST, REST_COMPACTED, summarise
 
 def run(id, session="s1", prompt="", **kw):
     base = dict(id=id, session_id=session, prompt=prompt, backend="claude", model="m", cost_usd=None,
-                input_tokens=0, output_tokens=0, turns=0, tool_count=0)
+                input_tokens=0, output_tokens=0, turns=0, tool_count=0,
+                resume_at=None, parent_run_id=None if id == "a" else chr(ord(id) - 1))
     return SimpleNamespace(**{**base, **kw})
 
 
@@ -82,3 +83,20 @@ def test_used_is_stale_until_a_usage_event_follows_the_newest_compaction():
     assert summarise(thread, {"a": [before], "b": [note, ev("usage", limit=1000)]})["used_stale"] is True
     assert summarise(thread, {"a": [before], "b": [note, ev("usage", input=300)]})["used_stale"] is False
     assert summarise(thread, {"a": [note, before]})["used_stale"] is False
+
+
+def test_runs_the_agent_no_longer_remembers_stay_in_the_totals_but_not_in_the_context():
+    # a asked, b answered in s1; c went back to a (a copy of s1, now s2), so b is left behind
+    thread = [run("a", prompt="x" * 8, input_tokens=1, cost_usd=0.5, turns=1),
+              run("b", prompt="y" * 40, input_tokens=10, cost_usd=0.25, turns=1),
+              run("c", session="s2", prompt="z" * 8, parent_run_id="a", resume_at="u", input_tokens=2, cost_usd=0.1)]
+    events = {"a": [ev("usage", input=100)], "b": [ev("usage", input=900), ev("text", text="w" * 400)],
+              "c": [ev("text", text="v" * 40)]}
+    got = summarise(thread, events)
+    assert got["went_back"] is True
+    assert got["messages"] == 2 and got["used"] is None  # b's 900 is not the size of c's context
+    assert got["parts"] == [{"label": "Agent's words", "tokens": 10, "count": 1}, {"label": "Your messages", "tokens": 4, "count": 2}]
+    assert (got["tokens"]["input"], got["cost_usd"], got["turns"]) == (13, 0.85, 2)
+    events["c"].append(ev("usage", input=150))
+    assert summarise(thread, events)["used"] == 150 and summarise(thread, events)["went_back"] is False
+    assert summarise([run("a")], {})["went_back"] is False  # a new conversation has no size yet either, but did not go back

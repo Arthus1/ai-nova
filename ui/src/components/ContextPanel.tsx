@@ -162,7 +162,7 @@ function ContextBody({ data, live, onShow, onCompact }: { data: RunContext; live
     <>
       <section className="context-window">
         {data.used == null ? (
-          <p>This agent does not report how full its context is.</p>
+          data.went_back ? <p>The conversation went back to an earlier message; its size is known once the agent answers.</p> : <p>This agent does not report how full its context is.</p>
         ) : data.limit ? (
           <>
             <div className="context-bar" data-high={(!data.fresh_next && (pct ?? 0) >= WINDOW_HIGH) || undefined} role="meter" aria-label="Context window used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? 0}>

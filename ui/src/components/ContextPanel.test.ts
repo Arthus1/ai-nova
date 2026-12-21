@@ -13,7 +13,7 @@ vi.mock('../lib/runs', async (importOriginal) => {
 import { ContextPanel } from './ContextPanel'
 
 const context = (backend: string) => ({
-  backend, model: 'm', used: 100, limit: 1000, limit_earlier: false, used_stale: false, fresh_next: false, compactions: 0,
+  backend, model: 'm', used: 100, limit: 1000, limit_earlier: false, used_stale: false, fresh_next: false, went_back: false, compactions: 0,
   tokens: { input: 1, output: 1, cache_read: 0 }, cost_usd: null, messages: 1, turns: 1, steps: 1,
   parts: [{ label: 'Your messages', tokens: 10, count: 1 }],
 })
@@ -53,6 +53,15 @@ describe('ContextPanel messages', () => {
     expect(shown.compareDocumentPosition(host.querySelector('.context-parts')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(host.querySelector('.context-window')!.nextElementSibling).toBe(shown.parentElement)
     expect(api.transcript).not.toHaveBeenCalled()
+  })
+
+  it('says why the size is unknown when the conversation just went back, not that the agent reports none', async () => {
+    await render('claude', { used: null, went_back: true })
+    expect(host.querySelector('.context-window')!.textContent).toBe('The conversation went back to an earlier message; its size is known once the agent answers.')
+    act(() => root.unmount())
+    root = createRoot(host)
+    await render('claude', { used: null })
+    expect(host.querySelector('.context-window')!.textContent).toContain('This agent does not report how full its context is.')
   })
 
   it('offers no compacting when the next message starts a fresh session', async () => {

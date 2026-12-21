@@ -307,6 +307,18 @@ def test_thread_orders_a_conversation_and_copes_with_a_broken_chain(db):
     assert [r.id for r in runs.thread(db, resume.id)] == [resume.id]
 
 
+def test_path_is_the_run_and_its_ancestors_oldest_first(db):
+    a = runs.create_run(db, prompt="a")
+    b = runs.create_run(db, prompt="b", parent_run_id=a.id)
+    c = runs.create_run(db, prompt="c", parent_run_id=b.id)
+    d = runs.create_run(db, prompt="d", parent_run_id=a.id, resume_at="x")  # went back to a: b and c are left behind
+    thread = runs.thread(db, a.id)
+    assert [r.id for r in runs.path(thread)] == [a.id, d.id]
+    assert [r.id for r in runs.path(thread, c.id)] == [a.id, b.id, c.id]
+    assert [r.id for r in runs.path(thread[:3])] == [a.id, b.id, c.id]  # never branched: the whole thread
+    assert runs.path([]) == []
+
+
 def test_conversation_handover(db):
     assert runs.conversation_handover([]) == ""
     a = runs.create_run(db, prompt="one")

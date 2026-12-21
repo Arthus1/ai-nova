@@ -273,6 +273,8 @@ def agent_command(run: Run, backend: str, cfg: Config, run_dir: Path,
         argv += ["--fallback-model", FALLBACK_CLAUDE_MODEL]
     if session:
         argv += ["--resume", session]
+        if valid_session(run.resume_at):  # going back: the session as it was after that answer, as a new one
+            argv += ["--resume-session-at", run.resume_at, "--fork-session"]
     # by itself Claude Code stops sub-agents still working 10 min after the main agent's last turn, and the run
     # then looks finished: the runner's own limits decide instead
     env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] = "0"

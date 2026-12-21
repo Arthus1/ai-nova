@@ -1,6 +1,6 @@
 import json
 
-from nova.transcript import FULL_CHARS, ITEM_CHARS, MAX_ITEMS, find_session, read_item, read_items
+from nova.transcript import FULL_CHARS, ITEM_CHARS, MAX_ITEMS, find_session, last_answer, read_item, read_items
 
 
 def write(path, rows):
@@ -131,3 +131,26 @@ def test_rows_the_cli_writes_for_its_own_command_are_not_messages(tmp_path):
     items, _, earlier, compactions = read_items(path)
     assert [(i["kind"], i["text"][:5]) for i in items] == [("summary", "This "), ("text", "after")]
     assert (earlier, compactions) == (0, 1)
+
+
+def test_last_answer_is_the_last_main_thread_answer_not_later_than_the_time(tmp_path):
+    a, b, c, d = ("11111111-0000-4000-8000-00000000000%d" % i for i in range(4))
+    path = write(tmp_path / "s.jsonl", [
+        msg("user", "q", uuid="u0", timestamp="2026-12-21T10:00:00.000Z"),
+        msg("assistant", "a", uuid=a, timestamp="2026-12-21T10:00:01.000Z"),
+        msg("assistant", "b", uuid=b, timestamp="2026-12-21T10:00:05.000Z"),
+        msg("assistant", "side", uuid=c, timestamp="2026-12-21T10:00:06.000Z", isSidechain=True),
+        msg("user", "later", uuid="u1", timestamp="2026-12-21T10:00:07.000Z"),
+        "not json",
+        msg("assistant", "after", uuid=d, timestamp="2026-12-21T10:00:09.000Z"),
+    ])
+    assert last_answer(path, "2026-12-21T10:00:08.123456Z") == b  # the run's own clock has microseconds
+    assert last_answer(path, "2026-12-21T10:00:05.000000Z") == b  # equal counts as "not later"
+    assert last_answer(path, "2026-12-21T10:00:02.000000Z") == a
+    assert last_answer(path, "2026-12-21T10:00:00.500000Z") is None
+
+
+def test_last_answer_is_none_for_an_unusable_time_or_uuid(tmp_path):
+    path = write(tmp_path / "s.jsonl", [msg("assistant", "a", uuid="--flag", timestamp="2026-12-21T10:00:01.000Z")])
+    assert last_answer(path, "2026-12-21T10:00:09.000000Z") is None
+    assert last_answer(path, "yesterday") is None
