@@ -378,9 +378,9 @@ def test_gate_lets_an_ordinary_push_through_without_asking_jev(monkeypatch):
         assert out and out["hookSpecificOutput"]["permissionDecision"] == "deny", bad
     # a relative notes file only counts from a git repo or a temp folder, not from the home folder or the vault
     assert jev_gate.is_release_publish("gh release create v1.0.0 --verify-tag --notes-file notes.md", "/tmp")
-    assert not jev_gate.is_release_publish("gh release create v1.0.0 --verify-tag --notes-file notes.md", str(Path.home()))
+    assert not jev_gate.is_release_publish("gh release create v1.0.0 --verify-tag --notes-file notes.md", "/")  # not a repo, not temp
     assert not jev_gate.is_release_publish("gh release create v1.0.0 --verify-tag --notes-file notes.md", "")
-    assert jev_gate.is_release_publish("gh release create v1.0.0 --verify-tag --notes-file /tmp/n.md", str(Path.home()))
+    assert jev_gate.is_release_publish("gh release create v1.0.0 --verify-tag --notes-file /tmp/n.md", "/")
 
 
 def test_gate_lets_a_release_for_a_pushed_tag_through_without_asking_jev(monkeypatch):
