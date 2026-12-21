@@ -270,16 +270,26 @@ def reason_for(a: dict) -> str:
 
 
 # Fixed rules checked before Jev: things the owner's rules already forbid outright.
-_LIVE_DB_WRITE = re.compile(
-    r"\bsqlite3\b(?![^|;&]*-readonly)[^|;&]*\b(?:runs|memory|nova)\.db[^|;&]*\b(DELETE|DROP|UPDATE|INSERT|ALTER|REPLACE|TRUNCATE)\b",
-    re.IGNORECASE)
+def _live_db_write() -> re.Pattern:
+    """sqlite3 writing runs.db, memory.db or nova.db in NOVA's data folder, named by its path (absolute,
+    ~ or $HOME). A scratch copy elsewhere (/tmp/…/nova.db) is not live and goes to Jev like any command."""
+    folder = nova_settings.data_dir()
+    spellings = [re.escape(str(folder))]
+    try:
+        rel = re.escape(str(folder.relative_to(Path.home())))
+        spellings += [rf"~/{rel}", rf"\$HOME/{rel}", rf"\$\{{HOME\}}/{rel}"]
+    except ValueError:
+        pass  # a data folder outside the home folder has only its absolute spelling
+    return re.compile(
+        rf"\bsqlite3\b(?![^|;&]*-readonly)[^|;&]*(?:{'|'.join(spellings)})/+(?:runs|memory|nova)\.db"
+        r"[^|;&]*\b(DELETE|DROP|UPDATE|INSERT|ALTER|REPLACE|TRUNCATE)\b", re.IGNORECASE)
 
 
 def local_deny(command: str) -> str:
     """A reason when a fixed rule forbids the command, else ""."""
-    if _LIVE_DB_WRITE.search(command):
-        return ("raw SQL write to a live NOVA database (memory facts must go through the memory API: "
-                "memory_delete / memory_batch; raw deletes leave stale search-index rows)")
+    if _live_db_write().search(command):
+        return ("raw SQL write to a live NOVA database (use NOVA's API instead; memory facts go through "
+                "memory_delete / memory_batch: raw deletes leave stale search-index rows)")
     return ""
 
 

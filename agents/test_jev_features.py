@@ -152,12 +152,24 @@ def test_gate_fixed_rule_blocks_raw_sql_writes_to_live_db(monkeypatch):
     monkeypatch.setenv("JEV_GATE", "on")
     ask = fake(gate_answers())  # Jev would approve: the fixed rule decides first, Jev is not asked
     monkeypatch.setattr(jevlib, "ask", ask)
-    db = "~/.local/share/nova/memory.db"
+    live = str(jev_gate.nova_settings.data_dir())
+    db = f"{live}/memory.db"
     out = jev_gate.check(f"sqlite3 {db} 'DELETE FROM memory_conclusions'", "t", "/tmp", "s1", True)
     assert out["hookSpecificOutput"]["permissionDecision"] == "deny" and ask.calls == []
     assert jev_gate.local_deny(f"sqlite3 {db} \"update runs set status='x'\"")
     assert not jev_gate.local_deny(f"sqlite3 -readonly {db} 'select count(*) from runs'")
     assert not jev_gate.local_deny(f"sqlite3 {db} 'SELECT id FROM runs' | grep DELETE")
+    assert jev_gate.local_deny(f"python3 -c \"import sqlite3; sqlite3.connect('{live}/nova.db').execute('update runs set status=1')\"")
+    # a scratch copy elsewhere is not live: the two commands a QA agent was wrongly stopped on
+    assert not jev_gate.local_deny("sqlite3 /tmp/nova-qa-r3878d9/data/nova.db \"update runs set status='finished'\"")
+    assert not jev_gate.local_deny("python3 - <<EOF\nimport sqlite3\ndb=sqlite3.connect(T+'/data/nova.db')\n"
+                                   "db.execute(\"update runs set status='failed'\"); db.commit()\nEOF")
+    assert not jev_gate.local_deny(f"sqlite3 {live}/projects/nova/r-1/nova/scratch/nova.db 'delete from runs'")
+    # a data folder under the home folder is also caught as ~ and $HOME (only the name is set, nothing is read)
+    monkeypatch.setenv("NOVA_DATA_DIR", str(Path.home() / ".local" / "share" / "nova"))
+    for spelled in ("~/.local/share/nova", "$HOME/.local/share/nova", "${HOME}/.local/share/nova"):
+        assert jev_gate.local_deny(f"sqlite3 {spelled}/runs.db 'drop table runs'")
+    assert not jev_gate.local_deny("sqlite3 ~/scratch/runs.db 'drop table runs'")
 
 
 def test_gate_read_only_never_sent(monkeypatch):
