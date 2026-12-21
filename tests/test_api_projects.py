@@ -206,3 +206,26 @@ def test_unknown_change_404(env):
     client, _, _ = env
     assert client.get("/api/changes/r-nope00").status_code == 404
     assert post(client, "/api/changes/r-nope00/merge").status_code == 404
+
+
+def test_cleanup_discards_an_empty_change_and_keeps_one_with_work(env, two):
+    """A stopped run whose change holds nothing can be deleted; its worktrees and branches go with it."""
+    client, db, _ = env
+    alive(db)
+    make_project(client, *two)
+    made = []
+    for _ in range(2):
+        run = post(client, "/api/runs", {"prompt": "x", "project_id": "telemetry"}).json()
+        runs.update_run(db, run["id"], status="cancelled")
+        projects.prepare(db, projects.get_change(db, run["id"]), projects.get_project(db, "telemetry"))
+        made.append(run["id"])
+    idle, busy = made
+    (projects.get_change(db, busy).folder / "cli" / "new.txt").write_text("work in progress")
+    dry = post(client, "/api/runs/delete", {"ids": made, "dry_run": True}).json()
+    assert dry["would_delete"] == 1 and [k["id"] for k in dry["kept"]] == [busy]
+    assert "work in it" in dry["kept"][0]["why"] and projects.get_change(db, idle).state == "open"
+    done = post(client, "/api/runs/delete", {"ids": made}).json()
+    assert done["ids"] == [idle] and runs.get_run(db, busy) is not None
+    gone = projects.get_change(db, idle)
+    assert gone.state == "discarded" and not gone.folder.exists()
+    assert projects.get_change(db, busy).state == "open"

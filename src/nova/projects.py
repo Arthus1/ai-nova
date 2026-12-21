@@ -393,6 +393,28 @@ def status(change: Change, project: Project) -> dict:
             "repos": repos}
 
 
+def empty(change: Change, project: Project | None) -> bool:
+    """An open change with nothing to keep: no commits on its branches and no uncommitted files in its
+    worktrees (or it worked in place, where Merge all has nothing to merge). Clean-up may discard it."""
+    if change.state != "open":
+        return False
+    if change.in_place:
+        return True
+    if project is None:
+        return False
+    for r in project.repos:
+        if r.name not in change.repos:
+            continue
+        if _live(change, r)["ahead"] > 0:
+            return False
+        path = change.folder / r.name
+        if path.is_dir():
+            dirty = git(path, "status", "--porcelain")
+            if dirty.returncode != 0 or dirty.stdout.strip():
+                return False
+    return True
+
+
 def diff(change: Change, name: str) -> tuple[str, bool]:
     info = change.repos.get(name) or {}
     if change.in_place or not info.get("start") or not (change.folder / name).is_dir():

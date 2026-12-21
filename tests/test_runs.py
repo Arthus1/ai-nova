@@ -190,7 +190,11 @@ def test_cleanup_keeps_a_run_of_an_open_project_change(db):
     run = runs.create_run(db, prompt="change it", change_id="r-abc123")
     runs.update_run(db, run.id, status="finished")
     db.execute("INSERT INTO changes(id, project_id, folder, in_place) VALUES ('r-abc123','p','/x',0)")
-    assert runs.deletable(db, "all")[1][0]["why"].startswith("its project change is still open")
+    assert runs.deletable(db, "all")[1][0]["why"].startswith("its project change has work in it")
+    assert runs.idle_open_changes(db) == ["r-abc123"]
+    assert [r.id for r in runs.deletable(db, "all", empty_changes={"r-abc123"})[0]] == [run.id]
+    runs.create_run(db, prompt="reply", change_id="r-abc123")  # a reply still going: not idle
+    assert runs.idle_open_changes(db) == []
     db.execute("UPDATE changes SET state = 'merged'")
     assert [r.id for r in runs.deletable(db, "all")[0]] == [run.id]
 

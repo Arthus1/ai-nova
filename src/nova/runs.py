@@ -469,10 +469,13 @@ def remove_workspace(db: sqlite3.Connection, path: str) -> None:
 
 # -- cleaning up -----------------------------------------------------------------------------
 
-def deletable(db: sqlite3.Connection, scope: str | None = None, ids: list[str] | None = None) -> tuple[list[Run], list[dict]]:
+def deletable(db: sqlite3.Connection, scope: str | None = None, ids: list[str] | None = None,
+              empty_changes: set[str] | frozenset[str] = frozenset()) -> tuple[list[Run], list[dict]]:
     """The runs a clean-up would delete, and the ones it keeps with why. `scope`: "automated" (AUTOMATED:
     schedule, review, script, check) or "all"; else `ids`. Kept: runs that are not over, and runs whose project change is
-    still open (Merge all or Discard first: its worktrees and branches belong to it)."""
+    still open with work in it (Merge all or Discard first: its worktrees and branches belong to it). A run of an
+    open change in `empty_changes` (nothing committed or changed, no run of it still going) is deleted; the caller
+    discards that change."""
     if scope == "automated":
         marks = ",".join("?" * len(AUTOMATED))
         rows = db.execute(f"SELECT * FROM runs WHERE source IN ({marks})", AUTOMATED).fetchall()
@@ -488,11 +491,19 @@ def deletable(db: sqlite3.Connection, scope: str | None = None, ids: list[str] |
     for run in (_run(row) for row in rows):
         if run.status not in FINAL:
             kept.append({"id": run.id, "why": "it has not finished"})
-        elif run.change_id and run.change_id in open_changes:
-            kept.append({"id": run.id, "why": "its project change is still open (Merge all or Discard it first)"})
+        elif run.change_id and run.change_id in open_changes and run.change_id not in empty_changes:
+            kept.append({"id": run.id, "why": "its project change has work in it (Merge all or Discard it first)"})
         else:
             delete.append(run)
     return delete, kept
+
+
+def idle_open_changes(db: sqlite3.Connection) -> list[str]:
+    """Open project changes with no run still going (the ones a clean-up may look into)."""
+    marks = ",".join("?" * len(ACTIVE))
+    return [row[0] for row in db.execute(
+        f"SELECT id FROM changes WHERE state = 'open' AND id NOT IN "
+        f"(SELECT change_id FROM runs WHERE change_id IS NOT NULL AND status IN ({marks}))", ACTIVE)]
 
 
 def delete_runs(db: sqlite3.Connection, run_ids: list[str]) -> list[str]:

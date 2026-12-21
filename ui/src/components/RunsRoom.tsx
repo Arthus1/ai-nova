@@ -115,6 +115,8 @@ export function RunsRoom({ runs, runner, ollamaModels, llamacppModels, openId, o
       else next.add(id)
       return next
     })
+  // "1 kept: its project change has work in it (Merge all or Discard it first)." — the server's reasons, once each
+  const keptNote = (kept: { why: string }[]) => `${kept.length} kept: ${[...new Set(kept.map((k) => k.why))].join('; ')}.`
   const clean = async (body: { scope: 'automated' | 'all' } | { ids: string[] }, what: string) => {
     setCleanBusy(true)
     setCleanNote(null)
@@ -122,7 +124,7 @@ export function RunsRoom({ runs, runner, ollamaModels, llamacppModels, openId, o
       const dry = await runsApi.cleanup(body, true)
       const count = dry.would_delete ?? 0
       if (count === 0) {
-        setCleanNote(dry.kept.length ? `Nothing to delete: ${dry.kept.length} still running or in an open project change.` : 'Nothing to delete.')
+        setCleanNote(dry.kept.length ? `Nothing to delete: ${keptNote(dry.kept)}` : 'Nothing to delete.')
         return
       }
       if (!window.confirm(`Delete ${count} ${what}${count === 1 ? '' : 's'} and their steps? This cannot be undone.`)) return
@@ -131,7 +133,7 @@ export function RunsRoom({ runs, runner, ollamaModels, llamacppModels, openId, o
       setGone((now) => new Set([...now, ...done.ids]))
       if (openId && done.ids.includes(openId)) onOpen(null)
       setCleanNote(
-        `Deleted ${done.deleted}.` + (done.kept.length ? ` Kept ${done.kept.length}: still running or in an open project change.` : ''),
+        `Deleted ${done.deleted}.` + (done.kept.length ? ` ${keptNote(done.kept)}` : ''),
       )
       onChanged()
     } catch (err) {

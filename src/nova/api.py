@@ -611,9 +611,24 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
             return _error(400, "scope is automated or all")
         if scope is None and (not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids)):
             return _error(400, "give a scope or a list of run ids")
-        delete, kept = runs.deletable(db, scope, ids)
+        # a stopped or finished run whose change holds nothing (no commits, no edits) need not wait for Discard
+        idle = [change_and_project(cid) for cid in runs.idle_open_changes(db)]
+        empty = await asyncio.to_thread(
+            lambda: {c.id for c, p in idle if c is not None and projects.empty(c, p)})
+        delete, kept = runs.deletable(db, scope, ids, empty)
         if body.get("dry_run") is True:
             return {"deleted": 0, "would_delete": len(delete), "kept": kept, "ids": []}
+        closing = {run.change_id for run in delete if run.change_id in empty}
+        for change_id in sorted(closing):  # discard first: a change that will not close keeps its runs
+            try:
+                await on_own_connection(projects.discard, change_id)
+            except projects.ProjectError:
+                pass
+            now = projects.get_change(db, change_id)
+            if now is not None and now.state == "open":
+                kept += [{"id": run.id, "why": "its project change could not be discarded"}
+                         for run in delete if run.change_id == change_id]
+                delete = [run for run in delete if run.change_id != change_id]
         doomed = runs.delete_runs(db, [run.id for run in delete])
 
         def sweep() -> None:  # the prompt, the agent's raw output and stderr of each deleted run
