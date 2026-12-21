@@ -275,46 +275,58 @@ def reason_for(a: dict) -> str:
 
 
 # Fixed rules checked before Jev: things the owner's rules already forbid outright.
-_SQL_WRITE = r"[^|;&]*\b(DELETE|DROP|UPDATE|INSERT|ALTER|REPLACE|TRUNCATE)\b"
+# A raw SQL write to NOVA's live runs.db, memory.db or nova.db. The database may be named by its path (absolute, ~,
+# $HOME, $NOVA_DATA_DIR) or relative to where the command runs: the hook's folder, followed through every cd and
+# pushd in the command. A scratch copy elsewhere (/tmp/…/nova.db) is not live and goes to Jev like any command.
+_LIVE_DBS = ("runs.db", "memory.db", "nova.db")
+_SQL_WRITE = re.compile(r"\b(DELETE|DROP|UPDATE|INSERT|ALTER|REPLACE|TRUNCATE|VACUUM|CREATE)\b", re.IGNORECASE)
+_SQLITE = re.compile(r"\bsqlite3\b[^|&]*")  # one sqlite3 call (or Python's module) up to a pipe or && / ||
+_CD = re.compile(r"(?:^|[\s;&|(])(?:cd|pushd)\s+(\"[^\"]*\"|'[^']*'|[^\s;&|)]+)")
+_DB_NAME = re.compile(r"(?<![\w.~$}-])((?:[~$/{}\w.-]+/)?(?:runs|memory|nova)\.db)\b")
 
 
-def _data_dir_spellings() -> list[str]:
-    """The ways a command can name NOVA's data folder: absolute, ~, $HOME, ${HOME}, $NOVA_DATA_DIR."""
-    folder = nova_settings.data_dir()
-    spellings = [re.escape(str(folder)), r"\$NOVA_DATA_DIR", r"\$\{NOVA_DATA_DIR\}"]
-    try:
-        rel = re.escape(str(folder.relative_to(Path.home())))
-        spellings += [rf"~/{rel}", rf"\$HOME/{rel}", rf"\$\{{HOME\}}/{rel}"]
-    except ValueError:
-        pass  # a data folder outside the home folder has only its absolute spelling
-    return spellings
+def _expand(word: str, base: str) -> str:
+    """A folder or file word as an absolute path: quotes off, ~ / $HOME / $NOVA_DATA_DIR expanded, relative to base."""
+    word = word.strip("\"'")
+    data = str(nova_settings.data_dir())
+    for var in ("${NOVA_DATA_DIR}", "$NOVA_DATA_DIR"):
+        if word == var or word.startswith(var + "/"):
+            word = data + word[len(var):]
+    for var in ("${HOME}", "$HOME", "~"):
+        if word == var or word.startswith(var + "/"):
+            word = str(Path.home()) + word[len(var):]
+    if not word.startswith("/"):
+        if not base:
+            return ""
+        word = os.path.join(base, word)
+    return os.path.normpath(word)
 
 
-def _live_db_write() -> re.Pattern:
-    """sqlite3 writing runs.db, memory.db or nova.db in NOVA's data folder, named by its path. A scratch copy
-    elsewhere (/tmp/…/nova.db) is not live and goes to Jev like any command."""
-    return re.compile(rf"\bsqlite3\b(?![^|;&]*-readonly)[^|;&]*(?:{'|'.join(_data_dir_spellings())})/+"
-                      rf"(?:runs|memory|nova)\.db{_SQL_WRITE}", re.IGNORECASE)
-
-
-# The same write naming the database by its bare name (runs.db, ./runs.db): live only when the command runs in
-# the data folder, because it cd's there or the shell already is there.
-_BARE_DB_WRITE = re.compile(rf"\bsqlite3\b(?![^|;&]*-readonly)[^|;&]*(?<![\w/.~$}}-])(?:\./)?(?:runs|memory|nova)\.db"
-                            rf"{_SQL_WRITE}", re.IGNORECASE)
-
-
-def _in_data_dir(command: str, cwd: str) -> bool:
-    if re.search(rf"\bcd +[\"']?(?:{'|'.join(_data_dir_spellings())})/*[\"']?(?=$|[\s;&|)])", command):
-        return True
-    try:
-        return bool(cwd) and Path(cwd).resolve() == nova_settings.data_dir().resolve()
-    except (OSError, ValueError):
-        return False
+def _live_db_write(command: str, cwd: str) -> bool:
+    data = os.path.normpath(str(nova_settings.data_dir()))
+    live = {os.path.join(data, name) for name in _LIVE_DBS}
+    folders, here = ([cwd] if cwd else []), cwd
+    for m in _CD.finditer(command):
+        here = _expand(m.group(1), here)
+        if here:
+            folders.append(here)
+    for m in _SQLITE.finditer(command):
+        call = m.group()
+        if "-readonly" in call:
+            continue
+        piped = re.search(r"\|\s*(?:\S*/)?$", command[:m.start()]) is not None  # SQL from a pipe
+        if not (_SQL_WRITE.search(call) or "<" in call or piped):  # no write, no SQL from stdin
+            continue
+        for name in _DB_NAME.findall(call):
+            spots = [_expand(name, "")] if name.startswith(("/", "~", "$")) else [_expand(name, f) for f in folders]
+            if live & set(spots):
+                return True
+    return False
 
 
 def local_deny(command: str, cwd: str = "") -> str:
     """A reason when a fixed rule forbids the command, else ""."""
-    if _live_db_write().search(command) or (_BARE_DB_WRITE.search(command) and _in_data_dir(command, cwd)):
+    if _live_db_write(command, cwd):
         return ("raw SQL write to a live NOVA database (use NOVA's API instead; memory facts go through "
                 "memory_delete / memory_batch: raw deletes leave stale search-index rows)")
     return ""

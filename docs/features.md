@@ -59,7 +59,7 @@ and listen for "hey NOVA". Everything runs on your machine unless you pick a clo
   after the last compaction, each with its size, largest first or one in full on request
   (`GET /api/runs/{id}/transcript`, the newest 2000).
   **Compact now** (Context panel, Claude conversations; `POST /api/runs/{id}/compact`) resumes the session with `/compact`, so the agent summarises the conversation and drops the details; it cannot be undone and is refused while the run works. Typing `/compact` as a reply does the same. On a project conversation whose change is merged or discarded it is not offered: the next message starts a fresh session there, and the panel says its size is that of the last one.
-  **Go back to before a message** (Claude conversations): each of your messages but the first has a Go back
+  **Go back to before a message** (Claude conversations, also Claude Code on a local model): each of your messages but the first has a Go back
   button. The message and the later ones are greyed until you send or Cancel; the next message then continues
   the session as it was after the earlier answer, as a new session (`POST /api/runs/{id}/reply` on the earlier run
   with `"back": true`; the runner uses Claude Code's `--resume-session-at` with `--fork-session`, kept in
@@ -258,9 +258,11 @@ after the main agent's last turn, is switched off in runs. NOVA shows the steps 
   and lists every connection it opened and what needs the network.
 - Skills are scanned before anything is written, and agents write them only through NOVA's `skill_*` tools.
 - The command check in your coding agents' hooks (Jev `gate`) decides a few commands by fixed rules before Jev
-  sees them. A raw SQL write to NOVA's live `runs.db`, `memory.db` or `nova.db` is refused, whether the command
-  names the database by its path (absolute, `~`, `$HOME`, `$NOVA_DATA_DIR`) or by its bare name inside the data
-  folder; a scratch copy elsewhere goes to Jev. Let through: one plain `git push`, and `gh release create` for a
+  sees them. A raw SQL write to NOVA's live `runs.db`, `memory.db` or `nova.db` through `sqlite3` is refused:
+  the database named by its path (absolute, `~`, `$HOME`, `$NOVA_DATA_DIR`) or relative to where the command runs
+  (the hook's folder, followed through each `cd` and `pushd`), with a write statement anywhere in the call or SQL
+  from stdin; `-readonly` and a scratch copy elsewhere go to Jev. It reads the command, so it is a guard against
+  mistakes, not a sandbox. Let through: one plain `git push`, and `gh release create` for a
   tag already on the remote (`--verify-tag`), to the current folder's own repo, with no attached files and notes
   from one `.md` file under `/tmp` or, from inside a git repo or a temp folder, a relative path.
 - Voice: the microphone is read only while Voice is on, text without the wake phrase is dropped, and audio

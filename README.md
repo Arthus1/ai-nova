@@ -188,7 +188,7 @@ Three extras for longer work, each switched on under **Settings → Runs** (off 
 
 ![The Runs page with conversation tabs, a pinned conversation and the Context panel beside a Claude conversation](docs/images/runs.png)
 
-**Go back to before a message** (Claude conversations, always on). Each of your messages but the first has a
+**Go back to before a message** (Claude Code conversations, always on). Each of your messages but the first has a
 small arrow. Click it, and that message and all later ones are greyed out; your next message continues from
 before it, and the agent no longer remembers the greyed ones. They stay in the thread, readable. Files stay as
 they are: going back changes the conversation, not the work on disk. Cancel undoes the choice until you send.

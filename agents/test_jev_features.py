@@ -200,6 +200,37 @@ def test_gate_fixed_rule_blocks_a_bare_db_name_inside_the_data_folder(monkeypatc
     assert not jev_gate.local_deny(f"cd {data} && sqlite3 scratch/runs.db 'delete from runs'")
 
 
+
+def test_gate_fixed_rule_follows_the_folder_and_any_order_of_the_sql(monkeypatch, tmp_path):
+    """The review's ways around a pattern: pushd, a relative path into the folder, cd in steps, ../ from a subfolder,
+    the write before the name or after a ;, SQL from stdin or a pipe, and attach from a scratch database."""
+    data = tmp_path / "home" / ".local" / "share" / "nova"
+    (data / "projects").mkdir(parents=True)
+    monkeypatch.setenv("NOVA_DATA_DIR", str(data))
+    monkeypatch.setattr(jev_gate.Path, "home", classmethod(lambda cls: tmp_path / "home"))
+    for cmd, cwd in (("pushd ~/.local/share/nova && sqlite3 runs.db 'DELETE FROM runs'", "/tmp"),
+                     ("cd ~/.local/share && sqlite3 nova/runs.db 'DELETE FROM runs'", "/tmp"),
+                     ("cd ~ && cd .local/share/nova && sqlite3 runs.db 'DELETE FROM runs'", "/tmp"),
+                     ("sqlite3 ../runs.db 'DELETE FROM runs'", str(data / "projects")),
+                     ("sqlite3 runs.db \"SELECT 1; DELETE FROM runs\"", str(data)),
+                     ("sqlite3 -cmd 'DELETE FROM runs' runs.db", str(data)),
+                     ("sqlite3 runs.db 'VACUUM'", str(data)),
+                     ("sqlite3 runs.db < fix.sql", str(data)),
+                     ("echo 'delete from runs' | sqlite3 runs.db", str(data)),
+                     ("sqlite3 runs.db <<EOF\ndelete from runs;\nEOF", str(data)),
+                     ("sqlite3 /tmp/x.db \"attach 'runs.db' as r; delete from r.runs\"", str(data)),
+                     (f"sqlite3 /tmp/x.db \"attach '{data}/memory.db' as m; delete from m.facts\"", "/tmp")):
+        assert jev_gate.local_deny(cmd, cwd), cmd
+    # reads, other folders and scratch copies stay with Jev
+    for cmd, cwd in (("sqlite3 runs.db 'SELECT id FROM runs' | grep DELETE", str(data)),
+                     ("sqlite3 -readonly runs.db < query.sql", str(data)),
+                     ("pushd /tmp/qa && sqlite3 runs.db 'DELETE FROM runs'", str(tmp_path)),
+                     ("sqlite3 ../runs.db 'DELETE FROM runs'", str(data)),
+                     ("cd ~/.local/share && sqlite3 runs.db 'DELETE FROM runs'", "/tmp"),
+                     ("sqlite3 runs.db 'DELETE FROM runs'", "")):
+        assert not jev_gate.local_deny(cmd, cwd), cmd
+
+
 def test_gate_read_only_never_sent(monkeypatch):
     monkeypatch.setenv("JEV_GATE", "on")
     ask = fake(gate_answers())
