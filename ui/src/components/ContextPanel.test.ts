@@ -13,7 +13,7 @@ vi.mock('../lib/runs', async (importOriginal) => {
 import { ContextPanel } from './ContextPanel'
 
 const context = (backend: string) => ({
-  backend, model: 'm', used: 100, limit: 1000, limit_earlier: false, compactions: 0,
+  backend, model: 'm', used: 100, limit: 1000, limit_earlier: false, used_stale: false, compactions: 0,
   tokens: { input: 1, output: 1, cache_read: 0 }, cost_usd: null, messages: 1, turns: 1, steps: 1,
   parts: [{ label: 'Your messages', tokens: 10, count: 1 }],
 })
@@ -280,5 +280,80 @@ describe('ContextPanel compact', () => {
     await act(async () => { button('Compact')!.click() })
     expect(onCompact).toHaveBeenCalledTimes(2)
     expect(host.textContent).not.toContain('This cannot be undone.')
+  })
+})
+
+describe('ContextPanel compact details', () => {
+  let host: HTMLDivElement
+  let root: Root
+  beforeEach(() => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+  })
+  afterEach(() => { act(() => root.unmount()); host.remove(); vi.clearAllMocks() })
+
+  const render = async (onCompact = noCompact, data: object = context('claude'), narrow = false) => {
+    api.context.mockResolvedValue(data)
+    await act(async () => { root.render(createElement(ContextPanel, { runId: 'r-1', live: false, narrow, onCompact })) })
+  }
+  const button = (name: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === name)!
+
+  it('says the size is old after a compaction, and only then', async () => {
+    await render()
+    expect(host.textContent).not.toContain('Measured before the last compaction')
+    act(() => root.unmount())
+    root = createRoot(host)
+    await render(noCompact, { ...context('claude'), used_stale: true })
+    expect(host.querySelector('.context-window .context-note')!.textContent).toBe(
+      'Measured before the last compaction; the new size shows after the next message.')
+  })
+
+  it('moves focus to Cancel, then back to Compact now; Compact is the primary button', async () => {
+    await render()
+    await act(async () => { button('Compact now').click() })
+    expect(document.activeElement).toBe(button('Cancel'))
+    expect(button('Compact').className).toBe('composer-send')
+    expect(button('Cancel').className).toBe('quiet')
+    await act(async () => { button('Cancel').click() })
+    expect(document.activeElement).toBe(button('Compact now'))
+  })
+
+  it('returns focus to Compact now after a successful confirm', async () => {
+    await render(vi.fn(async () => {}))
+    await act(async () => { button('Compact now').click() })
+    await act(async () => { button('Compact').click() })
+    expect(document.activeElement).toBe(button('Compact now'))
+  })
+
+  it('cancels on Escape without closing the folded panel', async () => {
+    await render(noCompact, context('claude'), true)
+    const box = host.querySelector('details')!
+    act(() => { box.open = true })
+    await act(async () => { button('Compact now').click() })
+    await act(async () => { button('Cancel').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
+    expect(host.textContent).not.toContain('This cannot be undone.')
+    expect(box.open).toBe(true)
+  })
+
+  it('closes the folded panel after a successful compact, not the wide one', async () => {
+    await render(vi.fn(async () => {}), context('claude'), true)
+    const box = host.querySelector('details')!
+    act(() => { box.open = true })
+    await act(async () => { button('Compact now').click() })
+    await act(async () => { button('Compact').click() })
+    expect(box.open).toBe(false)
+  })
+
+  it('sends one request for a double click', async () => {
+    let finish!: () => void
+    const onCompact = vi.fn(() => new Promise<void>((r) => { finish = r }))
+    await render(onCompact)
+    await act(async () => { button('Compact now').click() })
+    const go = button('Compact')
+    await act(async () => { go.click(); go.click() })
+    expect(onCompact).toHaveBeenCalledTimes(1)
+    await act(async () => { finish() })
   })
 })
