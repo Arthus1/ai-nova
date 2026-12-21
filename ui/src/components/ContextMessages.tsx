@@ -28,7 +28,7 @@ function Message({ runId, compactions, item }: { runId: string; compactions: num
       (e: Error) => setError(e.message === 'the context changed' ? 'The context changed. Refresh to see it.' : e.message),
     )
   return (
-    <details className="context-message" data-role={item.kind === 'tool_use' || item.kind === 'tool_result' ? undefined : item.role}>
+    <details className="context-message" data-role={item.kind === 'tool_use' || item.kind === 'tool_result' ? undefined : item.role} data-kind={item.kind === 'summary' ? 'summary' : undefined}>
       <summary ref={head}>
         <span className="data">~{tokens(item.chars)}</span>
         <b>{who(item)}</b>

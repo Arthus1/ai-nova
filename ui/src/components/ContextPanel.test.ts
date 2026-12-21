@@ -153,3 +153,78 @@ describe('ContextPanel messages', () => {
     expect(order()).toEqual(['big', 'small'])
   })
 })
+
+describe('ContextPanel folded (narrow)', () => {
+  let host: HTMLDivElement
+  let root: Root
+  beforeEach(() => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    HTMLDialogElement.prototype.showModal = vi.fn()
+    HTMLDialogElement.prototype.close = vi.fn()
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+  })
+  afterEach(() => { act(() => root.unmount()); host.remove(); vi.clearAllMocks() })
+
+  const render = async (data: object | null, narrow = true) => {
+    if (data) api.context.mockResolvedValue(data)
+    else api.context.mockReturnValue(new Promise(() => {}))
+    await act(async () => {
+      root.render(createElement(ContextPanel, { runId: 'r-1', live: false, narrow }))
+    })
+  }
+  const summary = () => host.querySelector('summary')!
+  const details = () => host.querySelector<HTMLDetailsElement>('.context-panel > details')!
+
+  it('shows the usage in the summary', async () => {
+    await render({ ...context('claude'), used: 52000, limit: 200000 })
+    expect(summary().textContent).toBe('Context · 52k of 200k · 26%')
+    expect(summary().querySelector('[data-high]')).toBeNull()
+  })
+  it('marks 80% or more with the alarm hook', async () => {
+    await render({ ...context('claude'), used: 160000, limit: 200000 })
+    expect(summary().textContent).toBe('Context · 160k of 200k · 80%')
+    expect(summary().querySelector('[data-high]')!.textContent).toBe('80%')
+  })
+  it('says only the tokens without a limit, and only "Context" without a count or data', async () => {
+    await render({ ...context('claude'), used: 52000, limit: null })
+    expect(summary().textContent).toBe('Context · 52k tokens')
+    act(() => root.unmount())
+    root = createRoot(host)
+    await render({ ...context('claude'), used: null, limit: null })
+    expect(summary().textContent).toBe('Context')
+    act(() => root.unmount())
+    root = createRoot(host)
+    await render(null)
+    expect(summary().textContent).toBe('Context')
+  })
+  it('closes on Escape and on a press outside, not on a press inside', async () => {
+    await render(context('claude'))
+    const open = () => act(() => { details().open = true })
+    open()
+    act(() => { host.querySelector('.context-drop')!.dispatchEvent(new Event('pointerdown', { bubbles: true })) })
+    expect(details().open).toBe(true)
+    act(() => { document.body.dispatchEvent(new Event('pointerdown', { bubbles: true })) })
+    expect(details().open).toBe(false)
+    open()
+    act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
+    expect(details().open).toBe(false)
+    // a control that already handled Escape keeps the panel open
+    open()
+    const handled = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    handled.preventDefault()
+    act(() => { document.dispatchEvent(handled) })
+    expect(details().open).toBe(true)
+  })
+  it('keeps the messages dialog when the panel goes from narrow to wide', async () => {
+    api.transcript.mockResolvedValue({ available: true, compactions: 0, chars: 5, earlier: 0, items: [item({})] })
+    await render(context('claude'))
+    await act(async () => { [...host.querySelectorAll('button')].find((b) => b.textContent === 'Show the messages')!.click() })
+    expect(host.querySelector('dialog')).not.toBeNull()
+    await act(async () => { root.render(createElement(ContextPanel, { runId: 'r-1', live: false, narrow: false })) })
+    expect(host.querySelector('dialog')).not.toBeNull()
+    expect(host.querySelector('.context-panel > details')).toBeNull()
+  })
+})
+

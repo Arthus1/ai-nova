@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ContextMessages } from './ContextMessages'
 import { cost, runsApi, tokenCount, windowPercent, WINDOW_HIGH, type RunContext } from '../lib/runs'
 
@@ -10,6 +10,7 @@ export function ContextPanel({ runId, live, narrow }: { runId: string; live: boo
   const [data, setData] = useState<RunContext | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [showing, setShowing] = useState(false)
+  const folded = useRef<HTMLDetailsElement>(null)
 
   useEffect(() => {
     setData(null)
@@ -45,6 +46,27 @@ export function ContextPanel({ runId, live, narrow }: { runId: string; live: boo
     }
   }, [runId, live])
 
+  // folded (narrow): the opened body lies over the thread, so Escape and a tap outside close it. Not while the
+  // messages dialog is up: that one has its own Escape and its clicks are not "outside" the panel.
+  useEffect(() => {
+    const box = folded.current
+    if (!narrow || !box || showing) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || !box.open) return
+      box.open = false
+      box.querySelector('summary')?.focus()
+    }
+    const onPress = (e: Event) => {
+      if (box.open && !box.contains(e.target as Node)) box.open = false
+    }
+    document.addEventListener('keydown', onKey)
+    document.addEventListener('pointerdown', onPress)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.removeEventListener('pointerdown', onPress)
+    }
+  }, [narrow, showing])
+
   const body = (
     <>
       {error && <p className="context-error answer-error" role="status">Could not load the context: {error}</p>}
@@ -54,9 +76,9 @@ export function ContextPanel({ runId, live, narrow }: { runId: string; live: boo
   return (
     <aside className="context-panel" aria-label="Context">
       {narrow ? (
-        <details>
-          <summary>Context</summary>
-          {body}
+        <details ref={folded}>
+          <summary><Glance data={data} /></summary>
+          <div className="context-drop">{body}</div>
         </details>
       ) : (
         <>
@@ -66,6 +88,18 @@ export function ContextPanel({ runId, live, narrow }: { runId: string; live: boo
       )}
       {showing && <ContextMessages runId={runId} onClose={() => setShowing(false)} />}
     </aside>
+  )
+}
+
+/** The folded panel's title: how full the window is, so opening it is often unnecessary. */
+function Glance({ data }: { data: RunContext | null }) {
+  if (!data || data.used == null) return <>Context</>
+  const pct = windowPercent(data.used, data.limit)
+  if (!data.limit || pct == null) return <>Context · {tokenCount(data.used)} tokens</>
+  return (
+    <>
+      Context · {tokenCount(data.used)} of {tokenCount(data.limit)} · <span data-high={pct >= WINDOW_HIGH || undefined}>{pct}%</span>
+    </>
   )
 }
 

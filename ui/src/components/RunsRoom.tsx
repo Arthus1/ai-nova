@@ -4,7 +4,7 @@ import { isFinal, runsApi, sessionMeta, STATUS_WORDS, type Run, type RunnerInfo,
 import { useListResize } from './ListResizer'
 import { NewRunForm } from './NewRunForm'
 import { ProjectsPanel } from './ProjectsPanel'
-import { closeTab, isOpenTab, loadSeen, loadTabs, nextSeen, saveSeen, saveTabs, syncTabs, unreadSessions, type Convo, type Seen, type Tab } from '../lib/runtabs'
+import { addMark, closeTab, forgetMarks, hideSession, isOpenTab, loadHidden, loadPinned, loadSeen, loadTabs, nextSeen, removeMark, saveHidden, savePinned, saveSeen, saveTabs, syncTabs, unreadSessions, type Convo, type Seen, type Tab } from '../lib/runtabs'
 import { RunThread } from './RunThread'
 import { SchedulesPanel } from './SchedulesPanel'
 import { WorkspaceTree } from './WorkspaceTree'
@@ -136,6 +136,11 @@ export function RunsRoom({ runs, runner, ollamaModels, llamacppModels, openId, o
       const done = await runsApi.cleanup(body)
       setPicked(new Set())
       setGone((now) => new Set([...now, ...done.ids]))
+      if (tabsOn) {
+        // pins and hides of the conversations just deleted (only those on screen can be matched)
+        const deleted = new Set(shownSpaces.flatMap((w) => w.sessions).filter((s) => s.ids.some((id) => done.ids.includes(id))).map((s) => s.session))
+        setMarks((m) => ({ pinned: forgetMarks(m.pinned, deleted), hidden: forgetMarks(m.hidden, deleted) }))
+      }
       if (openId && done.ids.includes(openId)) onOpen(null)
       setCleanNote(
         `Deleted ${done.deleted}.` + (done.kept.length ? ` ${keptNote(done.kept)}` : ''),
@@ -159,6 +164,23 @@ export function RunsRoom({ runs, runner, ollamaModels, llamacppModels, openId, o
   const [openTabs, setOpenTabs] = useState<Tab[]>(() => (tabsOn ? loadTabs() : []))
   const [seen, setSeen] = useState<Seen | null>(() => (tabsOn ? loadSeen() : null))
   const [closed, setClosed] = useState<Set<string>>(new Set())
+  const [pinned, setPinned] = useState<string[]>(() => (tabsOn ? loadPinned() : []))
+  const [hidden, setHidden] = useState<string[]>(() => (tabsOn ? loadHidden() : []))
+  // the ref holds the newest lists: a handler that ran before an await must not write back older ones
+  const marked = useRef({ pinned, hidden })
+  const setMarks = (change: (now: { pinned: string[]; hidden: string[] }) => { pinned: string[]; hidden: string[] }) => {
+    const now = marked.current
+    const next = change(now)
+    marked.current = next
+    if (next.pinned !== now.pinned) {
+      setPinned(next.pinned)
+      savePinned(next.pinned)
+    }
+    if (next.hidden !== now.hidden) {
+      setHidden(next.hidden)
+      saveHidden(next.hidden)
+    }
+  }
   const convos: Convo[] = (spaces ?? []).flatMap((w) => w.sessions).filter((s) => !s.ids.some((id) => gone.has(id)))
   const known: Convo[] = [...convos, ...(found ?? []).filter((s) => !gone.has(s.latest.id)).map((s) => ({ ...s, ids: [s.latest.id] }))]
   const convoOf = (id: string) => known.find((c) => c.ids.includes(id))
@@ -361,6 +383,18 @@ export function RunsRoom({ runs, runner, ollamaModels, llamacppModels, openId, o
             <WorkspaceTree
               workspaces={shownSpaces}
               unread={unread}
+              marks={
+                tabsOn
+                  ? {
+                      pinned,
+                      hidden,
+                      onPin: (session) => setMarks((m) => ({ ...m, pinned: addMark(m.pinned, session) })),
+                      onUnpin: (session) => setMarks((m) => ({ ...m, pinned: removeMark(m.pinned, session) })),
+                      onHide: (session) => setMarks((m) => hideSession(m.pinned, m.hidden, session)),
+                      onShow: (session) => setMarks((m) => ({ ...m, hidden: removeMark(m.hidden, session) })),
+                    }
+                  : undefined
+              }
               openId={openId}
               picking={cleaning}
               picked={picked}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { closeTab, isOpenTab, loadSeen, loadTabs, MAX_TABS, nextSeen, saveSeen, saveTabs, syncTabs, unreadSessions, type Convo, type Tab } from './runtabs'
+import { addMark, arrangeSessions, closeTab, forgetMarks, hideSession, isOpenTab, loadHidden, loadPinned, loadSeen, loadTabs, MAX_MARKS, MAX_TABS, nextSeen, saveHidden, savePinned, saveSeen, saveTabs, syncTabs, removeMark, unreadSessions, type Convo, type Tab } from './runtabs'
 
 const convo = (session: string, status = 'finished', extra: Partial<Convo> = {}): Convo => ({
   session,
@@ -129,5 +129,59 @@ describe('storage', () => {
     expect(loadTabs(broken)).toEqual([])
     expect(() => saveTabs([], broken)).not.toThrow()
     expect(() => saveSeen({}, broken)).not.toThrow()
+  })
+})
+
+describe('pinned and hidden', () => {
+  const rows = ['a', 'b', 'c', 'd'].map((session) => ({ session }))
+  const order = (list: { session: string }[]) => list.map((s) => s.session)
+
+  it('pins in the order pinned and unpins', () => {
+    const pinned = addMark(addMark([], 'c'), 'a')
+    expect(pinned).toEqual(['c', 'a'])
+    expect(addMark(pinned, 'c')).toBe(pinned)
+    expect(removeMark(pinned, 'c')).toEqual(['a'])
+    expect(removeMark(pinned, 'zzz')).toBe(pinned)
+  })
+  it('hiding unpins, showing again removes the entry', () => {
+    const { pinned, hidden } = hideSession(['a', 'b'], [], 'a')
+    expect(pinned).toEqual(['b'])
+    expect(hidden).toEqual(['a'])
+    expect(removeMark(hidden, 'a')).toEqual([])
+  })
+  it('puts pinned first in pin order, keeps the rest, and sets hidden apart', () => {
+    const arranged = arrangeSessions(rows, ['d', 'b', 'gone'], ['c'])
+    expect(order(arranged.pinned)).toEqual(['d', 'b'])
+    expect(order(arranged.rest)).toEqual(['a'])
+    expect(order(arranged.hidden)).toEqual(['c'])
+    // hidden wins when storage holds both
+    expect(order(arrangeSessions(rows, ['c'], ['c']).pinned)).toEqual([])
+  })
+  it('caps each list at 200, dropping the oldest', () => {
+    let list: string[] = []
+    for (let i = 0; i < MAX_MARKS + 5; i++) list = addMark(list, `s${i}`)
+    expect(list).toHaveLength(MAX_MARKS)
+    expect(list[0]).toBe('s5')
+    const big = JSON.stringify(Array.from({ length: 250 }, (_, i) => `s${i}`))
+    expect(loadPinned(store({ 'nova.runTabs.pinned': big }))).toHaveLength(MAX_MARKS)
+  })
+  it('forgets deleted conversations', () => {
+    const list = ['a', 'b']
+    expect(forgetMarks(list, new Set(['b']))).toEqual(['a'])
+    expect(forgetMarks(list, new Set(['x']))).toBe(list)
+  })
+  it('round-trips and ignores bad or foreign storage', () => {
+    const s = store()
+    savePinned(['a', 'b'], s)
+    saveHidden(['c'], s)
+    expect(loadPinned(s)).toEqual(['a', 'b'])
+    expect(loadHidden(s)).toEqual(['c'])
+    expect(loadPinned(store())).toEqual([])
+    expect(loadPinned(store({ 'nova.runTabs.pinned': '{oops' }))).toEqual([])
+    expect(loadHidden(store({ 'nova.runTabs.hidden': '{"a":1}' }))).toEqual([])
+    expect(loadHidden(store({ 'nova.runTabs.hidden': JSON.stringify(['a', 1, null, 'a', {}]) }))).toEqual(['a'])
+    const broken = { getItem: () => { throw new Error('blocked') }, setItem: () => { throw new Error('blocked') } }
+    expect(loadPinned(broken)).toEqual([])
+    expect(() => saveHidden([], broken)).not.toThrow()
   })
 })

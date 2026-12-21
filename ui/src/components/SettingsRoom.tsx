@@ -106,7 +106,7 @@ export function SettingsRoom({ theme, menu, runContext, runReview, runTabs, onTh
         <button type="button" role="switch" aria-checked={runTabs} className="quiet" onClick={() => onRunTabs(!runTabs)}>
           Conversation tabs {runTabs ? 'on' : 'off'}
         </button>
-        <p>The conversations you opened stay as tabs above the thread, and a dot marks a conversation that finished since you last looked.</p>
+        <p>The conversations you opened stay as tabs above the thread, and a dot marks a conversation that finished since you last looked. In the list on the left you can pin a conversation to the top of its workspace or hide it in a folded group.</p>
       </section>
 
       <VoiceGroup />

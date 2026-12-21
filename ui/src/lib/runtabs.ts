@@ -116,3 +116,48 @@ export function unreadSessions(seen: Seen | null, convos: Convo[], openId: strin
   }
   return out
 }
+
+// Pinned and hidden conversations in the workspace tree (part of the same switch). Both are lists of session
+// ids kept in this browser; pinned ones are in the order they were pinned.
+
+const PINNED_KEY = 'nova.runTabs.pinned'
+const HIDDEN_KEY = 'nova.runTabs.hidden'
+/** A workspace loads only its newest conversations, so entries outlive what is on screen: the oldest go past this. */
+export const MAX_MARKS = 200
+
+const loadList = (key: string, storage: Storage | undefined): string[] => {
+  const saved = read(key, storage)
+  if (!Array.isArray(saved)) return []
+  return [...new Set(saved.filter((s): s is string => typeof s === 'string'))].slice(-MAX_MARKS)
+}
+
+export const loadPinned = (storage: Storage | undefined = defaultStorage()) => loadList(PINNED_KEY, storage)
+export const loadHidden = (storage: Storage | undefined = defaultStorage()) => loadList(HIDDEN_KEY, storage)
+export const savePinned = (list: string[], storage: Storage | undefined = defaultStorage()) => write(PINNED_KEY, list, storage)
+export const saveHidden = (list: string[], storage: Storage | undefined = defaultStorage()) => write(HIDDEN_KEY, list, storage)
+
+/** Adds `session` last (the newest pin comes last); the oldest entries go past the cap. A list already holding it is returned as is. */
+export const addMark = (list: string[], session: string): string[] =>
+  list.includes(session) ? list : [...list, session].slice(-MAX_MARKS)
+
+export const removeMark = (list: string[], session: string): string[] =>
+  list.includes(session) ? list.filter((s) => s !== session) : list
+
+/** Hiding a pinned conversation unpins it. */
+export const hideSession = (pinned: string[], hidden: string[], session: string) => ({
+  pinned: removeMark(pinned, session),
+  hidden: addMark(hidden, session),
+})
+
+/** Entries for conversations that were deleted (`sessions`). Returns `list` itself when nothing goes. */
+export const forgetMarks = (list: string[], sessions: Set<string>): string[] =>
+  list.some((s) => sessions.has(s)) ? list.filter((s) => !sessions.has(s)) : list
+
+/** A workspace's conversations: pinned first in pin order, the rest as they came, and the hidden ones apart (hidden wins over pinned). */
+export function arrangeSessions<T extends { session: string }>(sessions: T[], pinned: string[], hidden: string[]) {
+  const hide = new Set(hidden)
+  const shown = sessions.filter((s) => !hide.has(s.session))
+  const rank = (s: T) => pinned.indexOf(s.session)
+  const pins = shown.filter((s) => rank(s) >= 0).sort((a, b) => rank(a) - rank(b))
+  return { pinned: pins, rest: shown.filter((s) => rank(s) < 0), hidden: sessions.filter((s) => hide.has(s.session)) }
+}
