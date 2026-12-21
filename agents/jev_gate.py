@@ -279,21 +279,24 @@ def reason_for(a: dict) -> str:
 # $HOME, $NOVA_DATA_DIR) or relative to where the command runs: the hook's folder, followed through every cd and
 # pushd in the command. A scratch copy elsewhere (/tmp/…/nova.db) is not live and goes to Jev like any command.
 _LIVE_DBS = ("runs.db", "memory.db", "nova.db")
-# statements and sqlite3 dot-commands that change a database; string literals are left out before this is matched
-_SQL_WRITE = re.compile(r"\b(DELETE|DROP|UPDATE|INSERT|ALTER|REPLACE\s+INTO|TRUNCATE|VACUUM|CREATE|REINDEX)\b"
-                        r"|\bPRAGMA\s+[\w.]+\s*=|(?:^|[\s;])\.(?:import|read|restore|load|shell|system|recover)\b",
-                        re.IGNORECASE)
-_LITERAL = re.compile(r"'[^']*'")
-_OPERATORS = {";", "&&", "||", "|", "&", "(", ")", "\n"}
-_PREFIXES = {"sudo", "env", "command", "exec", "nice", "nohup", "time", "timeout", "stdbuf", "ionice"}
-_OPT_WITH_ARG = {"-cmd", "-init", "-separator", "-newline", "-nullvalue", "-escape"}
-_PY_CONNECT = re.compile(r"""sqlite3\.connect\(\s*(?:f|r)?(['"])([^'"\n]{1,4096})\1""")
+# Read the whole command and over-approximate rather than parse the shell: loops, bash -c, xargs, comments and
+# quoting cannot hide a write this way. A read that mentions a write word is refused too; -readonly (or a
+# file:…?mode=ro name) is the way to read.
+_SQL_WRITE = re.compile(
+    r"\b(DELETE|DROP|UPDATE|INSERT|ALTER|REPLACE|TRUNCATE|VACUUM|CREATE|REINDEX|ANALYZE)\b"
+    r"|\bPRAGMA\s+[\w.]+\s*[=(]|(?<![\w/])\.(?:import|read|restore|load|shell|system|recover)\b"
+    r"|executescript\s*\(|\.commit\s*\(", re.IGNORECASE)
+_REDIRECT = re.compile(r"<(?!\s*/dev/null\b)(?!\()")  # SQL from a file, a here-document or a here-string
+_CD = re.compile(r"""(?:^|[\s;&|(){}'"!`])(?:cd|pushd)(?:\s+-[-\w@]*)*(?:\s+('[^']*'|"[^"]*"|[^\s;&|)'"`]+))?""")
+_NAME_END = re.compile(r"(?:runs|memory|nova)\.db(?![\w.-])")
+_NAME_STOP = set(" \t\n'\"();|&<>=,`")
+_BACKUP = re.compile(r"""\.(?:backup|clone|save)\s+(?:\S+\s+)?['"]?([^\s'";|&]+)""", re.IGNORECASE)
 
 
 def _expand(word: str, base: str) -> str:
-    """A folder or file word as an absolute path: ~ / $HOME / $NOVA_DATA_DIR expanded, a relative one joined to base
-    ("" when that is unknown). A file: URI is its path."""
-    word = word.removeprefix("file:").split("?")[0]
+    """A folder or file word as an absolute path: quotes off, ~ / $HOME / $NOVA_DATA_DIR expanded, a relative one
+    joined to base ("" when that is unknown). A file: URI is its path."""
+    word = word.strip("\"'").removeprefix("file:").split("?")[0]
     data = str(nova_settings.data_dir())
     for var in ("${NOVA_DATA_DIR}", "$NOVA_DATA_DIR"):
         if word == var or word.startswith(var + "/"):
@@ -308,125 +311,85 @@ def _expand(word: str, base: str) -> str:
     return os.path.normpath(word)
 
 
-def _tokens(command: str) -> list[str]:
-    """Shell words and operators; quoted text stays one word, so an | or ; inside SQL is not an operator."""
-    lex = shlex.shlex(command.replace("\n", " ; "), posix=True, punctuation_chars=";&|()<>")
-    lex.whitespace_split = True
+def _folders(command: str, cwd: str) -> list[str]:
+    """Every folder the command could run a step in: the hook's, the home folder, and each cd / pushd target
+    taken from each of those (a cd in a subshell, a failed cd or a bash -c string may or may not apply)."""
+    folders = [f for f in (cwd, str(Path.home())) if f]
+    for n, m in enumerate(_CD.finditer(command)):
+        target = m.group(1) or "~"
+        if n >= 64 or target == "-":  # a real command has a handful; this bounds the work
+            continue
+        for base in list(folders):
+            spot = _expand(target, base)
+            if spot and spot not in folders and len(folders) < 64:
+                folders.append(spot)
+    return folders
+
+
+def _names(command: str) -> list[str]:
+    """Every word that ends in runs.db, memory.db or nova.db (a file: URI's ?… left on)."""
+    names = []
+    for m in _NAME_END.finditer(command):
+        start = m.start()
+        while start > 0 and command[start - 1] not in _NAME_STOP and m.start() - start < 4096:
+            start -= 1
+        end = m.end()
+        if command[end:end + 1] == "?":
+            while end < len(command) and command[end] not in _NAME_STOP:
+                end += 1
+        names.append(command[start:end])
+    return names
+
+
+def _readonly_calls(command: str) -> bool:
+    """Every sqlite3 program call in the command has -readonly as an option of its own (not inside quoted SQL)."""
+    lex = shlex.shlex(command, posix=True, punctuation_chars=";&|()<>")
+    lex.whitespace_split, lex.commenters = True, ""
     try:
-        return list(lex)
-    except ValueError:  # an unterminated quote: plain words are the best there is
-        return command.split()
-
-
-def _calls(command: str) -> list[tuple[list[str], bool]]:
-    """Each simple command's words, and whether its input comes from a pipe."""
-    calls, words, last, groups = [], [], "", []  # groups: per open ( whether a pipe feeds it
-    for tok in _tokens(command):
-        if tok in _OPERATORS or (set(tok) <= set(";&|()") and tok):
-            if words:
-                calls.append((words, last == "|" or any(groups)))
-            if tok == "(":
-                groups.append(last == "|")
-            elif tok == ")" and groups:
-                groups.pop()
-            words, last = [], tok
-        else:
-            words.append(tok)
-    if words:
-        calls.append((words, last == "|" or any(groups)))
-    return calls
-
-
-def _program(words: list[str]) -> list[str]:
-    """The words from the program on: VAR=value and sudo / env / timeout 5 … in front are skipped."""
-    i = 0
-    while i < len(words):
-        w = words[i]
-        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w) or (w.startswith("-") and i > 0):
-            i += 1
-        elif os.path.basename(w) in _PREFIXES:
-            i += 1
-            if os.path.basename(w) == "timeout" and i < len(words) and re.match(r"^[0-9.]+[smhd]?$", words[i]):
-                i += 1
-        else:
-            break
-    return words[i:]
-
-
-def _sqlite_writes_live(words: list[str], piped: bool, here: str, live: set[str]) -> bool:
-    """One sqlite3 call: does it write one of the live files?"""
-    args, sql, i, readonly = words[1:], [], 0, False
-    db = None
-    while i < len(args):
-        a = args[i]
-        if a in ("<", "<<", "<<<"):
-            if not (a == "<" and i + 1 < len(args) and args[i + 1] == "/dev/null"):
-                sql.append("<stdin>")  # SQL from a file, a here-document or a string on stdin
-            i += 2
-            continue
-        if a.isdigit() and i + 1 < len(args) and args[i + 1][:1] in "<>":
-            i += 1  # the file descriptor of a redirect (2>&1, 2>/dev/null)
-            continue
-        if a[:1] == ">" or a in ("&>", "&>>"):
-            i += 2  # an output redirect and its target
-            continue
-        if db is None and a.startswith("-"):
-            readonly |= a in ("-readonly", "--readonly")
-            if a in _OPT_WITH_ARG and i + 1 < len(args):
-                sql.append(args[i + 1])
-                i += 1
-        elif db is None:
-            db = a
-        else:
-            sql.append(a)
-        i += 1
-    if readonly:
+        words = list(lex)
+    except ValueError:
         return False
-    given = [x for x in sql if x != "<stdin>"]
-    text = " ".join(given)
-    from_stdin = not given and (piped or "<stdin>" in sql)  # SQL on the command line means stdin is not read
-    writes = bool(_SQL_WRITE.search(_LITERAL.sub("''", text))) or from_stdin
-    names = [db] if db else []
-    names += [w.strip("'\"(),;") for w in re.split(r"[\s=]+", text) if w.strip("'\"(),;").endswith(_LIVE_DBS)]
-    hit = {_expand(n, here) for n in names} & live
-    if not hit:
-        return False
-    if writes:
-        return True
-    # .backup / .clone / VACUUM INTO name the file they write: live as a destination is a write
-    return bool(re.search(r"\.(?:backup|clone|save)\b|\bVACUUM\b", text, re.IGNORECASE)) and any(
-        _expand(n, here) in live for n in names[1:])
+    calls = sum(os.path.basename(w) == "sqlite3" for w in words)
+    return calls > 0 and calls == sum(w in ("-readonly", "--readonly") for w in words) and "connect(" not in command
 
 
 def _live_db_write(command: str, cwd: str) -> bool:
+    if "sqlite3" not in command:
+        return False
     data = os.path.normpath(str(nova_settings.data_dir()))
     live = {os.path.join(data, name) for name in _LIVE_DBS}
-    here, seen = cwd, ([cwd] if cwd else [])
-    for words, piped in _calls(command):
-        prog = _program(words)
-        if not prog:
-            continue
-        name = os.path.basename(prog[0])
-        if name in ("cd", "pushd"):
-            target = next((w for w in prog[1:] if not w.startswith("-") or w == "-"), "~")
-            here = _expand(target, here) if target != "-" else ""
-            if here:
-                seen.append(here)
-        elif name == "sqlite3" and _sqlite_writes_live(prog, piped, here, live):
-            return True
-    # Python's module: a literal path in sqlite3.connect(…) and a write anywhere in the command
-    for m in _PY_CONNECT.finditer(command):
-        spots = {_expand(m.group(2), f) for f in (seen or [""])}
-        if spots & live and _SQL_WRITE.search(command):  # in Python the SQL is itself a string literal
-            return True
-    return False
+    folders = _folders(command, cwd)
+
+    def is_live(name: str) -> bool:
+        spots = [_expand(name, "")] if name.strip("'\"").removeprefix("file:").startswith(("/", "~", "$")) \
+            else [_expand(name, f) for f in folders]
+        return bool(live & set(spots))
+
+    refs = [n for n in _names(command) if is_live(n)]
+    if not refs:
+        return False
+    if all(re.search(r"[?&](?:mode=ro|immutable=1)\b", n) for n in refs):
+        return False  # opened read-only by its URI
+    if _readonly_calls(command):
+        return False
+    if _SQL_WRITE.search(command) or _REDIRECT.search(command):
+        return True
+    # SQL from a pipe: a sqlite3 call after a | that names a live file (a dump piped out of one into a copy is a read)
+    if any("sqlite3" in part and any(is_live(n) for n in _names(part)) for part in re.split(r"\|+", command)[1:]):
+        return True
+    # .backup / .clone / .save write the file they name: a live destination is a write (a backup of it is not)
+    return any(is_live(m.group(1)) for m in _BACKUP.finditer(command))
 
 
 def local_deny(command: str, cwd: str = "") -> str:
-    """A reason when a fixed rule forbids the command, else ""."""
-    if _live_db_write(command, cwd):
+    """A reason when a fixed rule forbids the command, else "". Never raises: a rule that fails leaves it to Jev."""
+    try:
+        live_write = _live_db_write(command, cwd)
+    except Exception:  # noqa: BLE001 - the hook must answer
+        live_write = False
+    if live_write:
         return ("raw SQL write to a live NOVA database (use NOVA's API instead; memory facts go through "
-                "memory_delete / memory_batch: raw deletes leave stale search-index rows)")
+                "memory_delete / memory_batch: raw deletes leave stale search-index rows; to read, use sqlite3 -readonly)")
     return ""
 
 

@@ -258,13 +258,16 @@ after the main agent's last turn, is switched off in runs. NOVA shows the steps 
   and lists every connection it opened and what needs the network.
 - Skills are scanned before anything is written, and agents write them only through NOVA's `skill_*` tools.
 - The command check in your coding agents' hooks (Jev `gate`) decides a few commands by fixed rules before Jev
-  sees them. A raw SQL write to NOVA's live `runs.db`, `memory.db` or `nova.db` through `sqlite3` is refused:
-  the database named by its path (absolute, `~`, `$HOME`, `$NOVA_DATA_DIR`) or relative to where the command runs
-  (the hook's folder, followed through each `cd` and `pushd`, also behind `sudo`, `env` or `timeout`), when the
-  call writes: a write statement, a `PRAGMA … =`, a dot-command such as `.import`, `.read` or `.restore`, a
-  `.backup` into the live file, or SQL from stdin or a pipe. Reads, `-readonly` and a scratch copy elsewhere go to
-  Jev. It reads the command line, so a name in a variable, a glob or a script it runs is not seen: it is a guard
-  against mistakes, not a sandbox. Let through: one plain `git push`, and `gh release create` for a
+  sees them. A raw SQL write to NOVA's live `runs.db`, `memory.db` or `nova.db` is refused. The rule reads the
+  whole command rather than parsing it, so loops, `bash -c`, `xargs`, comments and quoting do not hide anything:
+  a command that uses `sqlite3` (the program or Python's module), names one of those files (by its path with `~`,
+  `$HOME` or `$NOVA_DATA_DIR`, or relative to any folder the command may be in: the hook's, the home folder, or a
+  `cd` / `pushd` target) and shows any sign of a write (a write statement, a `PRAGMA` that sets a value, a dot-command such as
+  `.import` or `.restore`, SQL from a redirect or a pipe, `.backup` into the live file) is refused. Reading needs `sqlite3
+  -readonly` on every call (or a `file:…?mode=ro` name); without it, a read that mentions a write word is refused
+  too. A backup with `.backup` out of a live file and a scratch copy elsewhere go to Jev. A name in a variable or a
+  glob, or a script the command runs, is not seen: it is a guard against mistakes, not a sandbox.
+  Let through: one plain `git push`, and `gh release create` for a
   tag already on the remote (`--verify-tag`), to the current folder's own repo, with no attached files and notes
   from one `.md` file under `/tmp` or, from inside a git repo or a temp folder, a relative path.
 - Voice: the microphone is read only while Voice is on, text without the wake phrase is dropped, and audio

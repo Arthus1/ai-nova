@@ -159,7 +159,8 @@ def test_gate_fixed_rule_blocks_raw_sql_writes_to_live_db(monkeypatch):
     assert out["hookSpecificOutput"]["permissionDecision"] == "deny" and ask.calls == []
     assert jev_gate.local_deny(f"sqlite3 {db} \"update runs set status='x'\"")
     assert not jev_gate.local_deny(f"sqlite3 -readonly {db} 'select count(*) from runs'")
-    assert not jev_gate.local_deny(f"sqlite3 {db} 'SELECT id FROM runs' | grep DELETE")
+    assert not jev_gate.local_deny(f"sqlite3 -readonly {db} 'SELECT id FROM runs' | grep DELETE")
+    assert jev_gate.local_deny(f"sqlite3 {db} 'SELECT id FROM runs' | grep DELETE")  # a write word without -readonly
     assert jev_gate.local_deny(f"python3 -c \"import sqlite3; sqlite3.connect('{live}/nova.db').execute('update runs set status=1')\"")
     # a scratch copy elsewhere is not live: the two commands a QA agent was wrongly stopped on
     assert not jev_gate.local_deny("sqlite3 /tmp/nova-qa-r3878d9/data/nova.db \"update runs set status='finished'\"")
@@ -223,7 +224,7 @@ def test_gate_fixed_rule_follows_the_folder_and_any_order_of_the_sql(monkeypatch
                      (f"sqlite3 /tmp/x.db \"attach '{data}/memory.db' as m; delete from m.facts\"", "/tmp")):
         assert jev_gate.local_deny(cmd, cwd), cmd
     # reads, other folders and scratch copies stay with Jev
-    for cmd, cwd in (("sqlite3 runs.db 'SELECT id FROM runs' | grep DELETE", str(data)),
+    for cmd, cwd in (("sqlite3 -readonly runs.db 'SELECT id FROM runs' | grep DELETE", str(data)),
                      ("sqlite3 -readonly runs.db < query.sql", str(data)),
                      ("pushd /tmp/qa && sqlite3 runs.db 'DELETE FROM runs'", str(tmp_path)),
                      ("sqlite3 ../runs.db 'DELETE FROM runs'", str(data)),
@@ -443,16 +444,38 @@ def test_gate_fixed_rule_reads_the_shell_not_the_sql(monkeypatch, tmp_path):
                      (f"sqlite3 {d}/runs.db 'PRAGMA user_version=3'", "/tmp"), (f"sqlite3 {d}/runs.db '.shell rm x'", "/tmp"),
                      (f"sqlite3 file:{d}/runs.db 'delete from x'", "/tmp")):
         assert jev_gate.local_deny(cmd, cwd), cmd
-    for cmd, cwd in ((f"sqlite3 {d}/runs.db \"select * from runs where kind='update'\"", "/tmp"),
-                     (f"sqlite3 {d}/runs.db \"select replace(a,'x','y') from t\"", "/tmp"),
+    for cmd, cwd in ((f"sqlite3 -readonly {d}/runs.db \"select * from runs where kind='update'\"", "/tmp"),
+                     (f"sqlite3 -readonly {d}/runs.db \"select replace(a,'x','y') from t\"", "/tmp"),
                      (f"sqlite3 {d}/runs.db 'select 1' < /dev/null", "/tmp"),
                      (f"sqlite3 {d}/runs.db '.dump' | sqlite3 /tmp/copy.db", "/tmp"),
-                     (f"sqlite3 {d}/runs.db 'select 1' && git commit -m 'delete stuff'", "/tmp"),
-                     (f"sqlite3 {d}/runs.db '.backup /tmp/b.db'", "/tmp"),
-                     ("cd /tmp/scratch && sqlite3 runs.db 'delete from x'", d),
+                     (f"sqlite3 -readonly {d}/runs.db 'select 1' && git commit -m 'delete stuff'", "/tmp"),
+                     (f"sqlite3 {d}/runs.db '.backup /tmp/b.db'", "/tmp"),  # the backup skill's own shape
+                     (f"sqlite3 \"file:{d}/nova.db?mode=ro\" 'select count(*) from runs'", "/tmp"),
                      (f"sqlite3 {d}/runs.db.bak 'delete from x'", "/tmp"),
                      ("sqlite3 'unterminated", d)):
         assert not jev_gate.local_deny(cmd, cwd), cmd
+    # over-approximated on purpose: a read that mentions a write word, or a cd that may not apply, needs -readonly
+    for cmd, cwd in ((f"sqlite3 {d}/runs.db \"select * from runs where kind='update'\"", "/tmp"),
+                     ("cd /tmp/scratch && sqlite3 runs.db 'delete from x'", d)):
+        assert jev_gate.local_deny(cmd, cwd), cmd
+    # third review: comments, wrappers, loops, -c strings and the writes that still escaped
+    for cmd, cwd in ((f"# clean up\nsqlite3 {d}/runs.db 'DELETE FROM x'", "/tmp"),
+                     (f"echo a#b; sqlite3 {d}/runs.db 'DELETE FROM x'", "/tmp"),
+                     (f"sudo -u root sqlite3 {d}/runs.db 'DELETE FROM x'", "/tmp"),
+                     (f"nice -n 10 sqlite3 {d}/runs.db 'DELETE FROM x'", "/tmp"),
+                     (f"timeout -k 5 10 sqlite3 {d}/runs.db 'DELETE FROM x'", "/tmp"),
+                     (f"for t in a b; do sqlite3 {d}/runs.db \"delete from $t\"; done", "/tmp"),
+                     (f"{{ sqlite3 {d}/runs.db 'DELETE FROM x'; }}", "/tmp"),
+                     (f"bash -c 'cd {d} && sqlite3 runs.db \"DELETE FROM x\"'", "/tmp"),
+                     (f"echo x | xargs sqlite3 {d}/runs.db 'DELETE FROM x'", "/tmp"),
+                     (f"sqlite3 {d}/runs.db 'PRAGMA user_version(3)'", "/tmp"), (f"sqlite3 {d}/runs.db 'ANALYZE'", "/tmp"),
+                     (f"sqlite3 /tmp/a.db \"attach 'file:{d}/runs.db?mode=rw' as r; delete from r.t\"", "/tmp"),
+                     ("(cd /tmp); sqlite3 runs.db 'DELETE FROM x'", d),
+                     ("cd /nonexistent || true; sqlite3 runs.db 'DELETE FROM x'", d),
+                     (f"sqlite3 -readonly /tmp/a.db 'select 1'; sqlite3 {d}/runs.db 'delete from x'", "/tmp"),
+                     (f"cat fix.sql | sqlite3 {d}/runs.db", "/tmp"),
+                     (f"python3 -c \"import sqlite3,os; c=sqlite3.connect(os.path.expanduser('~/.local/share/nova/runs.db')); c.executescript(open('x').read())\"", "/tmp")):
+        assert jev_gate.local_deny(cmd, cwd), cmd
     started = time.monotonic()  # a long argument stays fast (the earlier pattern backtracked: ~3 s for 40 KB)
     jev_gate.local_deny("sqlite3 " + "a/" * 20000 + "runs.db 'delete'", d)
     assert time.monotonic() - started < 0.5
