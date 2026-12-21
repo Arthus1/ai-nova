@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { skillsLabel, type PickSkill } from '../lib/skillpick'
-import { backendOptions, cost, followUpChoice, isFinal, lastChoice, lastRunActions, modelsFor, runsApi, threadCost, type Run, type RunnerInfo, type Thread, type Workspace } from '../lib/runs'
+import { backendOptions, cost, followUpChoice, isFinal, lastChoice, splitIsNarrow, lastRunActions, modelsFor, runsApi, threadCost, type Run, type RunnerInfo, type Thread, type Workspace } from '../lib/runs'
 import { AttachButton, AttachList, useAttachments } from './Attachments'
+import { ContextPanel } from './ContextPanel'
 import { ChangesSection } from './ChangesSection'
 import { RunTurn } from './RunTurn'
 import { ReplyField } from './ReplyField'
@@ -14,12 +15,13 @@ type Props = {
   workspaces: Workspace[]
   onOpen(id: string): void
   onChanged(): void
+  contextPanel?: boolean
 }
 
 const FOLLOW_PX = 80
 
 /** One conversation as one thread: every run oldest first, and one bar at the bottom that acts on the last. */
-export function RunThread({ runId, runner, ollamaModels, llamacppModels, workspaces, onOpen, onChanged }: Props) {
+export function RunThread({ runId, runner, ollamaModels, llamacppModels, workspaces, onOpen, onChanged, contextPanel = false }: Props) {
   const [thread, setThread] = useState<Thread | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [text, setText] = useState('')
@@ -35,6 +37,8 @@ export function RunThread({ runId, runner, ollamaModels, llamacppModels, workspa
   const columnRef = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const lastTop = useRef(0)
+  const splitRef = useRef<HTMLDivElement>(null)
+  const [narrow, setNarrow] = useState(false) // the Context panel folds when the split has too little width
 
   // a run of the thread on screen keeps it shown while it is fetched again; another conversation starts empty
   useEffect(() => {
@@ -75,6 +79,15 @@ export function RunThread({ runId, runner, ollamaModels, llamacppModels, workspa
     observer.observe(column)
     return () => observer.disconnect()
   }, [thread === null]) // attached again when a thread loads
+
+  useEffect(() => {
+    const el = splitRef.current
+    if (!el) return
+    const root = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+    const observer = new ResizeObserver(([entry]) => setNarrow(splitIsNarrow(entry.contentRect.width, root)))
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [contextPanel])
 
   const updateRun = useCallback(
     (run: Run) => setThread((now) => now && { ...now, runs: now.runs.map((r) => (r.id === run.id ? run : r)) }),
@@ -125,7 +138,7 @@ export function RunThread({ runId, runner, ollamaModels, llamacppModels, workspa
   const space = thread ? workspaces.find((w) => w.key === thread.workspace) : undefined
   const changed = thread ? [...thread.runs].reverse().find((r) => r.change_id) : undefined
 
-  return (
+  const article = (
     <article
       className="run-detail run-thread"
       ref={scrollRef}
@@ -274,5 +287,12 @@ export function RunThread({ runId, runner, ollamaModels, llamacppModels, workspa
         </footer>
       )}
     </article>
+  )
+  if (!contextPanel) return article
+  return (
+    <div className="runs-split" ref={splitRef} data-narrow={narrow || undefined}>
+      {article}
+      <ContextPanel runId={runId} live={!!last && !isFinal(last)} narrow={narrow} />
+    </div>
   )
 }

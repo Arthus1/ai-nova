@@ -1,0 +1,128 @@
+import { useEffect, useState, type ReactNode } from 'react'
+import { cost, runsApi, tokenCount, windowPercent, type RunContext } from '../lib/runs'
+
+const POLL_MS = 5000
+const SHADES = ['--gold', '--sky', '--ok', '--alarm', '--spend', '--starlight']
+
+/** How full the agent's context is, the totals, and an estimate of what filled it. `live`: the conversation's last run is not final. */
+export function ContextPanel({ runId, live, narrow }: { runId: string; live: boolean; narrow: boolean }) {
+  const [data, setData] = useState<RunContext | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    setData(null)
+    setError(null)
+  }, [runId])
+
+  // fetched when the run changes, every few seconds while it works, and once more when it ends
+  useEffect(() => {
+    let gone = false
+    let busy = false // a slow answer does not start another request
+    const load = () => {
+      if (busy) return
+      busy = true
+      runsApi.context(runId).then(
+        (next) => {
+          busy = false
+          if (gone) return
+          setData(next)
+          setError(null)
+        },
+        (e: Error) => {
+          busy = false
+          if (!gone) setError(e.message)
+        },
+      )
+    }
+    load()
+    const timer = live ? setInterval(load, POLL_MS) : undefined
+    return () => {
+      gone = true
+      if (timer) clearInterval(timer)
+    }
+  }, [runId, live])
+
+  const body = (
+    <>
+      {error && <p className="context-error answer-error" role="status">Could not load the context: {error}</p>}
+      {data && <ContextBody data={data} />}
+    </>
+  )
+  return (
+    <aside className="context-panel" aria-label="Context">
+      {narrow ? (
+        <details>
+          <summary>Context</summary>
+          {body}
+        </details>
+      ) : (
+        <>
+          <h2>Context</h2>
+          {body}
+        </>
+      )}
+    </aside>
+  )
+}
+
+function ContextBody({ data }: { data: RunContext }) {
+  const pct = windowPercent(data.used, data.limit)
+  const sum = data.parts.reduce((n, p) => n + p.tokens, 0)
+  const share = (tokens: number) => (sum > 0 ? Math.round((tokens / sum) * 100) : 0)
+  const rows: [string, ReactNode][] = [
+    ['Agent', data.backend ?? 'unknown'],
+    ['Model', data.model ?? 'unknown'],
+    ['Messages', data.messages],
+    ['Model turns', data.turns],
+    ['Steps', data.steps],
+    ['Tokens in', <>{tokenCount(data.tokens.input)}{data.tokens.cache_read > 0 && <> (of which {tokenCount(data.tokens.cache_read)} from cache)</>}</>],
+    ['Tokens out', tokenCount(data.tokens.output)],
+  ]
+  if (data.cost_usd != null) rows.push(['Cost', cost(data.cost_usd)])
+  return (
+    <>
+      <section className="context-window">
+        {data.used == null ? (
+          <p>This agent does not report how full its context is.</p>
+        ) : data.limit ? (
+          <>
+            <div className="context-bar" role="meter" aria-label="Context window used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? 0}>
+              <i style={{ width: `${pct}%` }} />
+            </div>
+            <p>{tokenCount(data.used)} of {tokenCount(data.limit)} tokens · {pct}%</p>
+          </>
+        ) : (
+          <p>{tokenCount(data.used)} tokens in the window</p>
+        )}
+      </section>
+      {data.parts.length > 0 && (
+        <section className="context-parts">
+          <h3>What filled it</h3>
+          <div className="context-stack" aria-hidden="true">
+            {data.parts.map((p, i) => (
+              <i key={i} title={p.label} style={{ flexGrow: p.tokens, background: `var(${SHADES[i % SHADES.length]})` }} />
+            ))}
+          </div>
+          <ul>
+            {data.parts.map((p, i) => (
+              <li key={i}>
+                <i aria-hidden="true" style={{ background: `var(${SHADES[i % SHADES.length]})` }} />
+                <span>{p.label}{p.count > 0 && ` ×${p.count}`}</span>
+                <span className="data">~{tokenCount(p.tokens)} · {share(p.tokens)}%</span>
+              </li>
+            ))}
+          </ul>
+          <p className="context-note">Estimated from what NOVA recorded, about 4 characters per token.</p>
+        </section>
+      )}
+      <dl className="context-totals">
+        {rows.map(([name, value]) => (
+          <div key={name}>
+            <dt>{name}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </>
+  )
+}

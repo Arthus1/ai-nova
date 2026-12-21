@@ -872,3 +872,18 @@ def test_fixed_run_routes_are_not_shadowed(env):
     make(db, prompt="wake word")
     assert client.get("/api/runs/sessions", params={"q": "wake"}).json()[0]["title"] == "wake word"
     assert "workspaces" in client.get("/api/runs/workspaces").json()
+
+
+def test_context_of_a_conversation(env):
+    client, db, _ = env
+    first = make(db, prompt="x" * 40)
+    runs.update_run(db, first.id, status="finished", backend="claude", model="m", session_id="s", input_tokens=7)
+    runs.append_event(db, first.id, "usage", {"input": 100, "cache_read": 20, "cache_write": 0, "output": 5})
+    runs.append_event(db, first.id, "usage", {"limit": 1000})
+    r = client.get(f"/api/runs/{first.id}/context")
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+    body = r.json()
+    assert (body["used"], body["limit"], body["model"]) == (120, 1000, "m")
+    assert body["tokens"] == {"input": 7, "output": 0, "cache_read": 20}
+    assert body["parts"][0] == {"label": "Your messages", "tokens": 10, "count": 1}
+    assert client.get("/api/runs/r-000000/context").status_code == 404

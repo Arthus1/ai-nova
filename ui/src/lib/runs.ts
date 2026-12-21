@@ -306,6 +306,38 @@ export function elapsed(startedAt: string | null, finishedAt: string | null, now
   return duration((end - Date.parse(startedAt)) / 1000)
 }
 
+/** What the Context panel shows: the agent's context window, the totals and an estimate of what filled it. */
+export type RunContext = {
+  backend: string | null
+  model: string | null
+  used: number | null
+  limit: number | null
+  tokens: { input: number; output: number; cache_read: number }
+  cost_usd: number | null
+  messages: number
+  turns: number
+  steps: number
+  parts: { label: string; tokens: number; count: number }[]
+}
+
+/** A token count in few characters: 950, 12.3k, 1.2M. */
+export function tokenCount(n: number): string {
+  if (n < 1000) return String(Math.round(n))
+  const tenths = Math.round(n / 100) // in hundreds
+  if (tenths < 10000) return `${(tenths / 10).toFixed(1).replace(/\.0$/, '')}k`
+  return `${(Math.round(n / 100000) / 10).toFixed(1).replace(/\.0$/, '')}M`
+}
+
+/** The thread needs about 27rem beside the 19rem panel; narrower than this the panel folds above it. */
+export const SPLIT_NARROW_REM = 46
+export const splitIsNarrow = (widthPx: number, rootFontPx = 16) => widthPx < SPLIT_NARROW_REM * rootFontPx
+
+/** How much of the window is used, 0 to 100; null without a window or a count. */
+export function windowPercent(used: number | null, limit: number | null): number | null {
+  if (used == null || !limit || limit <= 0) return null
+  return Math.min(100, Math.max(0, Math.round((used / limit) * 100)))
+}
+
 export const cost = (usd: number | null) => (usd == null ? '' : usd === 0 ? 'free' : `$${usd.toFixed(usd < 0.1 ? 3 : 2)}`)
 
 // the core's limits (uploads.py), checked here so a refused file never travels
@@ -352,6 +384,7 @@ export const runsApi = {
   addWorkspace: (path: string) => call<{ workspaces: Workspace[] }>('/api/runs/workspaces', { path }),
   removeWorkspace: (path: string) => call<{ workspaces: Workspace[] }>('/api/runs/workspaces', { path }, 'DELETE'),
   thread: (runId: string) => call<Thread>(`/api/runs/sessions/${runId}`),
+  context: (id: string) => call<RunContext>(`/api/runs/${id}/context`),
   get: (id: string) => call<{ run: Run; events: RunEvent[] }>(`/api/runs/${id}`),
   create: (run: NewRun) => call<Run>('/api/runs', run),
   stop: (id: string) => call<Run>(`/api/runs/${id}/stop`, {}),

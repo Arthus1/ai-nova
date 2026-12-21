@@ -598,6 +598,7 @@ export function App() {
             onChanged={refreshRuns}
             draft={runDraft}
             onDraftTaken={() => setRunDraft(null)}
+            contextPanel={prefs.runContext}
           />
         </main>
       )}
@@ -654,8 +655,10 @@ export function App() {
           <SettingsRoom
             theme={theme.id}
             menu={prefs.menu}
+            runContext={prefs.runContext}
             onTheme={(id) => setPrefs((p) => ({ ...p, theme: id }))}
             onMenu={(menu) => setPrefs((p) => ({ ...p, menu }))}
+            onRunContext={(runContext) => setPrefs((p) => ({ ...p, runContext }))}
           />
         </main>
       )}

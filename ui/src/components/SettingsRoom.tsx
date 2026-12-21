@@ -6,8 +6,10 @@ import { THEMES, type Menu, type Theme } from '../lib/themes'
 type Props = {
   theme: string
   menu: Menu
+  runContext: boolean
   onTheme(id: string): void
   onMenu(menu: Menu): void
+  onRunContext(on: boolean): void
 }
 
 /** A small picture of the theme: its background, a panel, text, the accent and a few graph colours. */
@@ -59,7 +61,7 @@ function ThemeGroup({ title, family, current, onTheme }: { title: string; family
   )
 }
 
-export function SettingsRoom({ theme, menu, onTheme, onMenu }: Props) {
+export function SettingsRoom({ theme, menu, runContext, onTheme, onMenu, onRunContext }: Props) {
   return (
     <div className="settings">
       <header>
@@ -85,6 +87,14 @@ export function SettingsRoom({ theme, menu, onTheme, onMenu }: Props) {
             </button>
           ))}
         </div>
+      </section>
+
+      <section className="settings-group">
+        <h2>Runs</h2>
+        <button type="button" role="switch" aria-checked={runContext} className="quiet" onClick={() => onRunContext(!runContext)}>
+          Context panel {runContext ? 'on' : 'off'}
+        </button>
+        <p>Beside a run it shows how full the agent’s context is, the tokens and cost, and what filled it.</p>
       </section>
 
       <VoiceGroup />

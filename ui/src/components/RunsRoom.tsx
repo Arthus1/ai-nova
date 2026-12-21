@@ -19,9 +19,11 @@ type Props = {
   /** Open the new-run form with this prompt (from Backlog), once. */
   draft?: string | null
   onDraftTaken?(): void
+  /** Show the Context panel beside an open conversation. */
+  contextPanel?: boolean
 }
 
-export function RunsRoom({ runs, runner, ollamaModels, llamacppModels, openId, onOpen, onChanged, draft = null, onDraftTaken }: Props) {
+export function RunsRoom({ runs, runner, ollamaModels, llamacppModels, openId, onOpen, onChanged, draft = null, onDraftTaken, contextPanel = false }: Props) {
   const [creating, setCreating] = useState(draft !== null)
   // a new chat from a workspace's "+" starts in that folder or project
   const [newIn, setNewIn] = useState<{ n: number; workspace?: string; projectId?: string }>({ n: 0 })
@@ -345,7 +347,7 @@ export function RunsRoom({ runs, runner, ollamaModels, llamacppModels, openId, o
             }}
           />
         ) : openId ? (
-          <RunThread runId={openId} runner={runner} ollamaModels={ollamaModels} llamacppModels={llamacppModels} workspaces={spaces ?? []} onOpen={open} onChanged={onChanged} />
+          <RunThread runId={openId} runner={runner} ollamaModels={ollamaModels} llamacppModels={llamacppModels} workspaces={spaces ?? []} onOpen={open} onChanged={onChanged} contextPanel={contextPanel} />
         ) : (
           <div className="run-detail" />
         )}

@@ -39,6 +39,10 @@ class Summary:
 _OPENCODE_TOOL = re.compile(r"^[\w.-]+?_((?:memory|skill|home|kitchen|media)_\w+)$")
 
 
+def _int(value: object) -> int:
+    return max(0, value) if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
 def short_tool(name: str) -> str:
     if name.startswith("mcp__"):
         return name.rsplit("__", 1)[-1]
@@ -65,7 +69,7 @@ def tool_input(args: object) -> str:
         text = json.dumps(args, ensure_ascii=False, indent=1)
     except (TypeError, ValueError):
         text = str(args)
-    return text if len(text) <= INPUT_CHARS else text[:INPUT_CHARS] + "…"
+    return text
 
 
 def result_text(content: object) -> str:
@@ -106,6 +110,7 @@ class StreamParser:
         self._gap = False  # Claude: a new message began, so its words start a new paragraph
         self._background: dict[str, str | None] = {}  # background Agent calls still going -> the call they are in
         self._said: dict[str, str] = {}  # Agent call -> its sub-agent's latest words
+        self._usage_seen: set[str] = set()  # Claude: messages whose usage was already sent
 
     # -- helpers ------------------------------------------------------------
 
@@ -118,15 +123,21 @@ class StreamParser:
         if parent is None:
             self.tool_count += 1
         self._tools[tool_id] = tool
+        full = tool_input(args)
+        text = full if len(full) <= INPUT_CHARS else full[:INPUT_CHARS] + "…"
+        size = {"chars": len(full)} if text != full else {}
         out.append(("tool_start", {"id": tool_id, "tool": tool,
                                    "arg": tool_arg(tool, args if isinstance(args, dict) else {}),
-                                   "input": tool_input(args), **({"parent": parent} if parent else {})}))
+                                   "input": text, **size, **({"parent": parent} if parent else {})}))
 
     def _end(self, tool_id: str, content: object, failed: bool, out: list[Event], parent: str | None = None) -> None:
         tool = self._tools.pop(tool_id, "tool")
         result = result_text(content)
-        result = agent_report(result)[:REPORT_CHARS] if tool in ("Agent", "Task") else result[:RESULT_CHARS]
+        if tool in ("Agent", "Task"):
+            result = agent_report(result)
+        full, result = len(result), result[:REPORT_CHARS if tool in ("Agent", "Task") else RESULT_CHARS]
         out.append(("tool_end", {"id": tool_id, "tool": tool, "ok": not failed, "result": result,
+                                 **({"chars": full} if full > len(result) else {}),
                                  **({"parent": parent} if parent else {})}))
 
     # -- formats ------------------------------------------------------------
@@ -158,6 +169,8 @@ class StreamParser:
             self.input_tokens += int(tokens.get("input") or 0) + int(cache.get("read") or 0) \
                 + int(cache.get("write") or 0)
             self.output_tokens += int(tokens.get("output") or 0)
+            out.append(("usage", {"input": _int(tokens.get("input")), "cache_read": _int(cache.get("read")),
+                                  "cache_write": _int(cache.get("write")), "output": _int(tokens.get("output"))}))
         elif kind == "error":
             err = ev.get("error") or part
             message = None
@@ -348,6 +361,14 @@ class StreamParser:
                 elif block.get("type") == "tool_use":
                     self._start(str(block.get("id")), str(block.get("name") or "tool"),
                                 block.get("input"), out)
+            usage = message.get("usage")
+            mid = message.get("id")
+            if isinstance(usage, dict) and isinstance(mid, str) and mid not in self._usage_seen:
+                self._usage_seen.add(mid)
+                out.append(("usage", {"input": _int(usage.get("input_tokens")),
+                                      "cache_read": _int(usage.get("cache_read_input_tokens")),
+                                      "cache_write": _int(usage.get("cache_creation_input_tokens")),
+                                      "output": _int(usage.get("output_tokens"))}))
         elif kind == "user":
             self._claude_results(ev, out)
         elif kind == "result":
@@ -365,10 +386,23 @@ class StreamParser:
                 "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
             self.output_tokens = int(usage.get("output_tokens") or 0)
             self.final_result = str(ev.get("result") or "")
+            window = self._window(ev.get("modelUsage"))
+            if window:
+                out.append(("usage", {"limit": window}))
             if ev.get("is_error"):
                 self.error = self.final_result or ev.get("subtype") or "the agent reported an error"
             elif ev.get("subtype") not in (None, "success"):
                 self.error = self.final_result or str(ev.get("subtype"))
+
+    def _window(self, usage: object) -> int | None:
+        """The context window of the main model in a result's `modelUsage`."""
+        if not isinstance(usage, dict):
+            return None
+        model = self.model or ""
+        pick = [v for k, v in usage.items() if model and (k.startswith(model) or model.startswith(k))]
+        pick = pick or (list(usage.values()) if len(usage) == 1 else [])
+        window = pick[0].get("contextWindow") if pick and isinstance(pick[0], dict) else None
+        return window if isinstance(window, int) and not isinstance(window, bool) and window > 0 else None
 
     def feed(self, line: str) -> list[Event]:
         line = line.strip()

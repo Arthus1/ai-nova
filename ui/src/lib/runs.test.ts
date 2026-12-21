@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MAX_ATTACH, MAX_ATTACH_BYTES, attachProblem, backendOptions, modelsFor, elapsed, fileSize, needsALook, timelineFrom, toBase64, sessionMeta, isAutomated, isFolded, loadFolded, saveFolded, lastRunActions, lastChoice, followUpChoice, runsApi, whenLabel, conversationMeta, threadCost, type Run, type RunEvent, type RunnerInfo } from './runs'
+import { MAX_ATTACH, MAX_ATTACH_BYTES, attachProblem, backendOptions, modelsFor, elapsed, fileSize, needsALook, timelineFrom, toBase64, sessionMeta, isAutomated, isFolded, loadFolded, saveFolded, lastRunActions, lastChoice, followUpChoice, runsApi, whenLabel, conversationMeta, threadCost, tokenCount, windowPercent, splitIsNarrow, type Run, type RunEvent, type RunnerInfo } from './runs'
 import { clampListWidth, LIST_MIN } from './listWidth'
 
 const ev = (seq: number, kind: string, data: any): RunEvent => ({ seq, at: '2026-11-17T10:00:00Z', kind, data })
@@ -264,5 +264,25 @@ describe('picking the model for the next message', () => {
     await runsApi.resume('r-1', '', { model: 'opus' })
     const bodies = fetchMock.mock.calls.map((c) => JSON.parse((c as unknown as [string, RequestInit])[1].body as string))
     expect(bodies).toEqual([{ text: 'hi' }, { text: 'hi', backend: 'opencode', model: null }, { text: '', model: 'opus' }])
+  })
+})
+
+describe('the context panel numbers', () => {
+  it('writes token counts compactly', () => {
+    expect([0, 950, 1000, 12345, 123400, 999950, 1000000, 1234567].map(tokenCount)).toEqual(['0', '950', '1k', '12.3k', '123.4k', '1M', '1M', '1.2M'])
+  })
+  it('gives the share of the window used, or nothing', () => {
+    expect(windowPercent(123400, 1000000)).toBe(12)
+    expect(windowPercent(2000000, 1000000)).toBe(100)
+    expect(windowPercent(5, null)).toBeNull()
+    expect(windowPercent(null, 100)).toBeNull()
+  })
+  it('folds the panel when the split is narrower than 46rem', () => {
+    expect(splitIsNarrow(735)).toBe(true)
+    expect(splitIsNarrow(736)).toBe(false)
+    expect(splitIsNarrow(900, 20)).toBe(true)
+  })
+  it('leaves usage events out of the timeline', () => {
+    expect(timelineFrom([ev(1, 'usage', { input: 5 }), ev(2, 'usage', { limit: 9 })])).toEqual([])
   })
 })

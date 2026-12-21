@@ -75,12 +75,12 @@ describe('prefs', () => {
     return { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v), data }
   }
   it('default to NOVA and a wide menu', () => {
-    expect(loadPrefs(store())).toEqual({ theme: 'nova', menu: 'wide', menuWidth: 16, rail: 'open' })
+    expect(loadPrefs(store())).toEqual({ theme: 'nova', menu: 'wide', menuWidth: 16, rail: 'open', runContext: false })
   })
   it('come back as saved', () => {
     const s = store()
-    savePrefs({ theme: 'neon-rain', menu: 'icons', menuWidth: 22.5, rail: 'folded' }, s)
-    expect(loadPrefs(s)).toEqual({ theme: 'neon-rain', menu: 'icons', menuWidth: 22.5, rail: 'folded' })
+    savePrefs({ theme: 'neon-rain', menu: 'icons', menuWidth: 22.5, rail: 'folded', runContext: true }, s)
+    expect(loadPrefs(s)).toEqual({ theme: 'neon-rain', menu: 'icons', menuWidth: 22.5, rail: 'folded', runContext: true })
   })
   it('keep the menu width within its limits', () => {
     expect(loadPrefs(store({ 'nova.menuWidth': '80' })).menuWidth).toBe(30)
@@ -89,9 +89,9 @@ describe('prefs', () => {
     expect(clampMenuWidth(19.26)).toBe(19.3)
   })
   it('ignore unknown values and a storage that throws', () => {
-    expect(loadPrefs(store({ 'nova.theme': 'gone', 'nova.menu': 'huge', 'nova.rail': 'sideways' }))).toEqual({ theme: 'nova', menu: 'wide', menuWidth: 16, rail: 'open' })
+    expect(loadPrefs(store({ 'nova.theme': 'gone', 'nova.menu': 'huge', 'nova.rail': 'sideways', 'nova.runContext': 'yes' }))).toEqual({ theme: 'nova', menu: 'wide', menuWidth: 16, rail: 'open', runContext: false })
     const broken = { getItem: () => { throw new Error('blocked') }, setItem: () => { throw new Error('blocked') } }
-    expect(loadPrefs(broken)).toEqual({ theme: 'nova', menu: 'wide', menuWidth: 16, rail: 'open' })
-    expect(() => savePrefs({ theme: 'nova', menu: 'wide', menuWidth: 16, rail: 'open' }, broken)).not.toThrow()
+    expect(loadPrefs(broken)).toEqual({ theme: 'nova', menu: 'wide', menuWidth: 16, rail: 'open', runContext: false })
+    expect(() => savePrefs({ theme: 'nova', menu: 'wide', menuWidth: 16, rail: 'open', runContext: false }, broken)).not.toThrow()
   })
 })

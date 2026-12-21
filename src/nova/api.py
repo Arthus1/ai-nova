@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
-from . import __version__, auth, authapi, backlogapi, commands, connections, homeapi, kitchenapi, memapi, overview, playerapi, projects, runs, runskills, schedules, skillapi, skillscan, system, uploads, usage, voiceapi
+from . import __version__, auth, authapi, backlogapi, commands, connections, homeapi, kitchenapi, memapi, overview, playerapi, projects, runcontext, runs, runskills, schedules, skillapi, skillscan, system, uploads, usage, voiceapi
 from .backends import CHOICES, RunRefused, check_pin, terminal_command, valid_model
 from .chat import skill_names
 from .runner import record_receipt
@@ -676,6 +676,24 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
         every = runs.alerts(db, [r.id for r in thread])
         return JSONResponse({"session": thread[0].id, "workspace": space["key"],
                              "runs": [run_json(r, every) for r in thread]}, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/runs/{run_id}/context")
+    async def run_context(run_id: str):
+        """How full the context of the conversation holding `run_id` is, and what filled it."""
+        def work():
+            """Every event of the conversation is read: off the event loop, on a connection of its own."""
+            own = open_db(cfg.db_path)
+            try:
+                thread = runs.thread(own, run_id)
+                if thread is None:
+                    return None
+                return runcontext.summarise(thread, {r.id: runs.events_after(own, r.id, 0) for r in thread})
+            finally:
+                own.close()
+        found = await asyncio.to_thread(work)
+        if found is None:
+            return _error(404, "no such run")
+        return JSONResponse(found, headers={"Cache-Control": "no-store"})
 
     @app.get("/api/runs")
     async def list_runs():
