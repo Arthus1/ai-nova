@@ -7,6 +7,8 @@ export type ChangeRepo = {
   name: string; role: string; base: string; ahead: number
   files: { path: string; added: number; removed: number }[]
   test: TestResult | null; has_test: boolean
+  /** per run id: the files that one message changed (recorded since the diff review; absent on an older core) */
+  turns?: Record<string, { path: string; added: number; removed: number }[]>
 }
 export type ChangeStatus = {
   id: string; project: string; state: 'open' | 'merged' | 'discarded'; in_place: boolean; repos: ChangeRepo[]
@@ -37,8 +39,9 @@ export const projectsApi = {
     id ? request<Project>('PUT', `/api/projects/${id}`, p) : request<Project>('POST', '/api/projects', p),
   remove: (id: string) => request<void>('DELETE', `/api/projects/${id}`),
   change: (id: string) => request<ChangeStatus>('GET', `/api/changes/${id}`),
-  diff: (id: string, repo: string) =>
-    request<{ text: string; cut: boolean }>('GET', `/api/changes/${id}/diff?repo=${encodeURIComponent(repo)}`),
+  /** the repo's whole diff, or with `run` only what that one message changed */
+  diff: (id: string, repo: string, run?: string) =>
+    request<{ text: string; cut: boolean }>('GET', `/api/changes/${id}/diff?repo=${encodeURIComponent(repo)}${run ? `&run=${encodeURIComponent(run)}` : ''}`),
   merge: (id: string, anyway: boolean) => request<{ merged: string[] }>('POST', `/api/changes/${id}/merge`, { anyway }),
   discard: (id: string) => request<{ state: string }>('POST', `/api/changes/${id}/discard`, {}),
 }

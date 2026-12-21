@@ -599,6 +599,7 @@ export function App() {
             draft={runDraft}
             onDraftTaken={() => setRunDraft(null)}
             contextPanel={prefs.runContext}
+            diffReview={prefs.runReview}
           />
         </main>
       )}
@@ -656,9 +657,11 @@ export function App() {
             theme={theme.id}
             menu={prefs.menu}
             runContext={prefs.runContext}
+            runReview={prefs.runReview}
             onTheme={(id) => setPrefs((p) => ({ ...p, theme: id }))}
             onMenu={(menu) => setPrefs((p) => ({ ...p, menu }))}
             onRunContext={(runContext) => setPrefs((p) => ({ ...p, runContext }))}
+            onRunReview={(runReview) => setPrefs((p) => ({ ...p, runReview }))}
           />
         </main>
       )}

@@ -147,6 +147,13 @@ def test_change_routes(env, two):
     assert {r["name"]: r["ahead"] for r in status["repos"]} == {"cli": 1, "api": 0}
     d = client.get(f"/api/changes/{run['id']}/diff", params={"repo": "cli"}).json()
     assert "+hello" in d["text"] and d["cut"] is False
+    assert client.get(f"/api/changes/{run['id']}/diff", params={"repo": "cli", "run": run["id"]}).status_code == 404
+    change = projects.get_change(db, run["id"])
+    start = {"cli": change.repos["cli"]["start"]}
+    projects.record_turn(db, change, projects.get_project(db, "telemetry"), run["id"], start)
+    assert client.get(f"/api/changes/{run['id']}").json()["repos"][0]["turns"][run["id"]][0]["path"] == "new.txt"
+    d = client.get(f"/api/changes/{run['id']}/diff", params={"repo": "cli", "run": run["id"]}).json()
+    assert "+hello" in d["text"]
     merged = post(client, f"/api/changes/{run['id']}/merge", {"anyway": False})
     assert merged.status_code == 200 and merged.json() == {"merged": ["cli"]}
     assert (Path(cli) / "new.txt").is_file()

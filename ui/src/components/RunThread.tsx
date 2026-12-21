@@ -3,7 +3,10 @@ import { skillsLabel, type PickSkill } from '../lib/skillpick'
 import { backendOptions, cost, followUpChoice, isFinal, lastChoice, splitIsNarrow, lastRunActions, modelsFor, runsApi, threadCost, type Run, type RunnerInfo, type Thread, type Workspace } from '../lib/runs'
 import { AttachButton, AttachList, useAttachments } from './Attachments'
 import { ContextPanel } from './ContextPanel'
-import { ChangesSection } from './ChangesSection'
+import { ChangesSection, TurnChanges } from './ChangesSection'
+import type { Review } from './DiffView'
+import { withComments, type LineComment } from '../lib/diff'
+import type { ChangeStatus } from '../lib/projects'
 import { RunTurn } from './RunTurn'
 import { ReplyField } from './ReplyField'
 
@@ -16,12 +19,14 @@ type Props = {
   onOpen(id: string): void
   onChanged(): void
   contextPanel?: boolean
+  /** Diffs file by file with line comments, and what each message changed. */
+  diffReview?: boolean
 }
 
 const FOLLOW_PX = 80
 
 /** One conversation as one thread: every run oldest first, and one bar at the bottom that acts on the last. */
-export function RunThread({ runId, runner, ollamaModels, llamacppModels, workspaces, onOpen, onChanged, contextPanel = false }: Props) {
+export function RunThread({ runId, runner, ollamaModels, llamacppModels, workspaces, onOpen, onChanged, contextPanel = false, diffReview = false }: Props) {
   const [thread, setThread] = useState<Thread | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [text, setText] = useState('')
@@ -32,6 +37,8 @@ export function RunThread({ runId, runner, ollamaModels, llamacppModels, workspa
   const [chosen, setChosen] = useState<string[]>([])
   const [skills, setSkills] = useState<PickSkill[]>([])
   const files = useAttachments()
+  const [comments, setComments] = useState<LineComment[]>([]) // on lines of the diffs; sent with the next message
+  const [change, setChange] = useState<ChangeStatus | null>(null)
   const [copied, setCopied] = useState<string | null>(null)
   const scrollRef = useRef<HTMLElement>(null)
   const columnRef = useRef<HTMLDivElement>(null)
@@ -63,6 +70,10 @@ export function RunThread({ runId, runner, ollamaModels, llamacppModels, workspa
       gone = true
     }
   }, [runId])
+
+  // comments belong to one conversation
+  const firstId = thread?.runs[0]?.id
+  useEffect(() => setComments([]), [firstId])
 
   useEffect(() => {
     runsApi.runSkills().then(setSkills, () => setSkills([]))
@@ -137,6 +148,12 @@ export function RunThread({ runId, runner, ollamaModels, llamacppModels, workspa
   const total = thread ? threadCost(thread.runs) : null
   const space = thread ? workspaces.find((w) => w.key === thread.workspace) : undefined
   const changed = thread ? [...thread.runs].reverse().find((r) => r.change_id) : undefined
+  const review: Review | undefined = diffReview ? {
+    comments,
+    add: writable ? (c) => setComments((all) => [...all, c]) : undefined,
+    remove: (c) => setComments((all) => all.filter((x) => x !== c)),
+  } : undefined
+  const perMessage = review && thread && thread.runs.length > 1 // one message alone is the whole change, shown below
 
   const article = (
     <article
@@ -170,8 +187,12 @@ export function RunThread({ runId, runner, ollamaModels, llamacppModels, workspa
       )}
 
       <div className="thread-turns" ref={columnRef}>
-        {thread?.runs.map((run) => <RunTurn key={run.id} run={run} last={run.id === last?.id} onRun={updateRun} />)}
-        {changed?.change_id && <ChangesSection key={changed.change_id} changeId={changed.change_id} runActive={!isFinal(changed)} />}
+        {thread?.runs.map((run) => (
+          <RunTurn key={run.id} run={run} last={run.id === last?.id} onRun={updateRun}
+            after={perMessage && run.change_id && change?.id === run.change_id
+              ? <TurnChanges changeId={run.change_id} runId={run.id} repos={change.repos} review={review} /> : undefined} />
+        ))}
+        {changed?.change_id && <ChangesSection key={changed.change_id} changeId={changed.change_id} runActive={!isFinal(changed)} review={review} onStatus={setChange} />}
       </div>
 
       {error && <p className="answer-error">{error}</p>}
@@ -213,6 +234,12 @@ export function RunThread({ runId, runner, ollamaModels, llamacppModels, workspa
               </details>
           )}
           {writable && <AttachList files={files.files} remove={files.remove} />}
+          {writable && comments.length > 0 && (
+            <p className="run-note thread-comments">
+              {comments.length} {comments.length === 1 ? 'comment' : 'comments'} on the changes {comments.length === 1 ? 'goes' : 'go'} with your next message.{' '}
+              <button type="button" className="quiet" onClick={() => setComments([])}>Remove {comments.length === 1 ? 'it' : 'them'}</button>
+            </p>
+          )}
           <div className="run-actions">
             {(actions.reply || actions.resume) && (
               <form
@@ -221,12 +248,13 @@ export function RunThread({ runId, runner, ollamaModels, llamacppModels, workspa
                 onSubmit={(event) => {
                   event.preventDefault()
                   const words = text.trim()
-                  if (files.uploading || (actions.reply && !words && !chosen.length && !files.ids.length)) return
+                  if (files.uploading || (actions.reply && !words && !chosen.length && !files.ids.length && !comments.length)) return
                   const instead = chosen.length > 1 ? 'Do what the skills describe.' : chosen.length ? 'Do what the skill describes.' : 'See the attached files.'
-                  const sent = actions.reply && !words ? instead : words
+                  const sent = withComments(actions.reply && !words && !comments.length ? instead : words, comments)
                   act(() => (actions.reply ? runsApi.reply(last.id, sent, choice) : runsApi.resume(last.id, sent, choice)), true).then((ok) => {
                     if (ok) {
                       setText('')
+                      setComments([])
                       setChosen([])
                       files.clear()
                       setPickedMode(null)
@@ -246,7 +274,7 @@ export function RunThread({ runId, runner, ollamaModels, llamacppModels, workspa
                   onText={setText}
                   onChosen={setChosen}
                 />
-                <button type="submit" className="composer-send" disabled={busy || files.uploading || (actions.reply && !text.trim() && !chosen.length && !files.ids.length)}>
+                <button type="submit" className="composer-send" disabled={busy || files.uploading || (actions.reply && !text.trim() && !chosen.length && !files.ids.length && !comments.length)}>
                   {files.uploading ? 'Uploading…' : actions.reply ? 'Send' : 'Resume'}
                 </button>
               </form>

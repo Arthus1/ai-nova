@@ -7,9 +7,11 @@ type Props = {
   theme: string
   menu: Menu
   runContext: boolean
+  runReview: boolean
   onTheme(id: string): void
   onMenu(menu: Menu): void
   onRunContext(on: boolean): void
+  onRunReview(on: boolean): void
 }
 
 /** A small picture of the theme: its background, a panel, text, the accent and a few graph colours. */
@@ -61,7 +63,7 @@ function ThemeGroup({ title, family, current, onTheme }: { title: string; family
   )
 }
 
-export function SettingsRoom({ theme, menu, runContext, onTheme, onMenu, onRunContext }: Props) {
+export function SettingsRoom({ theme, menu, runContext, runReview, onTheme, onMenu, onRunContext, onRunReview }: Props) {
   return (
     <div className="settings">
       <header>
@@ -95,6 +97,10 @@ export function SettingsRoom({ theme, menu, runContext, onTheme, onMenu, onRunCo
           Context panel {runContext ? 'on' : 'off'}
         </button>
         <p>Beside a run it shows how full the agent’s context is, the tokens and cost, and what filled it.</p>
+        <button type="button" role="switch" aria-checked={runReview} className="quiet" onClick={() => onRunReview(!runReview)}>
+          Diff review {runReview ? 'on' : 'off'}
+        </button>
+        <p>In a project run the changes are shown file by file with line numbers, each message shows what it alone changed, and a click on a line number leaves a comment that goes to the agent with your next message.</p>
       </section>
 
       <VoiceGroup />

@@ -21,9 +21,11 @@ type Props = {
   onDraftTaken?(): void
   /** Show the Context panel beside an open conversation. */
   contextPanel?: boolean
+  /** Diffs file by file with line comments, and what each message changed. */
+  diffReview?: boolean
 }
 
-export function RunsRoom({ runs, runner, ollamaModels, llamacppModels, openId, onOpen, onChanged, draft = null, onDraftTaken, contextPanel = false }: Props) {
+export function RunsRoom({ runs, runner, ollamaModels, llamacppModels, openId, onOpen, onChanged, draft = null, onDraftTaken, contextPanel = false, diffReview = false }: Props) {
   const [creating, setCreating] = useState(draft !== null)
   // a new chat from a workspace's "+" starts in that folder or project
   const [newIn, setNewIn] = useState<{ n: number; workspace?: string; projectId?: string }>({ n: 0 })
@@ -349,7 +351,7 @@ export function RunsRoom({ runs, runner, ollamaModels, llamacppModels, openId, o
             }}
           />
         ) : openId ? (
-          <RunThread runId={openId} runner={runner} ollamaModels={ollamaModels} llamacppModels={llamacppModels} workspaces={spaces ?? []} onOpen={open} onChanged={onChanged} contextPanel={contextPanel} />
+          <RunThread runId={openId} runner={runner} ollamaModels={ollamaModels} llamacppModels={llamacppModels} workspaces={spaces ?? []} onOpen={open} onChanged={onChanged} contextPanel={contextPanel} diffReview={diffReview} />
         ) : (
           <div className="run-detail" />
         )}

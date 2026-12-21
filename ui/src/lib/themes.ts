@@ -212,7 +212,7 @@ export function applyTheme(theme: Theme, root: Root = document.documentElement):
 export type Menu = 'wide' | 'icons'
 /** rail: the details panel on the right, open or folded to a slim strip (wide windows) */
 export type Rail = 'open' | 'folded'
-export type Prefs = { theme: string; menu: Menu; menuWidth: number; rail: Rail; runContext: boolean }
+export type Prefs = { theme: string; menu: Menu; menuWidth: number; rail: Rail; runContext: boolean; runReview: boolean }
 
 export const MENU_WIDTH = { min: 12, max: 30, standard: 16 } // rem
 
@@ -243,6 +243,7 @@ export function loadPrefs(storage: Storage | undefined = defaultStorage()): Pref
     menuWidth: Number.isNaN(width) ? MENU_WIDTH.standard : clampMenuWidth(width),
     rail: read('nova.rail') === 'folded' ? 'folded' : 'open',
     runContext: read('nova.runContext') === 'true',
+    runReview: read('nova.runReview') === 'true',
   }
 }
 
@@ -253,6 +254,7 @@ export function savePrefs(prefs: Prefs, storage: Storage | undefined = defaultSt
     storage?.setItem('nova.menuWidth', String(prefs.menuWidth))
     storage?.setItem('nova.rail', prefs.rail)
     storage?.setItem('nova.runContext', String(prefs.runContext))
+    storage?.setItem('nova.runReview', String(prefs.runReview))
   } catch {
     // private window or blocked storage: the choice lasts until reload
   }

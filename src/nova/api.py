@@ -972,11 +972,14 @@ def create_app(cfg: Config, *, shelf: Shelf | None = None,
         return await asyncio.to_thread(projects.status, change, project)
 
     @app.get("/api/changes/{change_id}/diff")
-    async def change_diff(change_id: str, repo: str = ""):
-        change, _ = change_and_project(change_id)
+    async def change_diff(change_id: str, repo: str = "", run: str = ""):
+        change, project = change_and_project(change_id)
         if change is None or repo not in change.repos:
             return _error(404, "no such change or repo")
-        text, cut = await asyncio.to_thread(projects.diff, change, repo)
+        if run and run not in (change.repos[repo].get("turns") or {}):
+            return _error(404, "that run changed nothing in this repo")
+        at = next((r.path for r in project.repos if r.name == repo), "") if project else ""
+        text, cut = await asyncio.to_thread(projects.diff, change, repo, run, at)
         return {"text": text, "cut": cut}
 
     @app.post("/api/changes/{change_id}/merge")

@@ -359,8 +359,37 @@ def wrap_up(db: sqlite3.Connection, change: Change, project: Project, prompt: st
     return notes
 
 
-def _numstat(path: str, start: str, branch: str) -> list[dict]:
-    out = git(path, "diff", "--numstat", f"{start}...{branch}").stdout
+def heads(change: Change, project: Project) -> dict[str, str]:
+    """Each worktree's commit now: what a run starts from (see `record_turn`)."""
+    if change.in_place:
+        return {}
+    found = {}
+    for r, path in _worktrees(change, project):
+        head = git(path, "rev-parse", "HEAD")
+        if head.returncode == 0 and head.stdout.strip():
+            found[r.name] = head.stdout.strip()
+    return found
+
+
+def record_turn(db: sqlite3.Connection, change: Change, project: Project, run_id: str, before: dict[str, str]) -> None:
+    """After a run's wrap-up: per repo the commits this one run added (from `before` to now) and the
+    files they touch, kept with the change so each message of a conversation can show its own diff."""
+    change = get_change(db, change.id) or change  # as stored now: another run of this change may have recorded its own
+    now = heads(change, project)
+    record = {name: dict(info) for name, info in change.repos.items()}
+    for name, start in before.items():
+        end = now.get(name)
+        if not end or end == start or name not in record:
+            continue
+        turns = dict(record[name].get("turns") or {})
+        turns[run_id] = {"from": start, "to": end, "files": _numstat(str(change.folder / name), start, end, "..")}
+        record[name]["turns"] = turns
+    if record != change.repos:
+        _store(db, change, repos=record)
+
+
+def _numstat(path: str, start: str, branch: str, dots: str = "...") -> list[dict]:
+    out = git(path, "-c", "core.quotePath=false", "diff", "--numstat", f"{start}{dots}{branch}").stdout
     files = []
     for line in out.splitlines():
         parts = line.split("\t", 2)
@@ -387,8 +416,9 @@ def status(change: Change, project: Project) -> dict:
     for r in project.repos:
         if r.name not in change.repos:
             continue
+        turns = {run_id: turn["files"] for run_id, turn in ((change.repos[r.name].get("turns")) or {}).items()}
         repos.append({"name": r.name, "role": r.role, "base": r.base, **_live(change, r),
-                      "test": change.tests.get(r.name), "has_test": bool(r.test)})
+                      "test": change.tests.get(r.name), "has_test": bool(r.test), "turns": turns})
     return {"id": change.id, "project": project.id, "state": change.state, "in_place": change.in_place,
             "repos": repos}
 
@@ -415,12 +445,21 @@ def empty(change: Change, project: Project | None) -> bool:
     return True
 
 
-def diff(change: Change, name: str) -> tuple[str, bool]:
+def diff(change: Change, name: str, run_id: str = "", repo_path: str = "") -> tuple[str, bool]:
+    """The repo's whole diff of the change, or with `run_id` only what that one run added. A run's diff
+    is read from the repo itself (`repo_path`) once the worktree is gone: the commits outlive a merge."""
     info = change.repos.get(name) or {}
-    if change.in_place or not info.get("start") or not (change.folder / name).is_dir():
-        return "", False
-    path = change.folder / name
-    out = git(path, "diff", "--no-color", f"{info['start']}...{_branch(change)}").stdout
+    if run_id:
+        turn = (info.get("turns") or {}).get(run_id)
+        path = change.folder / name if (change.folder / name).is_dir() else Path(repo_path) if repo_path else None
+        if not turn or path is None:
+            return "", False
+        out = git(path, "-c", "core.quotePath=false", "diff", "--no-color", f"{turn['from']}..{turn['to']}").stdout
+    else:
+        if change.in_place or not info.get("start") or not (change.folder / name).is_dir():
+            return "", False
+        out = git(change.folder / name, "-c", "core.quotePath=false", "diff", "--no-color",
+                  f"{info['start']}...{_branch(change)}").stdout
     raw = out.encode()
     if len(raw) <= DIFF_CAP:
         return out, False

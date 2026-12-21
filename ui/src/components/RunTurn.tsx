@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { cost, elapsed, isFinal, runsApi, STATUS_WORDS, streamRun, timelineFrom, type Run, type RunEvent, type TimelineItem } from '../lib/runs'
 import { skillsLabel } from '../lib/skillpick'
 import { Markdown } from './Markdown'
@@ -112,10 +112,12 @@ type Props = {
   /** the conversation's last run: only its error says what Resume or Restart would do */
   last: boolean
   onRun(run: Run): void
+  /** shown under the agent's answer: what this message changed */
+  after?: ReactNode
 }
 
 /** One message of a conversation: what you asked, what the agent did and said, and a slim line about the run. */
-export function RunTurn({ run, last, onRun }: Props) {
+export function RunTurn({ run, last, onRun, after }: Props) {
   const { events, error } = useRunEvents(run.id, onRun)
   const [, tick] = useState(0)
 
@@ -178,6 +180,8 @@ export function RunTurn({ run, last, onRun }: Props) {
             : <p className="run-why">Jev only advises: the run keeps going until you stop it or reply. What the agent asks is at the end of its last message, above; a reply below stops this run and continues the conversation.</p>}
         </div>
       )}
+
+      {after}
 
       <p className="run-meta turn-meta">
         {run.status !== 'finished' && <span className="run-status" data-status={run.status}>{STATUS_WORDS[run.status]}</span>}

@@ -616,6 +616,9 @@ async def test_project_run_works_in_its_worktrees(cfg, db, agents, tmp_path):
     assert any(n.startswith("Working in 2 repos") for n in notes)
     assert "api: tests passed" in notes
     assert projects.get_change(db, run.id).tests["api"]["code"] == 0
+    turns = {r["name"]: r["turns"] for r in projects.status(
+        projects.get_change(db, run.id), projects.get_project(db, change.project_id))["repos"]}
+    assert turns == {"cli": {run.id: [{"path": "feature.txt", "added": 1, "removed": 0}]}, "api": {}}
 
 
 async def test_prepare_failure_fails_the_run(cfg, db, agents, tmp_path):

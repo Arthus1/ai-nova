@@ -708,6 +708,7 @@ class Runner:
             except projects.ProjectError as exc:
                 finish_run(self.db, run.id, status="error", error=str(exc))
                 return
+            before = await asyncio.to_thread(projects.heads, *work) if work else {}
             run, fallback_model = await self._lane(run)
             backend = pick_backend(run, self.cfg)
             attempt = await self._attempt(run, backend)
@@ -732,6 +733,7 @@ class Runner:
                 try:
                     self._notes(run.id, await self._in_thread(
                         projects.wrap_up, work[0], work[1], run.prompt, attempt.status == "finished"))
+                    await self._in_thread(projects.record_turn, work[0], work[1], run.id, before)
                 except Exception as exc:  # noqa: BLE001 - the run's own result must still be recorded
                     self._notes(run.id, [f"Could not wrap up the change: {exc}"])
             s = attempt.summary

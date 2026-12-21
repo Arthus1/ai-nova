@@ -1042,8 +1042,42 @@ button.link { background: none; border: 0; padding: 0; color: var(--gold); text-
 .changes-detail { padding: 0.4rem 0 0.2rem; display: grid; gap: 0.4rem; }
 .changes-diff { margin: 0; max-height: 28rem; overflow: auto; background: var(--void); border: 1px solid var(--rim);
   border-radius: var(--radius); padding: 0.6rem 0.8rem; font-size: 0.8rem; line-height: 1.45; white-space: pre; }
+/* the diff review: a diff file by file, lines numbered; a line's numbers are the button that comments on it */
+.diff { display: grid; gap: 0.4rem; min-width: 0; }
+.diff-file { border: 1px solid var(--rim); border-radius: var(--radius); background: var(--void); min-width: 0; }
+.diff-file > summary { display: flex; flex-wrap: wrap; gap: 0.2rem 0.8rem; align-items: baseline; padding: 0.4rem 0.7rem; cursor: pointer; font-size: var(--text-s); }
+.diff-file[open] > summary { border-bottom: 1px solid var(--rim); }
+.diff-path { font-family: var(--font-data); overflow-wrap: anywhere; min-width: 0; }
+.diff-file > summary .changes-count { margin-left: auto; }
+.diff-file i { font-style: normal; }
+.diff-state { color: var(--haze); }
+.diff-body { max-height: 32rem; overflow: auto; font-family: var(--font-data); font-size: 0.8rem; line-height: 1.5; }
+.diff-body > .run-note { padding: 0.5rem 0.7rem; font-family: var(--font-text); }
+.diff-hunk { width: max-content; min-width: 100%; }
+.diff-line { display: grid; grid-template-columns: 6.4rem minmax(0, 1fr); }
+.diff-line code { white-space: pre; padding: 0 0.6rem; background: none; border: 0; color: inherit; font: inherit; }
+.diff-nums { display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem; padding: 0 0.4rem; text-align: right; color: var(--haze);
+  font: inherit; font-variant-numeric: tabular-nums; background: none; border: 0; border-right: 1px solid var(--rim); border-radius: 0; user-select: none; }
+button.diff-nums { cursor: pointer; }
+button.diff-nums:hover, button.diff-nums:focus-visible { color: var(--starlight); background: var(--dusk); }
+.diff-line[data-kind='add'] { background: color-mix(in srgb, var(--ok) 13%, transparent); }
+.diff-line[data-kind='del'] { background: color-mix(in srgb, var(--alarm) 13%, transparent); }
+.diff-line[data-kind='hunk'] { color: var(--haze); background: var(--dusk); }
+.diff-note { position: sticky; left: 0; margin: 0.25rem 0.6rem; padding: 0.4rem 0.6rem; max-width: min(46rem, 80cqw); display: flex; flex-wrap: wrap; gap: 0.4rem 0.8rem; align-items: baseline;
+  border: 1px solid var(--rim-strong); border-left: 3px solid var(--gold); border-radius: var(--radius); background: var(--dusk);
+  font-family: var(--font-text); font-size: var(--text-s); white-space: pre-wrap; overflow-wrap: anywhere; }
+.diff-note > span { flex: 1 1 12rem; min-width: 0; }
+.diff-note .quiet { padding: 0.1rem 0.6rem; font-size: var(--text-s); }
+.diff-note-form textarea { flex: 1 1 100%; min-width: 0; font: inherit; resize: vertical; background: var(--void); color: inherit;
+  border: 1px solid var(--rim); border-radius: var(--radius); padding: 0.35rem 0.5rem; }
+.turn-changes { max-width: 60rem; min-width: 0; font-size: var(--text-s); container-type: inline-size; }
+.turn-changes > summary { cursor: pointer; width: fit-content; color: var(--haze); }
+.turn-changes > summary i { font-style: normal; }
+.turn-changes[open] > summary { margin-bottom: 0.3rem; }
+.thread-comments .quiet { padding: 0.1rem 0.6rem; font-size: var(--text-s); }
 @media (max-width: 720px) {
   .proj-repo { grid-template-columns: minmax(0, 1fr); }
+  .diff-line { grid-template-columns: 4.6rem minmax(0, 1fr); }
 }
 /* a narrow run column (any screen): stack name, counts and tests */
 @container (max-width: 30rem) {

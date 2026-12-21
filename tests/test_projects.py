@@ -251,6 +251,38 @@ def test_status_and_diff(db, cfg, proj):
     assert "+hello" in text and cut is False
 
 
+def test_each_run_keeps_its_own_diff(db, cfg, proj, two):
+    cli, _ = two
+    change = ready(db, cfg, proj)
+    before = projects.heads(change, proj)
+    assert set(before) == {"cli", "api"}
+    commit_in(change.folder / "cli", "one.txt", "first\n")
+    projects.record_turn(db, change, proj, "r-one", before)
+    before = projects.heads(change, proj)
+    commit_in(change.folder / "cli", "two.txt", "second\n")
+    projects.record_turn(db, change, proj, "r-two", before)
+    projects.record_turn(db, change, proj, "r-idle", projects.heads(change, proj))  # changed nothing: not kept
+    change = projects.get_change(db, CID)
+    repos = {r["name"]: r for r in projects.status(change, proj)["repos"]}
+    assert repos["cli"]["turns"] == {"r-one": [{"path": "one.txt", "added": 1, "removed": 0}],
+                                     "r-two": [{"path": "two.txt", "added": 1, "removed": 0}]}
+    assert repos["api"]["turns"] == {}
+    text, cut = projects.diff(change, "cli", "r-two")
+    assert "+second" in text and "+first" not in text and cut is False
+    assert projects.diff(change, "cli", "r-idle") == ("", False)
+    whole, _ = projects.diff(change, "cli")
+    assert "+first" in whole and "+second" in whole
+    projects.merge_all(db, change, proj, anyway=True)  # the worktree is gone: read from the repo itself
+    change = projects.get_change(db, CID)
+    assert "+first" in projects.diff(change, "cli", "r-one", cli)[0]
+    assert projects.status(change, proj)["repos"][0]["turns"]["r-one"]
+
+
+def test_in_place_has_no_heads(db, cfg, proj):
+    change = ready(db, cfg, proj, in_place=True)
+    assert projects.heads(change, proj) == {}
+
+
 def test_diff_is_cut(db, cfg, proj):
     change = ready(db, cfg, proj)
     commit_in(change.folder / "cli", "big.txt", "x" * 80 + "\n" * 1 + ("y" * 99 + "\n") * 5000)
