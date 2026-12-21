@@ -540,3 +540,26 @@ def test_gate_fixed_rule_fifth_review(monkeypatch, tmp_path):
         assert jev_gate.local_deny(cmd, "/tmp"), cmd[:120]
     assert not jev_gate.local_deny(f'sqlite3 "file:{live}?mode=ro" "select 1"', "/tmp")
     assert not jev_gate.local_deny(f'sqlite3 "file:{live}?immutable=1" "select 1"', "/tmp")
+
+
+def test_gate_fixed_rule_sixth_review(monkeypatch, tmp_path):
+    """.open --new and .log on a live file, shell runs through .read / .output / .once with a |, and >& into it."""
+    home = tmp_path / "home"
+    data = home / ".local" / "share" / "nova"
+    data.mkdir(parents=True)
+    monkeypatch.setenv("NOVA_DATA_DIR", str(data))
+    monkeypatch.setattr(jev_gate.Path, "home", classmethod(lambda cls: home))
+    d, live = str(data), f"{data}/runs.db"
+    for cmd, cwd in ((f'sqlite3 /tmp/a.db ".open --new {live}"', "/tmp"),
+                     (f'sqlite3 -readonly /tmp/a.db ".open -new {live}"', "/tmp"),
+                     ('sqlite3 /tmp/a.db ".open --new runs.db"', d),
+                     (f'sqlite3 /tmp/a.db ".log {live}"', "/tmp"),
+                     (f'sqlite3 -readonly {live} ".read |cp /tmp/e.db {live}"', "/tmp"),
+                     (f'sqlite3 -readonly {live} ".output |cp /tmp/e.db {live}"', "/tmp"),
+                     (f'sqlite3 -readonly {live} ".once \'|tee {live}\'"', "/tmp"),
+                     (f'sqlite3 /tmp/a.db ".dump" >& {live}', "/tmp")):
+        assert jev_gate.local_deny(cmd, cwd), cmd
+    for cmd in (f'sqlite3 /tmp/a.db ".open {live}" ".tables"',  # .open without --new on a read
+                f"sqlite3 {d}/nova.db \".backup '/mnt/backup/nova-data/db/nova.db'\" 2>&1",
+                f"sqlite3 -readonly {live} 'select 1' 2>&1 | tail -3"):
+        assert not jev_gate.local_deny(cmd, "/tmp"), cmd

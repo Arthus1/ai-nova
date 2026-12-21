@@ -264,8 +264,8 @@ after the main agent's last turn, is switched off in runs. NOVA shows the steps 
   `$HOME` or `$NOVA_DATA_DIR`, or relative to any folder the command may be in: the hook's, the home folder, or a
   `cd` / `pushd` target) and shows any sign of a write (a write statement, a `PRAGMA` that sets a value, a dot-command such as
   `.import` or `.restore`, SQL from a redirect or a pipe) is refused, and so is any step that writes a live file whole (`.backup`,
-  `.output` or `>` into it). Reading needs `-readonly` among the options of every `sqlite3` call (or a
-  `file:…?mode=ro` name); without it, a read that mentions a write word is refused too. A live name anywhere in a
+  `.output`, `.log`, `.open --new` or `>` into it). Reading needs `-readonly` among the options of every `sqlite3` call (or a
+  `file:…?mode=ro` name) and no dot-command that runs a shell (`.shell`, `.output |…`); without it, a read that mentions a write word is refused too. A live name anywhere in a
   command that writes is enough, so copy a live file in a command of its own. A `.backup` out of a live file and a
   scratch copy elsewhere go to Jev. A command too large to resolve (over 100 KB, 128 `cd`s, 512 database names, or
   too many folder and name pairs to try)

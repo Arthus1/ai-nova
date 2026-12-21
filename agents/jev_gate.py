@@ -287,15 +287,18 @@ _LIVE_DBS = ("runs.db", "memory.db", "nova.db")
 _SQL_WRITE = re.compile(
     r"\b(DELETE|DROP|UPDATE|INSERT|ALTER|REPLACE|TRUNCATE|VACUUM|CREATE|REINDEX|ANALYZE)\b"
     r"|\bPRAGMA\s+[\w.]+\s*[=(]|(?<![\w/])\.(?:import|read|restore|load|shell|system|recover)\b"
-    r"|executescript\s*\(|\.commit\s*\(", re.IGNORECASE)
+    r"|executescript\s*\(|\.commit\s*\(|\.(?:output|once)\s+['\"]?\|", re.IGNORECASE)
 _REDIRECT = re.compile(r"<(?!\s*/dev/null\b)(?!\()")  # SQL from a file, a here-document or a here-string
 _CD = re.compile(r"""(?:^|[\s;&|(){}'"!`])(?:cd|pushd)(?:\s+-[-\w@]*)*(?:\s+('[^']*'|"[^"]*"|[^\s;&|)'"`]+))?""")
 _NAME_END = re.compile(r"(?:runs|memory|nova)\.db(?![\w.-])")
 _STOP = re.compile(r"[\s'\"();|&<>=,`]")
 _WORD = r"""['"]?([^\s'";|&<>()]+)['"]?"""
 # the files a step writes as a whole: .backup / .clone / .save / .output / .once FILE, and > FILE
-_WRITES_FILE = re.compile(rf"\.(?:backup|clone|save|output|once)\s+(?:{_WORD}\s+)?{_WORD}|>>?\|?\s*{_WORD}",
-                          re.IGNORECASE)
+_WRITES_FILE = re.compile(rf"\.(?:backup|clone|save|output|once|log|trace|testcase)\s+(?:{_WORD}\s+)?{_WORD}"
+                          rf"|\.open(?:\s+-{{1,2}}[\w-]+)*\s+-{{1,2}}new(?:\s+-{{1,2}}[\w-]+)*\s+{_WORD}"
+                          rf"|>>?[|&]?\s*{_WORD}", re.IGNORECASE)
+# dot-commands that run a shell command: .shell / .system, and .read / .output / .once / .import with a leading |
+_RUNS_SHELL = re.compile(r"""\.(?:shell|system)\b|\.(?:read|output|once|import)\s+['"]?\|""", re.IGNORECASE)
 _SQLITE_CALL = re.compile(r"\bsqlite3\b(?!\.)")
 _READONLY_CALL = re.compile(r"\bsqlite3\s+(?:-(?!-?readonly\b)\S+\s+)*--?readonly\b")
 
@@ -421,7 +424,7 @@ def _resolved_write(command: str, cwd: str) -> bool:
         return False  # opened read-only by its URI
     calls = len(_SQLITE_CALL.findall(command))
     if "connect(" not in command and calls and calls == len(_READONLY_CALL.findall(command)) \
-            and not re.search(r"\.(?:shell|system)\b", command):
+            and not _RUNS_SHELL.search(command):
         return False  # every sqlite3 call, quoted ones too, opens its database with -readonly
     if _SQL_WRITE.search(command) or _REDIRECT.search(command):
         return True
